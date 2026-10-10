@@ -81,20 +81,37 @@ class TitleTranslator(Protocol):
         has a translation (or, for a lobbyist, a summary)."""
 
 
+def _title(hit: Any) -> str | None:
+    """A contract's or grant's translated title."""
+    return hit["title"] if isinstance(hit, dict) and hit.get("title") else None
+
+
+def _buyer(hit: Any) -> tuple[str, str] | None:
+    """A buyer's translated name with the stored name beside it — the stored
+    name is what decides whether the card shows this buyer."""
+    if isinstance(hit, dict) and hit.get("title") and hit.get("original"):
+        return hit["title"], hit["original"]
+    return None
+
+
+def _lobbyist(hit: Any) -> tuple[str, str | None] | None:
+    """What a lobby works for, and the language that summary is in."""
+    if isinstance(hit, dict) and hit.get("summary"):
+        return hit["summary"], hit.get("summary_lang")
+    return None
+
+
+#: How each bucket of a fontem-api answer is read.
+_READERS = {"contracts": _title, "cohesion": _title, "buyers": _buyer, "lobbyists": _lobbyist}
+
+
 def _absorb(body: dict, out: dict[str, dict[str, Any]]) -> None:
-    """One fontem-api answer, added to ``out``: a title per contract and
-    grant; per buyer, the translation with the stored name beside it — the
-    stored name is what decides whether the card shows this buyer."""
-    for bucket in ("contracts", "cohesion"):
+    """One fontem-api answer, added to ``out``, bucket by bucket."""
+    for bucket, read in _READERS.items():
         for key, hit in (body.get(bucket) or {}).items():
-            if isinstance(hit, dict) and hit.get("title"):
-                out[bucket][key] = hit["title"]
-    for key, hit in (body.get("buyers") or {}).items():
-        if isinstance(hit, dict) and hit.get("title") and hit.get("original"):
-            out["buyers"][key] = (hit["title"], hit["original"])
-    for key, hit in (body.get("lobbyists") or {}).items():
-        if isinstance(hit, dict) and hit.get("summary"):
-            out["lobbyists"][key] = (hit["summary"], hit.get("summary_lang"))
+            value = read(hit)
+            if value is not None:
+                out[bucket][key] = value
 
 
 class HttpTitleTranslator:
