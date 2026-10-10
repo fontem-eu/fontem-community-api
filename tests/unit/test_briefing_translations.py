@@ -26,13 +26,14 @@ def _run(coro):
 
 
 class FakeTranslator:
-    def __init__(self, contracts=None, cohesion=None, buyers=None):
+    def __init__(self, contracts=None, cohesion=None, buyers=None, lobbyists=None):
         self.found = {"contracts": contracts or {}, "cohesion": cohesion or {},
-                      "buyers": buyers or {}}
+                      "buyers": buyers or {}, "lobbyists": lobbyists or {}}
         self.calls = []
 
-    async def lookup(self, lang, contract_keys, cohesion_ids, buyer_keys=()):
-        self.calls.append((lang, list(contract_keys), list(cohesion_ids), list(buyer_keys)))
+    async def lookup(self, lang, **asked):
+        self.calls.append((lang, *(list(asked.get(b) or ()) for b in
+                                   ("contracts", "cohesion", "buyers", "lobbyists"))))
         return self.found
 
 
@@ -76,7 +77,7 @@ def test_untranslated_and_other_items_are_shown_as_stored():
     fake = FakeTranslator()
     assert _run(localise(items, "en", fake)) == items
     # Only contracts and grants are looked up (and no buyer: _contract names none).
-    assert fake.calls == [("en", ["k2"], [], [])]
+    assert fake.calls == [("en", ["k2"], [], [], [])]
 
 
 def test_no_language_or_no_translator_means_no_lookup():
@@ -103,7 +104,7 @@ def test_a_contract_cards_buyer_is_named_in_the_readers_language():
     assert out.facets["from"] == "Straßen- und Autobahndirektion"
     assert out.facets["from_original"] == "Ředitelství silnic a dálnic s. p."
     # Looked up by the card's contract key; the stored item is not changed.
-    assert fake.calls == [("de", ["k1"], [], ["k1"])]
+    assert fake.calls == [("de", ["k1"], [], ["k1"], [])]
     assert item.facets["from"] == "Ředitelství silnic a dálnic s. p."
 
 
@@ -140,21 +141,22 @@ def _transport(seen, body=None, status=200):
 def test_the_client_asks_fontem_api_once_and_remembers_hits_and_misses():
     seen = []
     client = HttpTitleTranslator(base_url="http://api", transport=_transport(seen))
-    first = _run(client.lookup("en", ["k1", "k2", "k1"], []))
-    again = _run(client.lookup("en", ["k1", "k2"], []))
+    first = _run(client.lookup("en", contracts=["k1", "k2", "k1"]))
+    again = _run(client.lookup("en", contracts=["k1", "k2"]))
     assert first == again == {"contracts": {"k1": "Medicinal product"}, "cohesion": {},
-                              "buyers": {}}
+                              "buyers": {}, "lobbyists": {}}
     assert seen == [{"lang": "en", "contract_keys": ["k1", "k2"], "cohesion_ids": [],
-                     "buyer_contract_keys": []}]
+                     "buyer_contract_keys": [], "lobbyist_ids": []}]
     # Another language is another question.
-    _run(client.lookup("de", ["k1"], []))
+    _run(client.lookup("de", contracts=["k1"]))
     assert len(seen) == 2
 
 
 def test_the_client_splits_a_long_page_into_requests_fontem_api_accepts():
     seen = []
     client = HttpTitleTranslator(base_url="http://api", transport=_transport(seen, body={}))
-    _run(client.lookup("en", [f"k{i}" for i in range(MAX_KEYS + 3)], ["Q1"]))
+    _run(client.lookup("en", contracts=[f"k{i}" for i in range(MAX_KEYS + 3)],
+                       cohesion=["Q1"]))
     assert [len(s["contract_keys"]) for s in seen] == [MAX_KEYS, 3]
     assert [s["cohesion_ids"] for s in seen] == [["Q1"], []]
 
@@ -162,10 +164,10 @@ def test_the_client_splits_a_long_page_into_requests_fontem_api_accepts():
 def test_an_unreachable_api_costs_the_translations_not_the_page():
     seen = []
     client = HttpTitleTranslator(base_url="http://api", transport=_transport(seen, status=503))
-    assert _run(client.lookup("en", ["k1"], [])) == {"contracts": {}, "cohesion": {},
-                                                     "buyers": {}}
+    assert _run(client.lookup("en", contracts=["k1"])) == {"contracts": {}, "cohesion": {},
+                                                     "buyers": {}, "lobbyists": {}}
     # A failure is not remembered: the next page asks again.
-    _run(client.lookup("en", ["k1"], []))
+    _run(client.lookup("en", contracts=["k1"]))
     assert len(seen) == 2
 
 
@@ -174,11 +176,58 @@ def test_the_client_asks_for_buyers_and_keeps_the_stored_name_beside_each():
     client = HttpTitleTranslator(base_url="http://api", transport=_transport(seen, body={
         "buyers": {"k1": {"title": "Straßen- und Autobahndirektion",
                           "original": "Ředitelství silnic a dálnic s. p."}}}))
-    first = _run(client.lookup("de", [], [], ["k1", "k2"]))
-    again = _run(client.lookup("de", [], [], ["k1", "k2"]))
+    first = _run(client.lookup("de", buyers=["k1", "k2"]))
+    again = _run(client.lookup("de", buyers=["k1", "k2"]))
     assert first["buyers"] == again["buyers"] == {
         "k1": ("Straßen- und Autobahndirektion", "Ředitelství silnic a dálnic s. p.")}
     assert [s["buyer_contract_keys"] for s in seen] == [["k1", "k2"]]
+
+
+# ── what a lobby works for, on its card ──────────────────────────────
+
+BRAUER = "Vertritt die deutsche Brauwirtschaft bei der EU."
+
+
+def _lobby(did="71234567890-12"):
+    return FeedItem(item_id=f"lobby:{did}:2026-10-09",
+                    title="Deutscher Brauer-Bund updated its EU lobbying declaration",
+                    summary="Trade and business associations",
+                    facets={"kind": "lobby", "headline": "Deutscher Brauer-Bund",
+                            "from": "Deutscher Brauer-Bund", "to": []})
+
+
+def test_a_lobby_card_says_what_the_lobby_works_for_in_the_readers_language():
+    fake = FakeTranslator(lobbyists={"71234567890-12": (
+        "Représente la brasserie allemande auprès de l'UE.", "fr")})
+    [out] = _run(localise([_lobby()], "fr", fake))
+    assert out.facets["machine_summary"] == "Représente la brasserie allemande auprès de l'UE."
+    assert out.facets["machine_summary_lang"] == "fr"
+    assert fake.calls[-1][4] == ["71234567890-12"]
+    # The card's name, category and sentence are as stored.
+    assert out.facets["headline"] == "Deutscher Brauer-Bund"
+    assert out.summary == "Trade and business associations"
+
+
+def test_a_lobby_card_without_a_summary_is_shown_as_stored():
+    item = _lobby()
+    [out] = _run(localise([item], "fr", FakeTranslator()))
+    assert out is item and "machine_summary" not in out.facets
+
+
+def test_only_lobby_cards_are_asked_about():
+    fake = FakeTranslator()
+    _run(localise([_contract(), _grant(), _lobby("1-2")], "de", fake))
+    assert fake.calls[-1][4] == ["1-2"]
+
+
+def test_the_client_asks_for_lobbyists_and_remembers_what_they_work_for():
+    seen = []
+    client = HttpTitleTranslator(base_url="http://api", transport=_transport(seen, body={
+        "lobbyists": {"L1": {"summary": BRAUER, "summary_lang": "de"}}}))
+    first = _run(client.lookup("pl", lobbyists=["L1", "L2"]))
+    again = _run(client.lookup("pl", lobbyists=["L1", "L2"]))
+    assert first["lobbyists"] == again["lobbyists"] == {"L1": (BRAUER, "de")}
+    assert [s["lobbyist_ids"] for s in seen] == [["L1", "L2"]]
 
 
 # ── the briefing endpoint ─────────────────────────────────────────────
@@ -211,3 +260,21 @@ def test_the_briefing_endpoint_translates_for_the_readers_language(client, servi
     plain = client.get("/briefings/public-investment?nuts=PT&lang=xx").json()
     item = next(i for i in plain["items"] if i["item_id"] == "cz-1")
     assert item["facets"]["headline"] == "Léčivý přípravek"
+
+
+def test_the_briefing_endpoint_puts_what_a_lobby_works_for_on_its_card(
+        client, services, briefing, translating):
+    _, query = briefing
+    now = datetime.now(timezone.utc)
+    _run(services["feed_repo"].upsert_items([FeedItem(
+        query_id=query.id, item_id="lobby:71234567890-12:2026-10-09",
+        item_time=now - timedelta(hours=1), nuts=["EU"], rank_value=50_000,
+        title="Deutscher Brauer-Bund updated its EU lobbying declaration",
+        link="https://fontem.eu/lobbyist/71234567890-12", summary="Trade and business associations",
+        facets={"kind": "lobby", "headline": "Deutscher Brauer-Bund", "from": "Deutscher Brauer-Bund",
+                "to": []})]))
+    translating.found["lobbyists"] = {"71234567890-12": (BRAUER, "de")}
+    body = client.get("/briefings/public-investment?nuts=EU&lang=de").json()
+    item = next(i for i in body["items"] if i["item_id"].startswith("lobby:"))
+    assert item["facets"]["machine_summary"] == BRAUER
+    assert item["facets"]["machine_summary_lang"] == "de"
