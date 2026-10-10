@@ -20,6 +20,12 @@ kept per authority. fontem-api finds the buyer from the contract key, picked
 as the public-contracts query picks it, and answers with the name it has
 stored; the card's name is swapped only when that is the name it shows, and
 the original stays as ``facets.from_original``.
+
+A lobbying card names the registrant; what it lobbies for is the tweet-long
+summary of its goals, looked up by its Transparency Register id (the item_id
+is ``lobby:<id>:<last updated>``) and put on the card as
+``facets.machine_summary``, in the reader's language or the goals' own
+(``facets.machine_summary_lang``). It is machine-written; the card says so.
 """
 from __future__ import annotations
 
@@ -42,6 +48,7 @@ EU_LANGS = frozenset({
 })
 
 COHESION_PREFIX = "cohesion:"
+LOBBY_PREFIX = "lobby:"
 #: fontem-api accepts at most this many keys per list per request.
 MAX_KEYS = 500
 #: A page waits on this at most; past it the items are shown untranslated.
@@ -61,26 +68,50 @@ def clean_lang(value: str | None) -> str | None:
     return code if code in EU_LANGS else None
 
 
+#: What a lookup is asked for, by keyword: contract keys, grant ids, the
+#: contract keys whose buyer a card names, Transparency Register ids.
+BUCKETS = ("contracts", "cohesion", "buyers", "lobbyists")
+
+
 class TitleTranslator(Protocol):
-    async def lookup(self, lang: str, contract_keys: list[str],
-                     cohesion_ids: list[str],
-                     buyer_keys: list[str] = ()) -> dict[str, dict[str, Any]]:
-        """``{"contracts": {key: title}, "cohesion": {id: title}, "buyers":
-        {contract_key: (name, stored name)}}``, only for what has a
-        translation in ``lang``."""
+    async def lookup(self, lang: str, **asked: list[str]) -> dict[str, dict[str, Any]]:
+        """Asked by bucket (BUCKETS): ``{"contracts": {key: title},
+        "cohesion": {id: title}, "buyers": {contract_key: (name, stored
+        name)}, "lobbyists": {id: (summary, its language)}}``, only for what
+        has a translation (or, for a lobbyist, a summary)."""
+
+
+def _title(hit: Any) -> str | None:
+    """A contract's or grant's translated title."""
+    return hit["title"] if isinstance(hit, dict) and hit.get("title") else None
+
+
+def _buyer(hit: Any) -> tuple[str, str] | None:
+    """A buyer's translated name with the stored name beside it — the stored
+    name is what decides whether the card shows this buyer."""
+    if isinstance(hit, dict) and hit.get("title") and hit.get("original"):
+        return hit["title"], hit["original"]
+    return None
+
+
+def _lobbyist(hit: Any) -> tuple[str, str | None] | None:
+    """What a lobby works for, and the language that summary is in."""
+    if isinstance(hit, dict) and hit.get("summary"):
+        return hit["summary"], hit.get("summary_lang")
+    return None
+
+
+#: How each bucket of a fontem-api answer is read.
+_READERS = {"contracts": _title, "cohesion": _title, "buyers": _buyer, "lobbyists": _lobbyist}
 
 
 def _absorb(body: dict, out: dict[str, dict[str, Any]]) -> None:
-    """One fontem-api answer, added to ``out``: a title per contract and
-    grant; per buyer, the translation with the stored name beside it — the
-    stored name is what decides whether the card shows this buyer."""
-    for bucket in ("contracts", "cohesion"):
+    """One fontem-api answer, added to ``out``, bucket by bucket."""
+    for bucket, read in _READERS.items():
         for key, hit in (body.get(bucket) or {}).items():
-            if isinstance(hit, dict) and hit.get("title"):
-                out[bucket][key] = hit["title"]
-    for key, hit in (body.get("buyers") or {}).items():
-        if isinstance(hit, dict) and hit.get("title") and hit.get("original"):
-            out["buyers"][key] = (hit["title"], hit["original"])
+            value = read(hit)
+            if value is not None:
+                out[bucket][key] = value
 
 
 class HttpTitleTranslator:
@@ -116,36 +147,34 @@ class HttpTitleTranslator:
         for key in asked:
             self._cache[(lang, bucket, key)] = (expires, found.get(key))
 
-    async def _fetch(self, lang: str, contract_keys: list[str],
-                     cohesion_ids: list[str],
-                     buyer_keys: list[str]) -> dict[str, dict[str, Any]]:
-        out: dict[str, dict[str, Any]] = {"contracts": {}, "cohesion": {}, "buyers": {}}
-        longest = max(len(contract_keys), len(cohesion_ids), len(buyer_keys))
+    async def _fetch(self, lang: str, asked: dict[str, list[str]]) -> dict[str, dict[str, Any]]:
+        out: dict[str, dict[str, Any]] = {bucket: {} for bucket in asked}
+        longest = max(len(keys) for keys in asked.values())
         async with httpx.AsyncClient(timeout=TIMEOUT_S, transport=self._transport) as client:
             for start in range(0, longest, MAX_KEYS):
                 resp = await client.post(f"{self._base}/translations/titles", json={
                     "lang": lang,
-                    "contract_keys": contract_keys[start:start + MAX_KEYS],
-                    "cohesion_ids": cohesion_ids[start:start + MAX_KEYS],
-                    "buyer_contract_keys": buyer_keys[start:start + MAX_KEYS],
+                    "contract_keys": asked["contracts"][start:start + MAX_KEYS],
+                    "cohesion_ids": asked["cohesion"][start:start + MAX_KEYS],
+                    "buyer_contract_keys": asked["buyers"][start:start + MAX_KEYS],
+                    "lobbyist_ids": asked["lobbyists"][start:start + MAX_KEYS],
                 })
                 resp.raise_for_status()
                 _absorb(resp.json(), out)
         return out
 
-    async def lookup(self, lang: str, contract_keys: list[str],
-                     cohesion_ids: list[str],
-                     buyer_keys: list[str] = ()) -> dict[str, dict[str, Any]]:
+    async def lookup(self, lang: str, **asked: list[str]) -> dict[str, dict[str, Any]]:
+        unknown = set(asked) - set(BUCKETS)
+        if unknown:
+            raise TypeError(f"lookup: unknown buckets {sorted(unknown)}")
         now = time.monotonic()
-        asked = {"contracts": contract_keys, "cohesion": cohesion_ids,
-                 "buyers": list(buyer_keys)}
+        asked = {bucket: list(asked.get(bucket) or ()) for bucket in BUCKETS}
         found, misses = {}, {}
         for bucket, keys in asked.items():
             found[bucket], misses[bucket] = self._cached(lang, bucket, keys, now)
         if any(misses.values()):
             try:
-                fetched = await self._fetch(lang, misses["contracts"], misses["cohesion"],
-                                            misses["buyers"])
+                fetched = await self._fetch(lang, misses)
             except (httpx.HTTPError, ValueError) as exc:
                 logger.warning("title translations unavailable ({}): {}", lang, exc)
                 return found
@@ -211,6 +240,24 @@ def _with_buyer(item: FeedItem, buyer: tuple[str, str] | None) -> FeedItem:
     return out
 
 
+def _lobbyist_id(item: FeedItem) -> str | None:
+    """The Transparency Register id a lobbying card is about, or None."""
+    if (item.facets or {}).get("kind") == "lobby" and item.item_id.startswith(LOBBY_PREFIX):
+        return item.item_id[len(LOBBY_PREFIX):].split(":", 1)[0] or None
+    return None
+
+
+def _with_summary(item: FeedItem, found: tuple[str, str | None] | None) -> FeedItem:
+    """The lobbying card with what the lobby works for on it, when known."""
+    if not found:
+        return item
+    summary, summary_lang = found
+    out = copy.copy(item)
+    out.facets = {**(item.facets or {}), "machine_summary": summary,
+                  "machine_summary_lang": summary_lang}
+    return out
+
+
 async def localise(items: list[FeedItem], lang: str | None,
                    translator: TitleTranslator | None) -> list[FeedItem]:
     """The items with their headline in ``lang`` where translated.
@@ -219,24 +266,30 @@ async def localise(items: list[FeedItem], lang: str | None,
     ``summary`` is its title too and follows the headline; a grant's is its
     programme and stays. ``title`` (the sentence an Atom reader shows) is
     left alone. A contract's buyer is swapped too, keeping the original as
-    ``facets.from_original``.
+    ``facets.from_original``; a lobbying card gets ``facets.machine_summary``.
     """
     if not lang or translator is None or not items:
         return items
     keys = [_key(item) for item in items]
     buyer_keys = [_buyer_key(item) for item in items]
+    lobby_ids = [_lobbyist_id(item) for item in items]
     wanted: dict[str, list[str]] = {"contracts": [], "cohesion": []}
     for key in filter(None, keys):
         wanted[key[0]].append(key[1])
     buyers = [key for key in buyer_keys if key]
-    if not any(wanted.values()) and not buyers:
+    lobbies = [key for key in lobby_ids if key]
+    if not any(wanted.values()) and not buyers and not lobbies:
         return items
-    found = await translator.lookup(lang, wanted["contracts"], wanted["cohesion"], buyers)
+    found = await translator.lookup(lang, contracts=wanted["contracts"],
+                                    cohesion=wanted["cohesion"], buyers=buyers,
+                                    lobbyists=lobbies)
     out = []
-    for item, key, buyer_key in zip(items, keys, buyer_keys):
+    for item, key, buyer_key, lobby_id in zip(items, keys, buyer_keys, lobby_ids):
         if key:
             item = _localised(item, key[0], found.get(key[0], {}).get(key[1]))
         if buyer_key:
             item = _with_buyer(item, found.get("buyers", {}).get(buyer_key))
+        if lobby_id:
+            item = _with_summary(item, found.get("lobbyists", {}).get(lobby_id))
         out.append(item)
     return out
