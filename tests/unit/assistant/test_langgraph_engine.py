@@ -181,3 +181,62 @@ def test_the_model_id_is_resolved_to_the_name_the_server_serves():
     src = pathlib.Path(lg.__file__).read_text("utf-8")
     assert "resolve_route(" in src
     assert "route.model" in src
+
+
+def _fake_langgraph(monkeypatch):
+    """The engine with LangChain and the spec fetch replaced. Returns the
+    tool lists each agent was built with, and the fetches that ran."""
+    built: list = []
+    fetched: list = []
+
+    class _Agent:
+        async def astream(self, *args, **kwargs):
+            del args, kwargs
+            if False:  # pylint: disable=using-constant-test
+                yield None
+
+    def create_agent(model, tools, system_prompt):
+        del model, system_prompt
+        built.append([t.name for t in tools])
+        return _Agent()
+
+    class _Tool:  # pylint: disable=too-few-public-methods
+        def __init__(self, name, **kwargs):
+            del kwargs
+            self.name = name
+
+    async def fetch_tools(client, api_url):
+        del client
+        fetched.append(api_url)
+        return []
+
+    monkeypatch.setattr(lg, "_import_langchain", lambda: (
+        create_agent, _Tool, lambda **k: None))
+    monkeypatch.setattr(lg.generated_tools, "fetch_tools", fetch_tools)
+    return built, fetched
+
+
+@pytest.mark.asyncio
+async def test_a_summarisation_call_reaches_the_model_with_no_tools(monkeypatch):
+    """Same rule as the pydantic-ai executor, asserted here because a test of
+    a shared helper passes while every caller ignores it."""
+    built, fetched = _fake_langgraph(monkeypatch)
+    client = lg.LangGraphProxyClient(local_url="http://llm")
+
+    body = "".join([e async for e in client.stream(
+        {"message": "New material…", "system": "You compress…",
+         "has_editor": False, "tools": False})])
+
+    assert "event: error" not in body
+    assert built == [[]], "the summariser must be offered no tools"
+    assert not fetched, "and no tool spec is worth fetching for it"
+
+
+@pytest.mark.asyncio
+async def test_an_ordinary_turn_still_gets_its_tools(monkeypatch):
+    built, _ = _fake_langgraph(monkeypatch)
+    client = lg.LangGraphProxyClient(local_url="http://llm")
+
+    _ = [e async for e in client.stream({"message": "hi", "has_editor": False})]
+
+    assert built and "mcp__gmr__search_entities" in built[0]

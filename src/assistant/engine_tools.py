@@ -140,6 +140,20 @@ COMPACT_STUDIO = (
 )
 
 
+def offers_tools(payload: dict) -> bool:
+    """Whether this call is an agent turn or a plain completion.
+
+    A caller that only wants text back -- the rolling conversation summary --
+    says ``"tools": False``. Withdrawing the editor is not the same thing:
+    with ``has_editor`` false the search, investigate, calculate and Studio
+    tools are all still offered, and a small model asked to summarise a
+    transcript full of tool calls makes more of them. On testing the 1.7B
+    did exactly that, looped, and held the user's question for 180s behind
+    a "summary" that was a raw calculate call (2026-10-11, ASSIST-22).
+    """
+    return payload.get("tools") is not False
+
+
 def compact_for(payload: dict) -> bool:
     """Whether this turn's model gets the compact surface.
 

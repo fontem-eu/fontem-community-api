@@ -665,7 +665,11 @@ class AssistantService:
             "nav": None,
             # No tools and no editor: this call reads text and returns text.
             # Handing it the tool surface invites it to go looking things up
-            # mid-summary, which is neither wanted nor paid for.
+            # mid-summary, which is neither wanted nor paid for. `tools` is
+            # what says so; `has_editor` alone left search, calculate and
+            # the Studio verbs on offer, and the 1.7B called them -- for up
+            # to three minutes, all of it before the user's turn began.
+            "tools": False,
             "has_editor": False,
         }
         if req.local_model_id:

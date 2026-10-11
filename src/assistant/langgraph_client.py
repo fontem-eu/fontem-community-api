@@ -295,14 +295,16 @@ class LangGraphProxyClient:
         seen: list = []
         try:
             async with httpx.AsyncClient(timeout=300.0) as client:
-                gen_tools = await generated_tools.fetch_tools(
-                    client, self._gmr_api_url,
-                )
-                specs = turn_tool_specs(
-                        gen_tools, has_editor, nav_routes,
-                        anonymous=anonymous,
-                        compact=engine_tools.compact_for(payload),
-                        studio_editor=bool(studio_editor))
+                specs: list[dict] = []
+                if engine_tools.offers_tools(payload):
+                    gen_tools = await generated_tools.fetch_tools(
+                        client, self._gmr_api_url,
+                    )
+                    specs = turn_tool_specs(
+                            gen_tools, has_editor, nav_routes,
+                            anonymous=anonymous,
+                            compact=engine_tools.compact_for(payload),
+                            studio_editor=bool(studio_editor))
                 # Sized by the service to the answering model's context; the
                 # constant is only the floor for payloads that predate the
                 # field (and the anonymous turn, which never sets it).

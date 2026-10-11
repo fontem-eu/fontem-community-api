@@ -97,6 +97,15 @@ def test_overflow_produces_a_summary_and_stores_it():
 
 
 def test_the_summariser_is_not_offered_tools():
+    """A summary is text in, text out — and runs before the user's turn.
+
+    `has_editor: False` only withdraws the document verbs; search,
+    investigate, calculate and the Studio tools stayed on offer, so the
+    1.7B answered "summarise this" by calling calculate, looped, and spent
+    three minutes of the user's turn before it began (testing, 2026-10-11:
+    ASSIST-22's question sat 180s behind a summariser that stored a raw
+    tool call as the summary). The payload has to say "no tools" outright.
+    """
     repo = InMemoryAssistRepository()
     proxy = _RecordingProxy(reply="y" * 400)
     svc = _service(proxy, repo, max_chars=500)
@@ -104,9 +113,27 @@ def test_the_summariser_is_not_offered_tools():
     for _ in range(6):
         _run(_say(svc, "x" * 400))
 
-    for call in _summary_calls(proxy):
+    calls = _summary_calls(proxy)
+    assert calls, "the window overflowed; a summary was due"
+    for call in calls:
+        assert call.get("tools") is False, "a summarisation call must offer no tools"
         assert call.get("has_editor") is False
         assert "studio_ops" not in call
+
+
+def test_the_users_own_turn_keeps_its_tools():
+    repo = InMemoryAssistRepository()
+    proxy = _RecordingProxy(reply="y" * 400)
+    svc = _service(proxy, repo, max_chars=500)
+
+    for _ in range(6):
+        _run(_say(svc, "x" * 400))
+
+    summaries = {id(p) for p in _summary_calls(proxy)}
+    turn_calls = [p for p in proxy.payloads if id(p) not in summaries]
+    assert summaries and turn_calls
+    assert all(p.get("tools") is not False for p in turn_calls), \
+        "only the summariser goes without tools; the user's turn is an agent turn"
 
 
 def test_a_failing_summariser_does_not_take_down_the_turn():
