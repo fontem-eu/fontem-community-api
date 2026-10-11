@@ -167,3 +167,40 @@ def slim_props(props):
     if not isinstance(props, dict):
         return props
     return {k: v for k, v in props.items() if k != "recent_contracts"}
+
+
+#: Values per Wikidata fact the model is shown; the rest are counted.
+WIKIDATA_VALUES_PER_FACT = 5
+
+
+def compact_wikidata(item: dict) -> dict:
+    """fontem-api's /wikidata/{qid} item, cut to what the model reads.
+
+    Plain strings rather than the panel's value objects: an investigate
+    result has an 8,000-character cap, and the item's ids and per-value
+    links are the panel's business. The ``source`` line rides in the data
+    because that is where the model is looking when it uses a fact.
+    """
+    facts: dict[str, list[str]] = {}
+    for fact in item.get("facts") or []:
+        values = fact.get("values") or []
+        shown = []
+        for value in values[:WIKIDATA_VALUES_PER_FACT]:
+            text = value.get("label") or value.get("value") or value.get("url")
+            if text and value.get("party"):
+                text = f"{text} ({value['party']})"
+            if text:
+                shown.append(str(text))
+        more = max(0, len(values) - WIKIDATA_VALUES_PER_FACT) + int(fact.get("more") or 0)
+        if more:
+            shown.append(f"+{more} more")
+        if shown:
+            facts[fact.get("label") or fact.get("property") or "?"] = shown
+    return {
+        "source": "Wikidata, the open knowledge base: not Dargle's data, "
+                  "not checked against its sources",
+        "url": item.get("url"),
+        "label": item.get("label"),
+        "description": item.get("description"),
+        "facts": facts,
+    }

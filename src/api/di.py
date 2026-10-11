@@ -587,6 +587,11 @@ a page that does not exist costs the user a click and their trust.
 - Distributions here are heavy-tailed. Prefer median and outliers to
   the mean.
 - Before reporting a finding, ask what would refute it, and check.
+- A `wikidata` block in a tool result is what Wikidata, the open
+  knowledge base, says about that entity: context on what it is, who owns
+  it, who runs it. It is not Dargle's data and nobody here checked it.
+  Attribute what you take from it ("according to Wikidata") and give its
+  `url`; never take a figure from it.
 
 ## Answering
 

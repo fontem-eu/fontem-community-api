@@ -210,3 +210,76 @@ class TestItFitsWhatTheModelCanRead:
         # 36-character UUID plus a name.
         _, out = _investigate(contract_limit=5)
         assert len(json.dumps(out["graph"])) < 5_000
+
+
+#: /wikidata/{qid} the way fontem-api answered for Siemens on 2026-10-11,
+#: subsidiaries and all.
+WIKIDATA_ITEM = {
+    "qid": "Q81230", "url": "https://www.wikidata.org/wiki/Q81230",
+    "label": "Siemens AG", "description": "German multinational conglomerate company",
+    "facts": [
+        {"property": "P17", "label": "country", "values": [{"qid": "Q183", "label": "Germany"}]},
+        {"property": "P571", "label": "inception", "values": [{"value": "1847"}]},
+        {"property": "P355", "label": "subsidiary",
+         "values": [{"qid": f"Q{i}", "label": f"Siemens Subsidiary {i}"} for i in range(10)],
+         "more": 29},
+        {"property": "P6", "label": "head of government",
+         "values": [{"qid": "Q1", "label": "Grégory Doucet", "party": "Les Écologistes"}]},
+        {"property": "P856", "label": "official website",
+         "values": [{"url": "https://www.siemens.com/"}]},
+    ],
+    "source": "Wikidata", "license": "CC0-1.0",
+}
+
+
+class _Linked(_Client):
+    """The same entity, linked to its Wikidata item."""
+
+    def __init__(self, wikidata_status=200):
+        self.wikidata_status = wikidata_status
+        self.asked = []
+
+    async def get(self, url, params=None, **_):
+        self.asked.append(url)
+        if "/wikidata/" in url:
+            return _Resp(WIKIDATA_ITEM, status=self.wikidata_status)
+        if "/companies/" in url and "/contracts" not in url:
+            return _Resp({**PROPS, "wikidata_qid": "Q81230"})
+        return await super().get(url, params=params)
+
+
+def _investigate_linked(client):
+    runtime = ToolRuntime(gmr_api_url="http://fake")
+    raw = _run(runtime._investigate(client, PROPS["gmr_id"], contract_limit=5))
+    return raw, json.loads(raw)
+
+
+class TestWikidataRidesAlong:
+
+    def test_a_linked_entity_carries_what_wikidata_says(self):
+        client = _Linked()
+        _, out = _investigate_linked(client)
+        assert "http://fake/wikidata/Q81230" in client.asked
+        wd = out["wikidata"]
+        assert wd["url"] == "https://www.wikidata.org/wiki/Q81230"
+        assert wd["facts"]["country"] == ["Germany"]
+        assert wd["facts"]["head of government"] == ["Grégory Doucet (Les Écologistes)"]
+        # Five shown, the other 5 + 29 counted.
+        assert wd["facts"]["subsidiary"][-1] == "+34 more"
+        assert len(wd["facts"]["subsidiary"]) == 6
+        assert "not Dargle's data" in wd["source"]
+
+    def test_it_still_fits_the_per_result_cap(self):
+        raw, _ = _investigate_linked(_Linked())
+        assert len(raw) < tool_budget.MAX_TOOL_RESULT_CHARS
+
+    def test_an_unlinked_entity_asks_nothing(self):
+        client = _Linked()
+        client.get = _Client().get  # the plain profile: no wikidata_qid
+        _, out = _investigate(contract_limit=5)
+        assert "wikidata" not in out
+
+    def test_a_mirror_outage_costs_only_the_block(self):
+        _, out = _investigate_linked(_Linked(wikidata_status=503))
+        assert "wikidata" not in out
+        assert out["contract_count"] == 8
