@@ -13,7 +13,7 @@ import pathlib
 
 import pytest
 
-from src.assistant import local_models, tool_budget
+from src.assistant import generated_tools, local_models, tool_budget
 from src.assistant import pydantic_ai_client as pai
 from src.assistant.engine_tools import turn_tool_specs
 from src.assistant.tool_runtime import _turn_tools, resolve_route
@@ -271,7 +271,7 @@ def _fake_pydantic_ai(monkeypatch):
     monkeypatch.setattr(pai, "_import_pydantic_ai", lambda: (
         _RecordingAgent, lambda *a, **k: None, lambda *a, **k: None,
         _FakeTool, lambda **k: k))
-    monkeypatch.setattr(pai.generated_tools, "fetch_tools", fetch_tools)
+    monkeypatch.setattr(generated_tools, "fetch_tools", fetch_tools)
     return fetched
 
 

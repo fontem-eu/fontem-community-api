@@ -14,7 +14,9 @@ import pathlib
 
 import pytest
 
+from src.assistant import generated_tools
 from src.assistant import langgraph_client as lg
+from src.assistant.engine_tools import turn_tool_specs
 from src.assistant import local_models, tool_budget
 from src.assistant import navigation
 from src.assistant.tool_runtime import _turn_tools, resolve_route
@@ -46,7 +48,7 @@ def test_tool_surface_matches_the_native_engine_exactly():
     routes = [{"path": "/map", "description": "Atlas"}]
     for has_editor in (True, False):
         native = _names(_turn_tools(routes, has_editor))
-        mine = _names(lg.turn_tool_specs([], has_editor, routes))
+        mine = _names(turn_tool_specs([], has_editor, routes))
         assert mine == native, f"surface drifted at has_editor={has_editor}"
 
 
@@ -58,8 +60,8 @@ def test_document_tools_are_scoped_out_without_an_editor():
     rule it pinned now covers the whole document surface that replaced it.
     """
     routes = [{"path": "/map", "description": "Atlas"}]
-    with_editor = _names(lg.turn_tool_specs([], True, routes))
-    without = _names(lg.turn_tool_specs([], False, routes))
+    with_editor = _names(turn_tool_specs([], True, routes))
+    without = _names(turn_tool_specs([], False, routes))
     for tool in ("mcp__gmr__read_document", "mcp__gmr__replace_body",
                  "mcp__gmr__insert_widget"):
         assert tool in with_editor
@@ -70,9 +72,9 @@ def test_document_tools_are_scoped_out_without_an_editor():
 def test_navigate_is_offered_only_when_the_client_sent_a_site_map():
     """A navigate tool with no routes can only produce dead links."""
     assert navigation.NAVIGATE_TOOL_NAME in _names(
-        lg.turn_tool_specs([], True, [{"path": "/map", "description": "Atlas"}]))
+        turn_tool_specs([], True, [{"path": "/map", "description": "Atlas"}]))
     assert navigation.NAVIGATE_TOOL_NAME not in _names(
-        lg.turn_tool_specs([], True, []))
+        turn_tool_specs([], True, []))
 
 
 def test_the_shared_tool_budget_is_the_same_object():
@@ -189,11 +191,17 @@ def _fake_langgraph(monkeypatch):
     built: list = []
     fetched: list = []
 
-    class _Agent:
-        async def astream(self, *args, **kwargs):
+    class _NoEvents:
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self):
+            raise StopAsyncIteration
+
+    class _Agent:  # pylint: disable=too-few-public-methods
+        def astream(self, *args, **kwargs):
             del args, kwargs
-            if False:  # pylint: disable=using-constant-test
-                yield None
+            return _NoEvents()
 
     def create_agent(model, tools, system_prompt):
         del model, system_prompt
@@ -212,7 +220,7 @@ def _fake_langgraph(monkeypatch):
 
     monkeypatch.setattr(lg, "_import_langchain", lambda: (
         create_agent, _Tool, lambda **k: None))
-    monkeypatch.setattr(lg.generated_tools, "fetch_tools", fetch_tools)
+    monkeypatch.setattr(generated_tools, "fetch_tools", fetch_tools)
     return built, fetched
 
 
