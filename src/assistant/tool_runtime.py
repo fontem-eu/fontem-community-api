@@ -1522,11 +1522,20 @@ class ToolRuntime:
         except (ValueError, TypeError):
             graph = {}
 
+        # Order is what survives the per-result cap: dispatch keeps the
+        # first MAX_TOOL_RESULT_CHARS and drops the rest, and a real company
+        # (Sanofi CZ, staging, 2026-10-11) came to 9,275 before any Wikidata.
+        # So the short, high-value parts lead and the bulky ones follow.
         result = {
             "label": label,
             "entity_id": entity_id,
-            "props": slim_props(props),
             "summary": _build_summary(label, props, contract_count),
+        }
+        wikidata = await self._wikidata(client, props)
+        if wikidata:
+            result["wikidata"] = wikidata
+        result |= {
+            "props": slim_props(props),
             "contracts": ([slim_contract(c) for c in contracts]
                           if isinstance(contracts, list) else contracts),
             # Both numbers, because they differ and the difference matters:
@@ -1535,9 +1544,6 @@ class ToolRuntime:
             "contracts_shown": contracts_shown,
             "graph": slim_graph(graph),
         }
-        wikidata = await self._wikidata(client, props)
-        if wikidata:
-            result["wikidata"] = wikidata
         return json.dumps(result)
 
     async def _wikidata(self, client: httpx.AsyncClient, props) -> dict | None:
