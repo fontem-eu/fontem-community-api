@@ -173,6 +173,25 @@ def slim_props(props):
 WIKIDATA_VALUES_PER_FACT = 5
 
 
+def _wikidata_value(value: dict) -> str | None:
+    """One value as the model reads it: its label, plain value or link,
+    with a head of government's party beside the name."""
+    text = value.get("label") or value.get("value") or value.get("url")
+    if not text:
+        return None
+    return f"{text} ({value['party']})" if value.get("party") else str(text)
+
+
+def _wikidata_fact(fact: dict) -> list[str]:
+    """The first few values of a fact, and a count of the rest."""
+    values = fact.get("values") or []
+    shown = [t for t in map(_wikidata_value, values[:WIKIDATA_VALUES_PER_FACT]) if t]
+    more = max(0, len(values) - WIKIDATA_VALUES_PER_FACT) + int(fact.get("more") or 0)
+    if more:
+        shown.append(f"+{more} more")
+    return shown
+
+
 def compact_wikidata(item: dict) -> dict:
     """fontem-api's /wikidata/{qid} item, cut to what the model reads.
 
@@ -181,19 +200,9 @@ def compact_wikidata(item: dict) -> dict:
     links are the panel's business. The ``source`` line rides in the data
     because that is where the model is looking when it uses a fact.
     """
-    facts: dict[str, list[str]] = {}
+    facts = {}
     for fact in item.get("facts") or []:
-        values = fact.get("values") or []
-        shown = []
-        for value in values[:WIKIDATA_VALUES_PER_FACT]:
-            text = value.get("label") or value.get("value") or value.get("url")
-            if text and value.get("party"):
-                text = f"{text} ({value['party']})"
-            if text:
-                shown.append(str(text))
-        more = max(0, len(values) - WIKIDATA_VALUES_PER_FACT) + int(fact.get("more") or 0)
-        if more:
-            shown.append(f"+{more} more")
+        shown = _wikidata_fact(fact)
         if shown:
             facts[fact.get("label") or fact.get("property") or "?"] = shown
     return {
