@@ -21,6 +21,7 @@ from testcontainers.postgres import PostgresContainer
 
 from src.domain.feed import FeedItem
 from src.infra.postgres.pg_feed_repo import PgFeedRepository
+from tests.integration.images import POSTGRES_IMAGE
 
 NOW = datetime.now(timezone.utc)
 
@@ -36,7 +37,7 @@ def _alembic(url: str, *args: str) -> None:
 @pytest.fixture(scope="module")
 def seeded():
     """A migrated database with one published query in one public group."""
-    with PostgresContainer("postgres:16-alpine") as pg:
+    with PostgresContainer(POSTGRES_IMAGE) as pg:
         url = pg.get_connection_url().replace("postgresql+psycopg2://", "postgresql://")
         engine = sa.create_engine(url)
         with engine.begin() as conn:

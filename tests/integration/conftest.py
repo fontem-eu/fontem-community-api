@@ -24,6 +24,7 @@ from testcontainers.postgres import PostgresContainer
 
 # Disable per-endpoint rate limiting in tests so bursts don't trip auth limits.
 from src.api.rate_limit import limiter as _limiter
+from tests.integration.images import POSTGRES_IMAGE, MINIO_IMAGE
 
 # ── JWT helpers ──────────────────────────────────────────────
 
@@ -62,7 +63,7 @@ def _postgres():
     # pylint: disable-next=import-outside-toplevel
     from src.infra.postgres.models import Base
 
-    pg = PostgresContainer("postgres:16-alpine")
+    pg = PostgresContainer(POSTGRES_IMAGE)
     pg.start()
     sync_url = pg.get_connection_url()
     async_url = sync_url.replace("psycopg2", "asyncpg")
@@ -89,7 +90,7 @@ def _minio():
     (which reads them in __init__) gets the right values. The bucket
     used by upload code is created here so first upload doesn't 404.
     """
-    container = MinioContainer("minio/minio:RELEASE.2024-12-18T13-15-44Z")
+    container = MinioContainer(MINIO_IMAGE)
     container.start()
 
     config = container.get_config()

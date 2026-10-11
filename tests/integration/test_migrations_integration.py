@@ -24,6 +24,7 @@ import sys
 import pytest
 import sqlalchemy as sa
 from testcontainers.postgres import PostgresContainer
+from tests.integration.images import POSTGRES_IMAGE
 
 CATALOGUE_TABLES = ("named_queries", "query_groups", "query_group_members")
 BRIEFING_TABLES = ("feed_items", "feed_runs", "watches")
@@ -44,7 +45,7 @@ def _alembic(url: str, *args: str) -> None:
 
 @pytest.fixture(scope="module")
 def migrated_url():
-    with PostgresContainer("postgres:16-alpine") as pg:
+    with PostgresContainer(POSTGRES_IMAGE) as pg:
         url = pg.get_connection_url().replace("postgresql+psycopg2://", "postgresql://")
         engine = sa.create_engine(url)
         with engine.begin() as conn:
@@ -164,7 +165,7 @@ def test_019_adds_the_summary_columns_where_the_table_already_exists():
     The migration runs as an ArgoCD PreSync hook, so a column the model reads
     but the database lacks fails the whole rollout rather than one request.
     """
-    with PostgresContainer("postgres:16-alpine") as pg:
+    with PostgresContainer(POSTGRES_IMAGE) as pg:
         url, engine = _db_at_018_with_conversations(pg)
         _alembic(url, "upgrade", "head")
         cols = {c["name"]: c for c in sa.inspect(engine).get_columns("assist_conversations")}
@@ -180,7 +181,7 @@ def test_019_adds_the_summary_columns_where_the_table_already_exists():
 def test_019_is_idempotent_when_the_columns_are_already_there():
     """Sequential revision ids collide across branches here, so a migration
     already applied under another id must not fail the deploy."""
-    with PostgresContainer("postgres:16-alpine") as pg:
+    with PostgresContainer(POSTGRES_IMAGE) as pg:
         url, engine = _db_at_018_with_conversations(
             pg, extra="summary TEXT, summary_through TEXT,",
         )
@@ -236,7 +237,7 @@ def test_020_carries_the_existing_history_into_the_revision_chain():
     whose point is keeping history would be perverse — and it is the
     history that made the lost-widgets incident reconstructable at all.
     """
-    with PostgresContainer("postgres:16-alpine") as pg:
+    with PostgresContainer(POSTGRES_IMAGE) as pg:
         url, engine = _db_at_019_with_an_edited_article(pg)
         _alembic(url, "upgrade", "head")
         with engine.begin() as conn:
@@ -267,7 +268,7 @@ def test_020_carries_the_existing_history_into_the_revision_chain():
 def test_020_is_idempotent_when_the_chain_is_already_built():
     """Same reason as 019: the hook runs before every rollout, and a
     second run must not duplicate an article's entire history."""
-    with PostgresContainer("postgres:16-alpine") as pg:
+    with PostgresContainer(POSTGRES_IMAGE) as pg:
         url, engine = _db_at_019_with_an_edited_article(pg)
         _alembic(url, "upgrade", "head")
         _alembic(url, "stamp", "019")
@@ -288,7 +289,7 @@ def test_022_lands_the_review_tables_with_their_rules():
     review per editor per article, two kinds, four states — and article
     reviews deliberately uncapped, because a piece can be read by several
     people at once."""
-    with PostgresContainer("postgres:16-alpine") as pg:
+    with PostgresContainer(POSTGRES_IMAGE) as pg:
         url = pg.get_connection_url().replace(
             "postgresql+psycopg2://", "postgresql://")
         engine = sa.create_engine(url)
@@ -319,7 +320,7 @@ def test_022_renames_021s_tables_rather_than_stranding_them():
     them, so this is a rename — and it has to survive a database that
     stopped at 021 as well as one applying the whole sequence.
     """
-    with PostgresContainer("postgres:16-alpine") as pg:
+    with PostgresContainer(POSTGRES_IMAGE) as pg:
         url = pg.get_connection_url().replace(
             "postgresql+psycopg2://", "postgresql://")
         engine = sa.create_engine(url)
@@ -358,7 +359,7 @@ def test_027_indexes_the_switcher_page_order_where_the_table_exists():
     """The production path. A fresh `upgrade head` has no assist_conversations
     to index (008 drops it, see _db_at_018_with_conversations), so the index is
     only ever built on a database that already carries the table."""
-    with PostgresContainer("postgres:16-alpine") as pg:
+    with PostgresContainer(POSTGRES_IMAGE) as pg:
         url, engine = _db_at_018_with_conversations(
             pg, extra="summary TEXT, summary_through TEXT,",
         )
@@ -385,7 +386,7 @@ def test_028_indexes_investigation_members_by_user():
     """Deployed databases carry investigation_members (001 creates it and no
     migration drops it), so a plain upgrade builds the index; downgrade and a
     repeated run are both clean."""
-    with PostgresContainer("postgres:16-alpine") as pg:
+    with PostgresContainer(POSTGRES_IMAGE) as pg:
         url = pg.get_connection_url().replace("postgresql+psycopg2://", "postgresql://")
         engine = sa.create_engine(url)
         with engine.begin() as conn:
@@ -415,7 +416,7 @@ def test_028_indexes_investigation_members_by_user():
 def test_029_indexes_the_studio_owner_page_order():
     """008 creates data_projects and nothing drops it, so a plain upgrade
     builds the index in the exact keyset order the owner list pages on."""
-    with PostgresContainer("postgres:16-alpine") as pg:
+    with PostgresContainer(POSTGRES_IMAGE) as pg:
         url = pg.get_connection_url().replace("postgresql+psycopg2://", "postgresql://")
         engine = sa.create_engine(url)
         with engine.begin() as conn:

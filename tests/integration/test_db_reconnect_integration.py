@@ -20,11 +20,12 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from testcontainers.postgres import PostgresContainer
 
 from src.api.di import DatabaseProvider
+from tests.integration.images import POSTGRES_IMAGE
 
 
 @pytest.fixture(scope="module")
 def pg_url():
-    with PostgresContainer("postgres:16-alpine") as pg:
+    with PostgresContainer(POSTGRES_IMAGE) as pg:
         yield pg.get_connection_url().replace("postgresql+psycopg2://", "postgresql://")
 
 

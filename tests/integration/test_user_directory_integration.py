@@ -22,6 +22,7 @@ from testcontainers.postgres import PostgresContainer
 
 from src.infra.postgres.pg_user_directory_repo import PgUserDirectoryRepository
 from src.infra.postgres.pg_user_repo import PgUserRepository
+from tests.integration.images import POSTGRES_IMAGE
 
 NOW = datetime.now(timezone.utc).replace(microsecond=0)
 A = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
@@ -39,7 +40,7 @@ def _alembic(url: str, *args: str) -> None:
 
 @pytest.fixture(scope="module")
 def seeded():
-    with PostgresContainer("postgres:16-alpine") as pg:
+    with PostgresContainer(POSTGRES_IMAGE) as pg:
         url = pg.get_connection_url().replace("postgresql+psycopg2://", "postgresql://")
         engine = sa.create_engine(url)
         with engine.begin() as conn:
