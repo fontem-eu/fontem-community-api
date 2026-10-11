@@ -30,7 +30,7 @@ import json
 from unittest.mock import MagicMock
 
 from src.assistant import pydantic_ai_client as pai
-from src.assistant import studio_context, studio_tools
+from src.assistant import generated_tools, studio_context, studio_tools
 from src.assistant.engine_tools import turn_tool_specs
 from src.assistant.studio_ops import StudioOps
 from src.assistant.tool_runtime import ToolRuntime
@@ -435,7 +435,7 @@ def _pydantic_engine(monkeypatch):
 
     async def no_generated(*_a, **_k):
         return []
-    monkeypatch.setattr(pai.generated_tools, "fetch_tools", no_generated)
+    monkeypatch.setattr(generated_tools, "fetch_tools", no_generated)
     return pai.PydanticAIProxyClient(gmr_api_url="http://fontem-api",
                                      local_url="http://llm"), built
 
@@ -489,7 +489,7 @@ def _langgraph_engine(monkeypatch):
 
     async def no_generated(*_a, **_k):
         return []
-    monkeypatch.setattr(lg.generated_tools, "fetch_tools", no_generated)
+    monkeypatch.setattr(generated_tools, "fetch_tools", no_generated)
     return lg.LangGraphProxyClient(gmr_api_url="http://fontem-api",
                                    local_url="http://llm"), built
 

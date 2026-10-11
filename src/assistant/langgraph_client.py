@@ -49,13 +49,12 @@ import httpx
 from src.assistant import (
     engine_tools,
     tool_runtime,
-    generated_tools,
     navigation,
     studio_tools,
     tool_budget,
     tool_trace,
 )
-from src.assistant.engine_tools import ANONYMOUS_TOOLS, turn_tool_specs
+from src.assistant.engine_tools import ANONYMOUS_TOOLS
 from src.assistant.tool_runtime import (
     _DEFAULT_GMR_API,
     _sse,
@@ -271,7 +270,6 @@ class LangGraphProxyClient:
             system = system.rstrip() + language
         nav = payload.get("nav") or {}
         nav_routes = nav.get("routes") or []
-        has_editor = bool(payload.get("has_editor"))
         anonymous = bool(payload.get("anonymous"))
         # The query open in the Data Studio editor, when the service bound
         # one: the Studio's own editing surface, gating propose_query the
@@ -295,14 +293,8 @@ class LangGraphProxyClient:
         seen: list = []
         try:
             async with httpx.AsyncClient(timeout=300.0) as client:
-                gen_tools = await generated_tools.fetch_tools(
-                    client, self._gmr_api_url,
-                )
-                specs = turn_tool_specs(
-                        gen_tools, has_editor, nav_routes,
-                        anonymous=anonymous,
-                        compact=engine_tools.compact_for(payload),
-                        studio_editor=bool(studio_editor))
+                specs = await engine_tools.tool_specs_for(
+                    client, self._gmr_api_url, payload)
                 # Sized by the service to the answering model's context; the
                 # constant is only the floor for payloads that predate the
                 # field (and the anonymous turn, which never sets it).

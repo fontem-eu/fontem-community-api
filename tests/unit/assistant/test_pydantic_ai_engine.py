@@ -13,7 +13,7 @@ import pathlib
 
 import pytest
 
-from src.assistant import local_models, tool_budget
+from src.assistant import generated_tools, local_models, tool_budget
 from src.assistant import pydantic_ai_client as pai
 from src.assistant.engine_tools import turn_tool_specs
 from src.assistant.tool_runtime import _turn_tools, resolve_route
@@ -219,3 +219,88 @@ def test_a_split_proposal_tool_restores_the_action_the_card_dispatches_on():
     assert '"proposal"' in out
     assert '"action": "set_title"' in out or '"action":"set_title"' in out
     assert "A better headline" in out
+
+
+class _RecordingAgent:
+    """Stands in for pydantic_ai.Agent: records the tools it was built
+    with and answers with an empty event stream."""
+
+    built: list = []
+
+    def __init__(self, model, system_prompt="", tools=(), model_settings=None):
+        del model, system_prompt, model_settings
+        _RecordingAgent.built.append(list(tools))
+
+    def run_stream_events(self, message):
+        del message
+
+        class _Events:
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *exc):
+                return False
+
+            def __aiter__(self):
+                return self
+
+            async def __anext__(self):
+                raise StopAsyncIteration
+
+        return _Events()
+
+
+class _FakeTool:
+    @staticmethod
+    def from_schema(function, name, description, json_schema):
+        del function, description, json_schema
+        return name
+
+
+def _fake_pydantic_ai(monkeypatch):
+    """The engine with PydanticAI and the spec fetch replaced; returns the
+    list the fetch appends to, so a test can see whether it ran."""
+    _RecordingAgent.built = []
+    fetched: list = []
+
+    async def fetch_tools(client, api_url):
+        del client
+        fetched.append(api_url)
+        return []
+
+    monkeypatch.setattr(pai, "_import_pydantic_ai", lambda: (
+        _RecordingAgent, lambda *a, **k: None, lambda *a, **k: None,
+        _FakeTool, lambda **k: k))
+    monkeypatch.setattr(generated_tools, "fetch_tools", fetch_tools)
+    return fetched
+
+
+@pytest.mark.asyncio
+async def test_a_summarisation_call_reaches_the_model_with_no_tools(monkeypatch):
+    """The conversation summary is a completion, not an agent turn.
+
+    Offered the tool surface, the 1.7B answered "summarise this" with a
+    calculate call (measured against llama-server-nonprod: 10s for that one
+    round, 2,528 prompt tokens against 377 without the schemas) and the
+    loop ran on until ASSIST-22 lost its 200s to the summariser.
+    """
+    fetched = _fake_pydantic_ai(monkeypatch)
+    client = pai.PydanticAIProxyClient(local_url="http://llm")
+
+    body = "".join([e async for e in client.stream(
+        {"message": "New material…", "system": "You compress…",
+         "has_editor": False, "tools": False})])
+
+    assert "event: error" not in body
+    assert _RecordingAgent.built == [[]], "the summariser must be offered no tools"
+    assert not fetched, "and no tool spec is worth fetching for it"
+
+
+@pytest.mark.asyncio
+async def test_an_ordinary_turn_still_gets_its_tools(monkeypatch):
+    _fake_pydantic_ai(monkeypatch)
+    client = pai.PydanticAIProxyClient(local_url="http://llm")
+
+    _ = [e async for e in client.stream({"message": "hi", "has_editor": False})]
+
+    assert _RecordingAgent.built and "mcp__gmr__search_entities" in _RecordingAgent.built[0]

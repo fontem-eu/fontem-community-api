@@ -20,6 +20,7 @@ to have more than one.
 from __future__ import annotations
 
 from src.assistant import (
+    generated_tools,
     local_models,
     mock_llm,
     navigation,
@@ -138,6 +139,39 @@ COMPACT_STUDIO = (
     "mcp__gmr__studio_run_query",
     "mcp__gmr__studio_add_plot",
 )
+
+
+def offers_tools(payload: dict) -> bool:
+    """Whether this call is an agent turn or a plain completion.
+
+    A caller that only wants text back -- the rolling conversation summary --
+    says ``"tools": False``. Withdrawing the editor is not the same thing:
+    with ``has_editor`` false the search, investigate, calculate and Studio
+    tools are all still offered, and a small model asked to summarise a
+    transcript full of tool calls makes more of them. On testing the 1.7B
+    did exactly that, looped, and held the user's question for 180s behind
+    a "summary" that was a raw calculate call (2026-10-11, ASSIST-22).
+    """
+    return payload.get("tools") is not False
+
+
+async def tool_specs_for(client, gmr_api_url: str, payload: dict) -> list[dict]:
+    """The tool schemas one engine call offers the model.
+
+    None for a plain completion (see `offers_tools`), and then the API's
+    spec is not fetched either; otherwise the turn's surface, with the tools
+    generated from that spec. Both executors build their surface here, so
+    neither can forget the rule.
+    """
+    if not offers_tools(payload):
+        return []
+    anonymous = bool(payload.get("anonymous"))
+    gen_tools = await generated_tools.fetch_tools(client, gmr_api_url)
+    return turn_tool_specs(
+        gen_tools, bool(payload.get("has_editor")),
+        (payload.get("nav") or {}).get("routes") or [],
+        anonymous=anonymous, compact=compact_for(payload),
+        studio_editor=bool(studio_editor_for(payload, anonymous=anonymous)))
 
 
 def compact_for(payload: dict) -> bool:
