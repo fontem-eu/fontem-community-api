@@ -50,7 +50,7 @@ from src.assistant import (
     local_models, mock_llm, navigation, studio_tools, tool_budget, tool_trace,
 )
 from src.assistant.entities import (
-    _build_summary, _capture_names, entity_name,
+    _build_summary, _capture_names, compact_wikidata, entity_name,
     slim_contract, slim_graph, slim_props,
 )
 from src.services import audit_context, studio_validation
@@ -1522,7 +1522,7 @@ class ToolRuntime:
         except (ValueError, TypeError):
             graph = {}
 
-        return json.dumps({
+        result = {
             "label": label,
             "entity_id": entity_id,
             "props": slim_props(props),
@@ -1534,7 +1534,30 @@ class ToolRuntime:
             "contract_count": contract_count,
             "contracts_shown": contracts_shown,
             "graph": slim_graph(graph),
-        })
+        }
+        wikidata = await self._wikidata(client, props)
+        if wikidata:
+            result["wikidata"] = wikidata
+        return json.dumps(result)
+
+    async def _wikidata(self, client: httpx.AsyncClient, props) -> dict | None:
+        """What Wikidata says about the entity, when the consolidator has
+        linked it to an item (``wikidata_qid`` on the profile).
+
+        Best effort: a mirror outage costs the block, never the
+        investigation.
+        """
+        qid = props.get("wikidata_qid") if isinstance(props, dict) else None
+        if not qid:
+            return None
+        try:
+            resp = await client.get(f"{self._gmr_api_url}/wikidata/{qid}")
+            if resp.status_code >= 400:
+                return None
+            item = resp.json()
+        except (httpx.HTTPError, ValueError):
+            return None
+        return compact_wikidata(item) if isinstance(item, dict) else None
 
 
 def from_env() -> "ToolRuntime":
