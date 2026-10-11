@@ -791,10 +791,11 @@ class AssistantService:
                 # tool output, which also meant the next turn had no idea what
                 # the last one found — the model would re-run a search it had
                 # already run, and the panel rendered historical tool bubbles
-                # with an empty body. Capped at the same ceiling that binds a
-                # result on its way into the model, so one row cannot be
-                # unbounded either.
-                "result": _cap(payload.get("result"), tool_budget.MAX_TOOL_RESULT_CHARS),
+                # with an empty body. Capped at the highest ceiling that binds a
+                # result on its way into the model (tool_budget.per_result_cap),
+                # so the row keeps what a large model was shown and still
+                # cannot be unbounded.
+                "result": _cap(payload.get("result"), tool_budget.MAX_TOOL_RESULT_CEILING),
                 # The reasoning that led to this call, so a reload can show
                 # it where it happened.
                 **(_reasoning_extras(reasoning) or {}),

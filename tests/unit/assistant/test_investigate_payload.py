@@ -302,3 +302,37 @@ class TestWikidataRidesAlong:
         capped, _ = tool_budget.cap_tool_result(raw, tool_budget.MAX_TOOL_RESULT_CHARS_PER_TURN)
         assert '"wikidata"' in capped
         assert "Grégory Doucet" in capped or "Germany" in capped
+
+
+class TestTheCapScalesWithTheModel:
+    """Through the real dispatch: what the per-result cap does to an
+    investigate_entity result the size of the one cut on staging."""
+
+    def _dispatch(self, total):
+        class _Big(_Linked):
+            async def get(self, url, params=None, **_):
+                if "/companies/" in url and "/contracts" not in url:
+                    members = [{"gmr_id": f"m{i}", "name": f"Member Company {i} GmbH",
+                                "country": "DEU", "contracts": i} for i in range(120)]
+                    return _Resp({**PROPS, "wikidata_qid": "Q81230",
+                                  "group": {"root_name": "Siemens AG", "members": members}})
+                return await super().get(url, params=params)
+        budget = tool_budget.new_turn_budget(total)
+        out, raw_len = _run(ToolRuntime(gmr_api_url="http://fake").dispatch(
+            _Big(), "mcp__gmr__investigate_entity", {"entity_id": PROPS["gmr_id"]},
+            studio=None, nav_routes=[], pending_nav=[], budget=budget,
+            name_cache={}, traced=[],
+        ))
+        return out, raw_len
+
+    def test_a_hosted_model_gets_the_whole_result(self):
+        out, raw_len = self._dispatch(139_620)       # a 131k-context model
+        assert raw_len > tool_budget.MAX_TOOL_RESULT_CHARS
+        assert "truncated" not in out
+        assert json.loads(out)["contract_count"] == 8
+
+    def test_a_small_model_is_still_held_to_8000(self):
+        out, raw_len = self._dispatch(tool_budget.MAX_TOOL_RESULT_CHARS_PER_TURN)
+        assert raw_len > tool_budget.MAX_TOOL_RESULT_CHARS
+        assert "truncated" in out
+        assert '"wikidata"' in out          # it leads, so the cut spares it

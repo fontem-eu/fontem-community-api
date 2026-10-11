@@ -7,7 +7,7 @@ had searched, investigated, or written to a Studio project — production had
 
 These pin the record: one row per call, naming the tool, its arguments and
 what came back, addressable by the id minted where the call ran. The result
-is capped at MAX_TOOL_RESULT_CHARS so a tool returning 90k of JSON cannot
+is capped at MAX_TOOL_RESULT_CEILING so a tool returning 90k of JSON cannot
 make the conversation store mostly tool output.
 """
 import asyncio
@@ -115,12 +115,12 @@ def test_a_stored_result_is_capped():
     # One row can never be unbounded, whatever the tool returned.
     from src.assistant import tool_budget
 
-    big = dict(TOOL_EVENT, result="x" * (tool_budget.MAX_TOOL_RESULT_CHARS + 5_000))
+    big = dict(TOOL_EVENT, result="x" * (tool_budget.MAX_TOOL_RESULT_CEILING + 5_000))
     repo = InMemoryAssistRepository()
     svc = _service([_sse("tool_result", big), _sse("done", {})], repo)
     _run(_turn(svc))
     tool = [m for m in _messages(repo) if m.role == "tool"][0]
-    assert len(tool.extras["result"]) == tool_budget.MAX_TOOL_RESULT_CHARS
+    assert len(tool.extras["result"]) == tool_budget.MAX_TOOL_RESULT_CEILING
 
 
 def test_the_row_is_addressable_by_the_id_minted_where_it_ran():

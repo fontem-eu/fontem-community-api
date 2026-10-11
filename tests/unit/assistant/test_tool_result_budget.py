@@ -18,9 +18,12 @@ measurement rig was safe while the product was not, which is exactly why
 nothing surfaced until a browser drove it.
 """
 from src.assistant.tool_budget import (
+    MAX_TOOL_RESULT_CEILING,
     MAX_TOOL_RESULT_CHARS,
     MAX_TOOL_RESULT_CHARS_PER_TURN,
     cap_tool_result,
+    new_turn_budget,
+    per_result_cap,
 )
 
 
@@ -85,3 +88,39 @@ def test_budget_never_goes_negative():
     for _ in range(5):
         _, remaining = cap_tool_result("q" * 10_000, remaining)
         assert remaining >= 0
+
+
+# ── per-result cap scales with the model ──────────────────────────────
+
+
+def test_small_models_keep_the_measured_floor():
+    # 32k-context local models: a 14,000 turn budget, a quarter of which is
+    # less than the floor the staging e2e was measured at.
+    assert per_result_cap(new_turn_budget(MAX_TOOL_RESULT_CHARS_PER_TURN)) == MAX_TOOL_RESULT_CHARS
+
+
+def test_hosted_models_get_a_quarter_of_their_turn():
+    # A 131k-context hosted model's turn budget (~139,620 characters).
+    assert per_result_cap(new_turn_budget(139_620)) == 139_620 // 4
+
+
+def test_no_model_gets_more_than_the_ceiling():
+    assert per_result_cap(new_turn_budget(1_240_626)) == MAX_TOOL_RESULT_CEILING
+
+
+def test_an_old_style_budget_gets_the_floor():
+    assert per_result_cap([50_000]) == MAX_TOOL_RESULT_CHARS
+
+
+def test_a_9k_result_survives_whole_on_a_hosted_model():
+    # The real investigate_entity result that was cut on staging.
+    budget = new_turn_budget(139_620)
+    out, left = cap_tool_result("r" * 9_275, budget[0], per_result_cap(budget))
+    assert out == "r" * 9_275
+    assert left == 139_620 - 9_275
+
+
+def test_the_turn_remaining_still_binds_before_the_per_result_cap():
+    out, left = cap_tool_result("r" * 30_000, 5_000, 34_905)
+    assert left == 0
+    assert out.startswith("r" * 5_000) and "truncated" in out

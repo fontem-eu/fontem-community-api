@@ -1036,7 +1036,8 @@ class ToolRuntime:
                 _record_call(traced, call_id, name, args, out, started, 0)
                 return out, 0
             out = await doc.read()
-            capped, budget[0] = tool_budget.cap_tool_result(out, budget[0])
+            capped, budget[0] = tool_budget.cap_tool_result(
+                out, budget[0], tool_budget.per_result_cap(budget))
             _record_call(traced, call_id, name, args, capped, started, len(out))
             return capped, len(out)
 
@@ -1045,7 +1046,8 @@ class ToolRuntime:
         # read_document is: `doc` is bound to the turn.
         if name in ("mcp__gmr__find_in_document", "mcp__gmr__replace_part"):
             out = await _answer_doc_edit(doc, name, args)
-            capped, budget[0] = tool_budget.cap_tool_result(out, budget[0])
+            capped, budget[0] = tool_budget.cap_tool_result(
+                out, budget[0], tool_budget.per_result_cap(budget))
             _record_call(traced, call_id, name, args, capped, started, len(out))
             return capped, len(out)
 
@@ -1106,7 +1108,8 @@ class ToolRuntime:
             _capture_names(name_cache, json.loads(raw))
         except (ValueError, TypeError):
             pass
-        capped, budget[0] = tool_budget.cap_tool_result(raw, budget[0])
+        capped, budget[0] = tool_budget.cap_tool_result(
+            raw, budget[0], tool_budget.per_result_cap(budget))
         _record_call(traced, call_id, name, args, capped, started, len(raw))
         return capped, len(raw)
 
@@ -1523,7 +1526,8 @@ class ToolRuntime:
             graph = {}
 
         # Order is what survives the per-result cap: dispatch keeps the
-        # first MAX_TOOL_RESULT_CHARS and drops the rest, and a real company
+        # head of a result and drops the rest (8,000 characters on a small
+        # model, see tool_budget.per_result_cap), and a real company
         # (Sanofi CZ, staging, 2026-10-11) came to 9,275 before any Wikidata.
         # So the short, high-value parts lead and the bulky ones follow.
         result = {

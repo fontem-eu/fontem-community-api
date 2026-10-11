@@ -22,8 +22,15 @@ from __future__ import annotations
 import json
 import time
 
-#: Ceiling on a single tool result before it enters the conversation.
+#: Ceiling on a single tool result before it enters the conversation, for
+#: a model with the smallest budget. Larger models get more: see
+#: `per_result_cap`.
 MAX_TOOL_RESULT_CHARS = 8_000
+
+#: The most any single result gets, whatever the model. A 1M-token model's
+#: turn budget is ~1.2M characters; a quarter of that in one result would
+#: be a slow, costly turn for no gain over this.
+MAX_TOOL_RESULT_CEILING = 40_000
 
 #: Ceiling on ALL tool results in one turn, together.
 #:
@@ -56,10 +63,34 @@ BUDGET_EXHAUSTED = (
 )
 
 
-def cap_tool_result(result: str, remaining: int) -> tuple[str, int]:
+def per_result_cap(budget: list) -> int:
+    """How much of one tool result this turn's model can be given.
+
+    A quarter of the turn's whole budget, between MAX_TOOL_RESULT_CHARS and
+    MAX_TOOL_RESULT_CEILING. The fixed 8,000 was sized for 32k-context local
+    models and held every model to it: on staging an investigate_entity
+    result for a real company came to 9,275 characters and was cut, on a
+    hosted model with ~140,000 of turn budget to spare (2026-10-11).
+
+    The small models keep 8,000 — a quarter of their 14,000 is less — and
+    that is measured, not assumed: doubling the 1.7B's tool input timed out
+    the staging e2e (attest 27451/27452). A 131k-context model now gets
+    ~35,000; a 1M-context one the ceiling.
+
+    ``budget`` is the cell from `new_turn_budget`; a bare ``[remaining]``
+    from an older caller gets the floor.
+    """
+    if len(budget) < 2 or not budget[1]:
+        return MAX_TOOL_RESULT_CHARS
+    return min(MAX_TOOL_RESULT_CEILING, max(MAX_TOOL_RESULT_CHARS, budget[1] // 4))
+
+
+def cap_tool_result(result: str, remaining: int,
+                    per_result: int = MAX_TOOL_RESULT_CHARS) -> tuple[str, int]:
     """Trim one tool result to fit the turn's remaining budget.
 
-    Returns the text to send and the budget left after it.
+    Returns the text to send and the budget left after it. ``per_result``
+    is this turn's ceiling on one result (`per_result_cap`).
 
     Truncation is announced in-band. Cut silently, the model reports the
     first 8k characters as the whole record, and on a transparency platform
@@ -69,7 +100,7 @@ def cap_tool_result(result: str, remaining: int) -> tuple[str, int]:
     """
     if remaining <= 0:
         return BUDGET_EXHAUSTED, 0
-    allowance = min(MAX_TOOL_RESULT_CHARS, remaining)
+    allowance = min(per_result, remaining)
     if len(result) <= allowance:
         return result, remaining - len(result)
     kept = result[:allowance]
