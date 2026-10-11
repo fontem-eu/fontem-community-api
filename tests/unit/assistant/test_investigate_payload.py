@@ -283,3 +283,22 @@ class TestWikidataRidesAlong:
         _, out = _investigate_linked(_Linked(wikidata_status=503))
         assert "wikidata" not in out
         assert out["contract_count"] == 8
+
+    def test_it_survives_the_cap_on_an_oversized_result(self):
+        # The cap keeps the head of the text. A real company came to 9,275
+        # characters before any Wikidata, so a block appended at the end
+        # was the first thing cut.
+        class _Huge(_Linked):
+            async def get(self, url, params=None, **_):
+                if "/companies/" in url and "/contracts" not in url:
+                    # A corporate group the size real ones reach.
+                    members = [{"gmr_id": f"m{i}", "name": f"Member Company {i} GmbH",
+                                "country": "DEU", "contracts": i} for i in range(120)]
+                    return _Resp({**PROPS, "wikidata_qid": "Q81230",
+                                  "group": {"root_name": "Siemens AG", "members": members}})
+                return await super().get(url, params=params)
+        raw, _ = _investigate_linked(_Huge())
+        assert len(raw) > tool_budget.MAX_TOOL_RESULT_CHARS
+        capped, _ = tool_budget.cap_tool_result(raw, tool_budget.MAX_TOOL_RESULT_CHARS_PER_TURN)
+        assert '"wikidata"' in capped
+        assert "Grégory Doucet" in capped or "Germany" in capped
