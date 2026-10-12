@@ -13,9 +13,11 @@ from sqlalchemy import select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.domain.discussion import Discussion, Post
+from src.domain.discussion import Discussion, Photo, Post
 from src.infra.postgres.models import (
+    DiscussionFollowModel,
     DiscussionModel,
+    DiscussionPhotoModel,
     DiscussionPostModel,
     DiscussionReportModel,
     DiscussionVoiceModel,
@@ -75,7 +77,7 @@ def _post(row) -> Post:
     )
 
 
-class PgDiscussionRepository(DiscussionRepository):
+class PgDiscussionRepository(DiscussionRepository):  # pylint: disable=too-many-public-methods
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
 
@@ -113,6 +115,7 @@ class PgDiscussionRepository(DiscussionRepository):
         row = result.first()
         return _thread(row) if row else None
 
+    # pylint: disable-next=too-many-arguments
     async def list_for_entity(
         self, entity_type: str, entity_id: str, *, viewer_id: str | None,
         sort: str, limit: int, offset: int,
@@ -230,6 +233,55 @@ class PgDiscussionRepository(DiscussionRepository):
                 {"d": discussion_id, "u": user_id},
             )
         await self._session.commit()
+
+    # ── following ─────────────────────────────────────────────
+
+    async def set_follow(self, discussion_id: str, user_id: str, on: bool) -> None:
+        if on:
+            await self._session.execute(
+                pg_insert(DiscussionFollowModel)
+                .values(discussion_id=discussion_id, user_id=user_id)
+                .on_conflict_do_nothing()
+            )
+        else:
+            await self._session.execute(
+                text("DELETE FROM discussion_follows "
+                     "WHERE discussion_id = CAST(:d AS uuid) AND user_id = CAST(:u AS uuid)"),
+                {"d": discussion_id, "u": user_id},
+            )
+        await self._session.commit()
+
+    async def is_following(self, discussion_id: str, user_id: str) -> bool:
+        result = await self._session.execute(
+            text("SELECT 1 FROM discussion_follows "
+                 "WHERE discussion_id = CAST(:d AS uuid) AND user_id = CAST(:u AS uuid)"),
+            {"d": discussion_id, "u": user_id},
+        )
+        return result.first() is not None
+
+    async def mark_seen(self, discussion_id: str, user_id: str) -> None:
+        await self._session.execute(
+            text("UPDATE discussion_follows SET last_seen_at = now() "
+                 "WHERE discussion_id = CAST(:d AS uuid) AND user_id = CAST(:u AS uuid)"),
+            {"d": discussion_id, "u": user_id},
+        )
+        await self._session.commit()
+
+    async def following(self, user_id: str, *, limit: int, offset: int) -> list[tuple[Discussion, int]]:
+        result = await self._session.execute(
+            text(f"SELECT {_THREAD_COLUMNS}, "
+                 "  (SELECT count(*) FROM discussion_posts n "
+                 "    WHERE n.discussion_id = d.id AND n.status = 'published' "
+                 "      AND n.author_id <> CAST(:viewer AS uuid) "
+                 "      AND n.created_at > f.last_seen_at) AS new_posts "
+                 "FROM discussion_follows f "
+                 "JOIN discussions d ON d.id = f.discussion_id "
+                 "JOIN users u ON u.id = d.author_id "
+                 "WHERE f.user_id = CAST(:viewer AS uuid) AND d.status = 'published' "
+                 "ORDER BY d.last_activity_at DESC, d.id LIMIT :limit OFFSET :offset"),
+            {"viewer": user_id, "limit": limit, "offset": offset},
+        )
+        return [(_thread(r), r.new_posts) for r in result]
 
     # ── an author's recent history ────────────────────────────
 
@@ -362,3 +414,82 @@ class PgDiscussionRepository(DiscussionRepository):
             {"since": since, "n": min_blocks},
         )
         return [{"user_id": str(r.author_id), "name": r.name, "blocks": r.blocks} for r in result]
+
+    # ── photos ────────────────────────────────────────────────
+
+    @staticmethod
+    def _photo(row: DiscussionPhotoModel) -> Photo:
+        return Photo(
+            id=str(row.id), post_id=str(row.post_id), author_id=str(row.author_id),
+            storage_key=row.storage_key, content_type=row.content_type, bytes=row.bytes,
+            caption=row.caption, status=row.status,
+            decided_by=str(row.decided_by) if row.decided_by else None,
+            decided_at=row.decided_at, reason=row.reason, created_at=row.created_at,
+        )
+
+    async def add_photo(self, photo: Photo) -> Photo:
+        row = DiscussionPhotoModel(
+            id=photo.id or str(uuid4()), post_id=photo.post_id, author_id=photo.author_id,
+            storage_key=photo.storage_key, content_type=photo.content_type, bytes=photo.bytes,
+            caption=photo.caption, status=photo.status, reason="",
+            created_at=datetime.now(timezone.utc),
+        )
+        self._session.add(row)
+        await self._session.commit()
+        return self._photo(row)
+
+    async def get_photo(self, photo_id: str) -> Photo | None:
+        row = (await self._session.execute(
+            select(DiscussionPhotoModel).where(DiscussionPhotoModel.id == photo_id)
+        )).scalar_one_or_none()
+        return self._photo(row) if row else None
+
+    async def photos_for(self, post_ids: list[str]) -> list[Photo]:
+        if not post_ids:
+            return []
+        rows = (await self._session.execute(
+            select(DiscussionPhotoModel)
+            .where(DiscussionPhotoModel.post_id.in_(post_ids))
+            .order_by(DiscussionPhotoModel.created_at, DiscussionPhotoModel.id)
+        )).scalars().all()
+        return [self._photo(r) for r in rows]
+
+    async def photo_count(self, post_id: str) -> int:
+        result = await self._session.execute(
+            text("SELECT count(*) FROM discussion_photos "
+                 "WHERE post_id = CAST(:p AS uuid) AND status <> 'removed'"),
+            {"p": post_id},
+        )
+        return result.scalar_one()
+
+    async def photos_since(self, author_id: str, since: datetime) -> int:
+        result = await self._session.execute(
+            text("SELECT count(*) FROM discussion_photos "
+                 "WHERE author_id = CAST(:a AS uuid) AND created_at >= :since"),
+            {"a": author_id, "since": since},
+        )
+        return result.scalar_one()
+
+    async def update_photo(self, photo_id: str, **fields) -> Photo | None:
+        row = (await self._session.execute(
+            select(DiscussionPhotoModel).where(DiscussionPhotoModel.id == photo_id)
+        )).scalar_one_or_none()
+        if row is None:
+            return None
+        for name, value in fields.items():
+            setattr(row, name, value)
+        await self._session.commit()
+        return self._photo(row)
+
+    async def pending_photos(self, limit: int) -> list[Photo]:
+        rows = (await self._session.execute(
+            select(DiscussionPhotoModel)
+            .where(DiscussionPhotoModel.status == "pending")
+            .order_by(DiscussionPhotoModel.created_at)
+            .limit(limit)
+        )).scalars().all()
+        return [self._photo(r) for r in rows]
+
+    async def log(self, action: str, actor_id: str, details: dict) -> None:
+        self._session.add(ModerationLogModel(action=action, details=details, actor_id=actor_id))
+        await self._session.commit()

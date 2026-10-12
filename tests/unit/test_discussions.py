@@ -452,7 +452,7 @@ def test_an_author_or_a_moderator_removes_a_post(client, services, people):  # p
     opening = thread["posts"][0]["id"]
     assert client.delete(f"/discussions/posts/{opening}", headers=_h("mod")).status_code == 200
     assert client.get(f"/discussions/{thread['id']}").status_code == 404
-    assert services["discussion_repo"].log[-1]["action"] == "discussion_post_removed"
+    assert services["discussion_repo"].log_lines[-1]["action"] == "discussion_post_removed"
 
 
 def test_a_post_removed_while_checked_stays_removed(client, services, people):  # pylint: disable=unused-argument
@@ -482,3 +482,35 @@ def test_repeat_blockers_are_listed_for_moderators(client, services, people):  #
 def test_subject_names_the_entity_and_thread():
     assert subject_of("company", "ACME") == 'company "ACME"'
     assert subject_of("grant", "", "Why?") == 'grant, in the thread "Why?"'
+
+
+# ── following ────────────────────────────────────────────────
+
+
+def test_starting_or_commenting_follows_and_the_list_counts_whats_new(client, services, people):  # pylint: disable=unused-argument
+    thread = _published(client, services)
+    assert client.get(f"/discussions/{thread['id']}", headers=_h("ana")).json()["following"] is True
+    _comment(client, thread["id"], "bea", "First.")
+    _check(services, OK)
+    assert client.get(f"/discussions/{thread['id']}", headers=_h("bea")).json()["following"] is True
+
+    # Ana has not looked since Bea's comment.
+    [item] = client.get("/discussions/following", headers=_h("ana")).json()["items"]
+    assert item["id"] == thread["id"]
+    assert item["new_posts"] == 1
+    client.get(f"/discussions/{thread['id']}", headers=_h("ana"))
+    assert client.get("/discussions/following", headers=_h("ana")).json()["items"][0]["new_posts"] == 0
+    # Her own posts are not news to her.
+    _comment(client, thread["id"], "ana", "Thanks.")
+    _check(services, OK)
+    assert client.get("/discussions/following", headers=_h("ana")).json()["items"][0]["new_posts"] == 0
+
+
+def test_follow_is_a_toggle_for_any_reader(client, services, people):  # pylint: disable=unused-argument
+    thread = _published(client, services)
+    assert client.post(f"/discussions/{thread['id']}/follow", headers=_h("caio")).json() == {"following": True}
+    assert len(client.get("/discussions/following", headers=_h("caio")).json()["items"]) == 1
+    assert client.post(f"/discussions/{thread['id']}/follow", headers=_h("caio")).json() == {"following": False}
+    assert client.get("/discussions/following", headers=_h("caio")).json()["items"] == []
+    assert client.get(f"/discussions/{thread['id']}").json()["following"] is False
+    assert client.post(f"/discussions/{thread['id']}/follow").status_code in (401, 403)

@@ -610,6 +610,42 @@ class DiscussionPostModel(Base):
     )
 
 
+class DiscussionPhotoModel(Base):
+    """A photo on a discussion post. Every one waits for a moderator."""
+    __tablename__ = "discussion_photos"
+    __table_args__ = (
+        Index("ix_discussion_photos_post", "post_id"),
+        Index("ix_discussion_photos_author", "author_id", "created_at"),
+        Index("ix_discussion_photos_pending", "created_at",
+              postgresql_where=text("status = 'pending'")),
+        CheckConstraint(
+            "status IN ('pending', 'approved', 'rejected', 'removed')",
+            name="ck_discussion_photos_status"),
+    )
+
+    id: Mapped[str] = mapped_column(UUID(as_uuid=False), primary_key=True, default=_new_uuid)
+    post_id: Mapped[str] = mapped_column(
+        UUID(as_uuid=False), ForeignKey("discussion_posts.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    author_id: Mapped[str] = mapped_column(
+        UUID(as_uuid=False), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    storage_key: Mapped[str] = mapped_column(Text, nullable=False)
+    content_type: Mapped[str] = mapped_column(Text, nullable=False)
+    bytes: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    caption: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    status: Mapped[str] = mapped_column(Text, nullable=False, default="pending")
+    decided_by: Mapped[str | None] = mapped_column(
+        UUID(as_uuid=False), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    decided_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
+    reason: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True), nullable=False, default=_utcnow
+    )
+
+
 class DiscussionVoiceModel(Base):
     __tablename__ = "discussion_voices"
     __table_args__ = (PrimaryKeyConstraint("discussion_id", "user_id"),)
@@ -619,6 +655,29 @@ class DiscussionVoiceModel(Base):
     )
     user_id: Mapped[str] = mapped_column(
         UUID(as_uuid=False), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True), nullable=False, default=_utcnow
+    )
+
+
+class DiscussionFollowModel(Base):
+    """A reader following a discussion; ``last_seen_at`` is when they last
+    opened it, so their list can say what is new since."""
+    __tablename__ = "discussion_follows"
+    __table_args__ = (
+        PrimaryKeyConstraint("discussion_id", "user_id"),
+        Index("ix_discussion_follows_user", "user_id"),
+    )
+
+    discussion_id: Mapped[str] = mapped_column(
+        UUID(as_uuid=False), ForeignKey("discussions.id", ondelete="CASCADE"), nullable=False
+    )
+    user_id: Mapped[str] = mapped_column(
+        UUID(as_uuid=False), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    last_seen_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True), nullable=False, default=_utcnow
     )
     created_at: Mapped[datetime] = mapped_column(
         TIMESTAMP(timezone=True), nullable=False, default=_utcnow

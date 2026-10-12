@@ -476,3 +476,22 @@ def test_the_discussions_downgrade_is_real(migrated_url):
     finally:
         engine.dispose()
     _alembic(migrated_url, "upgrade", "head")
+
+
+def test_031_adds_photos_and_follows(inspector):
+    tables = set(inspector.get_table_names())
+    assert {"discussion_photos", "discussion_follows"} <= tables
+    checks = {c["name"] for c in inspector.get_check_constraints("discussion_photos")}
+    assert "ck_discussion_photos_status" in checks
+
+
+def test_the_031_downgrade_is_real(migrated_url):
+    _alembic(migrated_url, "downgrade", "030")
+    engine = sa.create_engine(migrated_url)
+    try:
+        names = set(sa.inspect(engine).get_table_names())
+        assert not {"discussion_photos", "discussion_follows"} & names
+        assert "discussion_posts" in names
+    finally:
+        engine.dispose()
+    _alembic(migrated_url, "upgrade", "head")

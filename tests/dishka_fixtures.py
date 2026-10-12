@@ -57,6 +57,7 @@ from src.services.briefing_service import BriefingService
 from src.services.report_service import ReportService
 from src.services.flower_service import FlowerService
 from src.services.discussion_service import DiscussionService
+from src.services.discussion_photo_service import DiscussionPhotoService
 from src.repositories.discussion_repository import DiscussionRepository
 from src.services.refresh_token_service import RefreshTokenService
 from src.services.mail_service import MailService
@@ -300,6 +301,10 @@ class InMemoryProvider(Provider):
     @provide(scope=Scope.REQUEST)
     def discussion_service(self) -> DiscussionService:
         return self._svc["discussion_svc"]
+
+    @provide(scope=Scope.REQUEST)
+    def discussion_photo_service(self) -> DiscussionPhotoService:
+        return self._svc["photo_svc"]
 
     @provide(scope=Scope.APP)
     def proxy_client(self) -> ClaudeProxyClient:

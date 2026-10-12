@@ -118,6 +118,7 @@ def _thread_view(thread: Discussion, *, viewer_id: str | None) -> dict:
 
 
 class DiscussionService:  # pylint: disable=too-many-public-methods
+    # pylint: disable-next=too-many-arguments,too-many-positional-arguments
     def __init__(
         self,
         repo: DiscussionRepository,
@@ -224,6 +225,7 @@ class DiscussionService:  # pylint: disable=too-many-public-methods
 
     # ── reading ──────────────────────────────────────────────
 
+    # pylint: disable-next=too-many-arguments
     async def list_for_entity(self, viewer_id: str | None, entity_type: str, entity_id: str,
                               *, sort: str = "voices", limit: int = 20, offset: int = 0) -> dict:
         if entity_type not in ENTITY_TYPES:
@@ -261,8 +263,12 @@ class DiscussionService:  # pylint: disable=too-many-public-methods
         posts = [p for p in await self._repo.posts(thread.id)
                  if p.status == "published" or moderator
                  or (p.author_id == viewer_id and p.status != "removed")]
+        following = bool(viewer_id) and await self._repo.is_following(thread.id, viewer_id)
+        if following:
+            await self._repo.mark_seen(thread.id, viewer_id)
         return {
             **_thread_view(thread, viewer_id=viewer_id),
+            "following": following,
             "posts": [_post_view(p, viewer_id=viewer_id, moderator=moderator) for p in posts],
             "can": {
                 "post": self._authz.can_do(principal, Action.DISCUSSIONS_POST),
@@ -275,6 +281,7 @@ class DiscussionService:  # pylint: disable=too-many-public-methods
 
     # ── writing ──────────────────────────────────────────────
 
+    # pylint: disable-next=too-many-arguments,too-many-positional-arguments
     async def start(self, user_id: str, entity_type: str, entity_id: str,
                     title: str, body: str) -> dict:
         if entity_type not in ENTITY_TYPES:
@@ -290,6 +297,8 @@ class DiscussionService:  # pylint: disable=too-many-public-methods
                        title=title, author_id=user_id),
             Post(author_id=user_id, body_md=body, status="pending"),
         )
+        # Starting a discussion follows it: the author wants to know.
+        await self._repo.set_follow(thread.id, user_id, True)
         return {**_thread_view(thread, viewer_id=user_id),
                 "posts": [_post_view(opening, viewer_id=user_id, moderator=False)]}
 
@@ -313,6 +322,7 @@ class DiscussionService:  # pylint: disable=too-many-public-methods
         await self._require_can_post(user_id)
         post = await self._repo.add_post(Post(discussion_id=thread.id, author_id=user_id,
                                               body_md=body, reply_to=parent_id, status="pending"))
+        await self._repo.set_follow(thread.id, user_id, True)
         return _post_view(post, viewer_id=user_id, moderator=False)
 
     async def post(self, viewer_id: str, post_id: str) -> dict:
@@ -337,6 +347,29 @@ class DiscussionService:  # pylint: disable=too-many-public-methods
         after = await self._repo.get(thread.id, user_id)
         return {"voices": after.voice_count if after else 0,
                 "voiced": bool(after and after.voiced)}
+
+    async def follow(self, user_id: str, discussion_id: str) -> dict:
+        """Follow a discussion, or stop following it."""
+        if await self._authz.principal(user_id) is None:
+            raise PermissionDenied("sign in to follow a discussion")
+        thread = await self._visible_thread(discussion_id, user_id, moderator=False)
+        if thread.status != "published":
+            raise NotFound(NO_DISCUSSION)
+        on = not await self._repo.is_following(thread.id, user_id)
+        await self._repo.set_follow(thread.id, user_id, on)
+        return {"following": on}
+
+    async def following(self, user_id: str, *, limit: int = 20, offset: int = 0) -> dict:
+        """What the reader follows, with what is new since they last looked."""
+        rows = await self._repo.following(user_id, limit=limit + 1, offset=offset)
+        items = []
+        for thread, new_posts in rows[:limit]:
+            if thread.entity_type == "story":
+                story = await self._reports.get_by_id(thread.entity_id)
+                if story is None or story.visibility not in _STORY_AUTH:
+                    continue
+            items.append({**_thread_view(thread, viewer_id=user_id), "new_posts": new_posts})
+        return {"items": items, "has_more": len(rows) > limit}
 
     async def remove(self, user_id: str, post_id: str) -> dict:
         principal = await self._authz.principal(user_id)

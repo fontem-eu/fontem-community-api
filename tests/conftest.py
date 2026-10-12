@@ -89,6 +89,7 @@ from src.services.report_service import ReportService
 from src.services.profile_service import ProfileService
 from src.services.flower_service import FlowerService
 from src.services.discussion_service import DiscussionService
+from src.services.discussion_photo_service import DiscussionPhotoService
 from src.services.exceptions import StoreUnavailable
 from src.services.refresh_token_service import RefreshTokenService
 from src.services.mail_service import MailService
@@ -141,6 +142,28 @@ class FakeEntityDirectory:
         if entity_id == "down":
             raise StoreUnavailable("the data service could not be reached; try again")
         return self.known.get((entity_type, entity_id))
+
+
+class FakePhotoStorage:
+    """Object storage for discussion photos, in a dict."""
+
+    def __init__(self) -> None:
+        self.objects: dict[str, tuple[bytes, str]] = {}
+
+    def upload(self, prefix: str, data: bytes, content_type: str) -> str:
+        key = f"{prefix}/{len(self.objects)}.img"
+        self.objects[key] = (data, content_type)
+        return key
+
+    @staticmethod
+    def presigned_get_url(key: str) -> str:
+        return f"https://test-presigned/{key}?sig=stub"
+
+    def delete_prefix(self, prefix: str) -> int:
+        gone = [k for k in self.objects if k.startswith(prefix)]
+        for key in gone:
+            del self.objects[key]
+        return len(gone)
 
 
 @pytest.fixture()
@@ -199,6 +222,8 @@ def services():
     entity_directory = FakeEntityDirectory()
     discussion_repo = InMemoryDiscussionRepository(user_repo)
     discussion_svc = DiscussionService(discussion_repo, report_repo, authz_svc, entity_directory)
+    photo_storage = FakePhotoStorage()
+    photo_svc = DiscussionPhotoService(discussion_repo, authz_svc, photo_storage)
     refresh_token_svc = RefreshTokenService(refresh_token_repo)
     mail_svc = MailService()  # MAIL_SUPPRESS defaults true → no real sends
     email_verify_svc = EmailVerificationService(auth_token_repo, user_repo, mail_svc)
@@ -249,6 +274,8 @@ def services():
         "entity_directory": entity_directory,
         "discussion_repo": discussion_repo,
         "discussion_svc": discussion_svc,
+        "photo_storage": photo_storage,
+        "photo_svc": photo_svc,
         "refresh_token_svc": refresh_token_svc,
         "mail_svc": mail_svc,
         "email_verify_svc": email_verify_svc,

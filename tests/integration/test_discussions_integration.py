@@ -172,3 +172,48 @@ def test_deleting_an_account_takes_its_discussions_with_it(client, user_id, user
 
     assert client.delete("/users/me", headers=make_headers(user_id)).status_code == 204
     assert client.get(f"/discussions/{thread_id}").status_code == 404
+
+
+def test_a_photo_is_cleaned_stored_and_waits(client, user_id, _minio):
+    # pylint: disable-next=import-outside-toplevel
+    import io
+
+    # pylint: disable-next=import-outside-toplevel
+    from PIL import Image
+
+    _drain()
+    thread = _start(client, user_id, title="Works on site").json()
+    _check("ok")
+    image = Image.new("RGB", (40, 30), (10, 120, 30))
+    raw = io.BytesIO()
+    exif = Image.Exif()
+    exif[0x8825] = {1: "N", 2: (38.0, 42.0, 0.0)}
+    image.save(raw, "JPEG", exif=exif)
+    r = client.post(f"/discussions/posts/{thread['posts'][0]['id']}/photos",
+                    files={"file": ("site.jpg", raw.getvalue(), "image/jpeg")},
+                    data={"caption": "North gate"}, headers=make_headers(user_id))
+    assert r.status_code == 201, r.text
+    photo = r.json()
+    assert photo["status"] == "pending"
+
+    stored = _sql("SELECT storage_key FROM discussion_photos WHERE id = CAST(:p AS uuid)",
+                  p=photo["id"])[0].storage_key
+    obj = _minio.get_client().get_object(os.environ["MINIO_BUCKET"], stored).read()
+    assert 0x8825 not in Image.open(io.BytesIO(obj)).getexif()
+    assert client.get(f"/discussions/{thread['id']}").json()["posts"][0]["photos"] == []
+
+
+def test_following_counts_what_others_posted_since_the_last_visit(client, user_id, user2_id):
+    _drain()
+    thread = _start(client, user_id, title="Who follows this?").json()
+    _check("ok")
+    client.post(f"/discussions/{thread['id']}/posts", json={"body": "News"},
+                headers=make_headers(user2_id))
+    _check("ok")
+    [item] = [i for i in client.get("/discussions/following", headers=make_headers(user_id)).json()["items"]
+              if i["id"] == thread["id"]]
+    assert item["new_posts"] == 1
+    client.get(f"/discussions/{thread['id']}", headers=make_headers(user_id))
+    [item] = [i for i in client.get("/discussions/following", headers=make_headers(user_id)).json()["items"]
+              if i["id"] == thread["id"]]
+    assert item["new_posts"] == 0
