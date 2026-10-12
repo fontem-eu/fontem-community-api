@@ -92,7 +92,7 @@ class ModerationError(Exception):
 
 
 @dataclass
-class Verdict:
+class ModerationResult:
     verdict: str
     categories: list[str] = field(default_factory=list)
     reason: str = ""
@@ -186,7 +186,7 @@ class ModerationClassifier:
             "chat_template_kwargs": {"enable_thinking": False},
         }
 
-    async def classify(self, body: str, *, title: str = "", subject: str = "") -> Verdict:
+    async def classify(self, body: str, *, title: str = "", subject: str = "") -> ModerationResult:
         started = time.monotonic()
         try:
             async with httpx.AsyncClient(timeout=self.timeout,
@@ -204,5 +204,5 @@ class ModerationClassifier:
         except (ValueError, KeyError, IndexError, TypeError) as exc:
             raise ModerationError(f"unexpected response: {response.text[:200]}") from exc
         verdict, categories, reason = parse(content)
-        return Verdict(verdict, categories, reason, model=self.model,
+        return ModerationResult(verdict, categories, reason, model=self.model,
                        ms=int((time.monotonic() - started) * 1000))

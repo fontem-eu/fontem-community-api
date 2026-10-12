@@ -17,7 +17,7 @@ import sqlalchemy as sa
 
 from src.api.di import make_container
 from src.repositories.discussion_repository import DiscussionRepository
-from src.services.discussion_moderation import Verdict
+from src.services.discussion_moderation import ModerationResult
 from src.services.discussion_service import DiscussionService
 from src.services.entity_directory import EntityDirectory
 from src.services.moderation_worker import run_once
@@ -32,7 +32,7 @@ class _Model:
 
     async def classify(self, body, *, title="", subject=""):  # pylint: disable=unused-argument
         categories = ["insult"] if self.verdict == "block" else []
-        return Verdict(self.verdict, categories, "x" if self.verdict != "ok" else "",
+        return ModerationResult(self.verdict, categories, "x" if self.verdict != "ok" else "",
                        model="scripted")
 
 

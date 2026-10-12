@@ -14,7 +14,7 @@ import pytest
 
 from src.domain.moderation import Sanction
 from src.services import discussion_service as ds
-from src.services.discussion_moderation import ModerationError, Verdict
+from src.services.discussion_moderation import ModerationError, ModerationResult
 from src.services.moderation_worker import run_once, subject_of
 from tests.conftest import _stable_uuid, make_headers, seed_user
 
@@ -32,7 +32,7 @@ class _Model:
         if isinstance(answer, Exception):
             raise answer
         verdict, categories, reason = answer
-        return Verdict(verdict, list(categories), reason, model="qwen3-4b", ms=5)
+        return ModerationResult(verdict, list(categories), reason, model="qwen3-4b", ms=5)
 
 
 def _check(services, *answers) -> _Model:
@@ -461,7 +461,7 @@ def test_a_post_removed_while_checked_stays_removed(client, services, people):  
     repo, svc = services["discussion_repo"], services["discussion_svc"]
     post, _thread = asyncio.run(repo.claim_next(timedelta(minutes=3)))
     client.delete(f"/discussions/posts/{opening}", headers=_h("ana"))
-    asyncio.run(svc.apply_verdict(post, Verdict("ok")))
+    asyncio.run(svc.apply_verdict(post, ModerationResult("ok")))
     assert asyncio.run(repo.get_post(opening)).status == "removed"
 
 

@@ -28,7 +28,7 @@ from src.domain.discussion import ENTITY_TYPES, MAX_APPEAL, MAX_BODY, MAX_TITLE,
 from src.repositories.discussion_repository import DiscussionRepository
 from src.repositories.report_repository import ReportRepository
 from src.services.authz import Action, AuthorizationService
-from src.services.discussion_moderation import Verdict
+from src.services.discussion_moderation import ModerationResult
 from src.services.entity_directory import EntityDirectory
 from src.services.exceptions import Conflict, InvalidInput, NotFound, PermissionDenied, TooSoon
 
@@ -48,6 +48,8 @@ REPORT_REASONS = ("insult", "harassment", "hate", "spam", "personal_data",
 SORTS = ("voices", "recent")
 DECISIONS = {"publish": "published", "block": "blocked", "remove": "removed"}
 _VERDICT_STATUS = {"ok": "published", "review": "held", "block": "blocked"}
+NO_DISCUSSION = "no such discussion"
+NO_POST = "no such post"
 
 # A story's discussions are seen by whoever may see the story: anonymous
 # readers only the openly public ones, signed-in readers the login-walled
@@ -198,14 +200,14 @@ class DiscussionService:  # pylint: disable=too-many-public-methods
         try:
             uuid.UUID(discussion_id)
         except ValueError as exc:
-            raise NotFound("no such discussion") from exc
+            raise NotFound(NO_DISCUSSION) from exc
         thread = await self._repo.get(discussion_id, viewer_id)
         if thread is None:
-            raise NotFound("no such discussion")
+            raise NotFound(NO_DISCUSSION)
         own = viewer_id is not None and thread.author_id == viewer_id
         if not (thread.status == "published" or moderator
                 or (own and thread.status != "removed")):
-            raise NotFound("no such discussion")
+            raise NotFound(NO_DISCUSSION)
         if thread.entity_type == "story":
             await self._story_visible(thread.entity_id, viewer_id)
         return thread
@@ -214,10 +216,10 @@ class DiscussionService:  # pylint: disable=too-many-public-methods
         try:
             uuid.UUID(post_id)
         except ValueError as exc:
-            raise NotFound("no such post") from exc
+            raise NotFound(NO_POST) from exc
         post = await self._repo.get_post(post_id)
         if post is None:
-            raise NotFound("no such post")
+            raise NotFound(NO_POST)
         return post
 
     # ── reading ──────────────────────────────────────────────
@@ -320,7 +322,7 @@ class DiscussionService:  # pylint: disable=too-many-public-methods
         moderator = self._moderator(principal)
         post = await self._post(post_id)
         if post.author_id != viewer_id and not moderator and post.status != "published":
-            raise NotFound("no such post")
+            raise NotFound(NO_POST)
         return _post_view(post, viewer_id=viewer_id, moderator=moderator)
 
     async def voice(self, user_id: str, discussion_id: str) -> dict:
@@ -328,7 +330,7 @@ class DiscussionService:  # pylint: disable=too-many-public-methods
         await self._authz.require(principal, Action.DISCUSSIONS_VOICE)
         thread = await self._visible_thread(discussion_id, user_id, moderator=False)
         if thread.status != "published":
-            raise NotFound("no such discussion")
+            raise NotFound(NO_DISCUSSION)
         if thread.author_id == user_id:
             raise InvalidInput("you cannot give your own discussion a voice")
         await self._repo.set_voice(thread.id, user_id, not thread.voiced)
@@ -357,7 +359,7 @@ class DiscussionService:  # pylint: disable=too-many-public-methods
             raise InvalidInput(f"unknown reason {reason!r}")
         post = await self._post(post_id)
         if post.status != "published":
-            raise NotFound("no such post")
+            raise NotFound(NO_POST)
         if post.author_id == user_id:
             raise InvalidInput("you cannot report your own post")
         await self._visible_thread(post.discussion_id, user_id, moderator=False)
@@ -372,7 +374,7 @@ class DiscussionService:  # pylint: disable=too-many-public-methods
         note = _text(note, low=1, high=MAX_APPEAL, what="appeal")
         post = await self._post(post_id)
         if post.author_id != user_id:
-            raise NotFound("no such post")
+            raise NotFound(NO_POST)
         if post.appeal is not None:
             raise Conflict("this post has already been appealed")
         if post.status != "blocked":
@@ -403,12 +405,12 @@ class DiscussionService:  # pylint: disable=too-many-public-methods
         decided = await self._repo.decide(post.id, DECISIONS[decision], user_id,
                                           (reason or "").strip()[:500])
         if decided is None:
-            raise NotFound("no such post")
+            raise NotFound(NO_POST)
         return _post_view(decided, viewer_id=user_id, moderator=True)
 
     # ── the moderation worker ────────────────────────────────
 
-    async def apply_verdict(self, post: Post, verdict: Verdict) -> Post | None:
+    async def apply_verdict(self, post: Post, verdict: ModerationResult) -> Post | None:
         """Record the model's answer. A post that stopped being pending while
         it was checked (its author removed it) is left as it is."""
         current = await self._repo.get_post(post.id)
