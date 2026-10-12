@@ -1,7 +1,7 @@
-"""Photos on discussion posts.
+"""Photos on discussion posts, and readers following discussions.
 
-A new table only. Guarded like 030: a database built by create_all already
-has it.
+New tables only, each guarded like 030: a database built by create_all
+already has them.
 
 Revision ID: 031
 Revises: 030
@@ -19,13 +19,30 @@ depends_on: Union[str, Sequence[str], None] = None
 _UUID = sa.dialects.postgresql.UUID(as_uuid=False)
 _TS = sa.dialects.postgresql.TIMESTAMP(timezone=True)
 _TABLE = "discussion_photos"
+_FOLLOWS = "discussion_follows"
 
 
 def upgrade() -> None:
-    bind = op.get_bind()
-    inspector = sa.inspect(bind)
-    if not inspector.has_table("discussion_posts") or inspector.has_table(_TABLE):
+    inspector = sa.inspect(op.get_bind())
+    if not inspector.has_table("discussion_posts"):
         return
+    if not inspector.has_table(_TABLE):
+        _create_photos()
+    if not inspector.has_table(_FOLLOWS):
+        op.create_table(
+            _FOLLOWS,
+            sa.Column("discussion_id", _UUID,
+                      sa.ForeignKey("discussions.id", ondelete="CASCADE"), nullable=False),
+            sa.Column("user_id", _UUID, sa.ForeignKey("users.id", ondelete="CASCADE"),
+                      nullable=False),
+            sa.Column("last_seen_at", _TS, nullable=False, server_default=sa.func.now()),
+            sa.Column("created_at", _TS, nullable=False, server_default=sa.func.now()),
+            sa.PrimaryKeyConstraint("discussion_id", "user_id"),
+        )
+        op.create_index("ix_discussion_follows_user", _FOLLOWS, ["user_id"])
+
+
+def _create_photos() -> None:
     op.create_table(
         _TABLE,
         sa.Column("id", _UUID, primary_key=True),
@@ -53,5 +70,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    if sa.inspect(op.get_bind()).has_table(_TABLE):
-        op.drop_table(_TABLE)
+    inspector = sa.inspect(op.get_bind())
+    for table in (_FOLLOWS, _TABLE):
+        if inspector.has_table(table):
+            op.drop_table(table)

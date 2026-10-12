@@ -60,6 +60,24 @@ class DiscussionRepository(ABC):  # pylint: disable=too-many-public-methods
     @abstractmethod
     async def set_voice(self, discussion_id: str, user_id: str, on: bool) -> None: ...
 
+    # ── following ─────────────────────────────────────────────
+
+    @abstractmethod
+    async def set_follow(self, discussion_id: str, user_id: str, on: bool) -> None: ...
+
+    @abstractmethod
+    async def is_following(self, discussion_id: str, user_id: str) -> bool: ...
+
+    @abstractmethod
+    async def mark_seen(self, discussion_id: str, user_id: str) -> None:
+        """The reader opened the discussion now (no-op unless following)."""
+
+    @abstractmethod
+    async def following(self, user_id: str, *, limit: int, offset: int) -> list[tuple[Discussion, int]]:
+        """Published discussions the reader follows, most recently active
+        first, each with the number of published posts by others since the
+        reader last opened it."""
+
     # ── an author's recent history ────────────────────────────
 
     @abstractmethod

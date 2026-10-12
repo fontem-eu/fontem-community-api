@@ -170,6 +170,20 @@ async def get_post(
     return await svc.post(user.id, post_id)
 
 
+@router.get("/following")
+@inject
+async def following(
+    limit: Annotated[int, Query(ge=1, le=50)] = 20,
+    offset: Annotated[int, Query(ge=0, le=10_000)] = 0,
+    *,
+    svc: FromDishka[DiscussionService],
+    user: Annotated[User, Depends(get_current_user)],
+) -> dict:
+    """The discussions you follow — ones you started or commented in, and
+    ones you chose to — with how many posts are new since you last looked."""
+    return await svc.following(user.id, limit=limit, offset=offset)
+
+
 @router.get("/{discussion_id}", openapi_extra=_OPEN)
 @inject
 async def get_discussion(
@@ -225,6 +239,18 @@ async def toggle_voice(
 ) -> dict:
     """Give a discussion your voice, or take it back."""
     return await svc.voice(user.id, discussion_id)
+
+
+@router.post("/{discussion_id}/follow")
+@inject
+async def toggle_follow(
+    discussion_id: UuidPath,
+    *,
+    svc: FromDishka[DiscussionService],
+    user: Annotated[User, Depends(get_current_user)],
+) -> dict:
+    """Follow a discussion, or stop following it."""
+    return await svc.follow(user.id, discussion_id)
 
 
 @router.delete("/posts/{post_id}")

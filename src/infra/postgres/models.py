@@ -661,6 +661,29 @@ class DiscussionVoiceModel(Base):
     )
 
 
+class DiscussionFollowModel(Base):
+    """A reader following a discussion; ``last_seen_at`` is when they last
+    opened it, so their list can say what is new since."""
+    __tablename__ = "discussion_follows"
+    __table_args__ = (
+        PrimaryKeyConstraint("discussion_id", "user_id"),
+        Index("ix_discussion_follows_user", "user_id"),
+    )
+
+    discussion_id: Mapped[str] = mapped_column(
+        UUID(as_uuid=False), ForeignKey("discussions.id", ondelete="CASCADE"), nullable=False
+    )
+    user_id: Mapped[str] = mapped_column(
+        UUID(as_uuid=False), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    last_seen_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True), nullable=False, default=_utcnow
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True), nullable=False, default=_utcnow
+    )
+
+
 class DiscussionReportModel(Base):
     """A reader's report of a post. One per reader per post."""
     __tablename__ = "discussion_reports"

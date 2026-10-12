@@ -25,6 +25,8 @@ class InMemoryDiscussionRepository(DiscussionRepository):
         self._posts: dict[str, Post] = {}
         self._next_attempt: dict[str, datetime] = {}
         self._voices: dict[str, set[str]] = {}
+        # (discussion_id, user_id) -> last seen
+        self._follows: dict[tuple[str, str], datetime] = {}
         # (post_id, user_id) -> resolved?
         self._reports: dict[tuple[str, str], bool] = {}
         self.log_lines: list[dict] = []
@@ -151,6 +153,35 @@ class InMemoryDiscussionRepository(DiscussionRepository):
             voices.add(user_id)
         else:
             voices.discard(user_id)
+
+    # ── following ─────────────────────────────────────────────
+
+    async def set_follow(self, discussion_id: str, user_id: str, on: bool) -> None:
+        key = (discussion_id, user_id)
+        if on:
+            self._follows.setdefault(key, _now())
+        else:
+            self._follows.pop(key, None)
+
+    async def is_following(self, discussion_id: str, user_id: str) -> bool:
+        return (discussion_id, user_id) in self._follows
+
+    async def mark_seen(self, discussion_id: str, user_id: str) -> None:
+        if (discussion_id, user_id) in self._follows:
+            self._follows[(discussion_id, user_id)] = _now()
+
+    async def following(self, user_id: str, *, limit: int, offset: int) -> list[tuple[Discussion, int]]:
+        rows = []
+        for (thread_id, follower), seen in self._follows.items():
+            thread = self._threads.get(thread_id)
+            if follower != user_id or thread is None or thread.status != "published":
+                continue
+            new = sum(1 for p in self._posts.values()
+                      if p.discussion_id == thread_id and p.status == "published"
+                      and p.author_id != user_id and p.created_at > seen)
+            rows.append((await self._read_thread(thread, user_id), new))
+        rows.sort(key=lambda r: r[0].last_activity_at, reverse=True)
+        return rows[offset:offset + limit]
 
     # ── an author's recent history ────────────────────────────
 

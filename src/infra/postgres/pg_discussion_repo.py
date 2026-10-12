@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.domain.discussion import Discussion, Photo, Post
 from src.infra.postgres.models import (
+    DiscussionFollowModel,
     DiscussionModel,
     DiscussionPhotoModel,
     DiscussionPostModel,
@@ -232,6 +233,55 @@ class PgDiscussionRepository(DiscussionRepository):  # pylint: disable=too-many-
                 {"d": discussion_id, "u": user_id},
             )
         await self._session.commit()
+
+    # ── following ─────────────────────────────────────────────
+
+    async def set_follow(self, discussion_id: str, user_id: str, on: bool) -> None:
+        if on:
+            await self._session.execute(
+                pg_insert(DiscussionFollowModel)
+                .values(discussion_id=discussion_id, user_id=user_id)
+                .on_conflict_do_nothing()
+            )
+        else:
+            await self._session.execute(
+                text("DELETE FROM discussion_follows "
+                     "WHERE discussion_id = CAST(:d AS uuid) AND user_id = CAST(:u AS uuid)"),
+                {"d": discussion_id, "u": user_id},
+            )
+        await self._session.commit()
+
+    async def is_following(self, discussion_id: str, user_id: str) -> bool:
+        result = await self._session.execute(
+            text("SELECT 1 FROM discussion_follows "
+                 "WHERE discussion_id = CAST(:d AS uuid) AND user_id = CAST(:u AS uuid)"),
+            {"d": discussion_id, "u": user_id},
+        )
+        return result.first() is not None
+
+    async def mark_seen(self, discussion_id: str, user_id: str) -> None:
+        await self._session.execute(
+            text("UPDATE discussion_follows SET last_seen_at = now() "
+                 "WHERE discussion_id = CAST(:d AS uuid) AND user_id = CAST(:u AS uuid)"),
+            {"d": discussion_id, "u": user_id},
+        )
+        await self._session.commit()
+
+    async def following(self, user_id: str, *, limit: int, offset: int) -> list[tuple[Discussion, int]]:
+        result = await self._session.execute(
+            text(f"SELECT {_THREAD_COLUMNS}, "
+                 "  (SELECT count(*) FROM discussion_posts n "
+                 "    WHERE n.discussion_id = d.id AND n.status = 'published' "
+                 "      AND n.author_id <> CAST(:viewer AS uuid) "
+                 "      AND n.created_at > f.last_seen_at) AS new_posts "
+                 "FROM discussion_follows f "
+                 "JOIN discussions d ON d.id = f.discussion_id "
+                 "JOIN users u ON u.id = d.author_id "
+                 "WHERE f.user_id = CAST(:viewer AS uuid) AND d.status = 'published' "
+                 "ORDER BY d.last_activity_at DESC, d.id LIMIT :limit OFFSET :offset"),
+            {"viewer": user_id, "limit": limit, "offset": offset},
+        )
+        return [(_thread(r), r.new_posts) for r in result]
 
     # ── an author's recent history ────────────────────────────
 
