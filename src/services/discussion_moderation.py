@@ -109,7 +109,6 @@ _THINK = re.compile(r"<think>.*?</think>", re.DOTALL)
 # set: one of 91 answers, a correct block, lost that way.
 _VERDICT_FIELD = re.compile(r'"verdict"\s*:\s*"(ok|review|block)"', re.IGNORECASE)
 _CATEGORIES_FIELD = re.compile(r'"categories"\s*:\s*\[([^\]]*)\]')
-_REASON_FIELD = re.compile(r'"reason"\s*:\s*"(.*)"\s*}?\s*$', re.DOTALL)
 
 
 class ModerationError(Exception):
@@ -165,18 +164,36 @@ def parse(content: str) -> tuple[str, list[str], str]:
     verdict = str(data.get("verdict", "")).strip().lower()
     if verdict not in VERDICTS:
         raise ModerationError(f"not a verdict: {verdict!r}")
-    raw = data.get("categories") or []
-    if isinstance(raw, str):
-        raw = [raw]
-    categories = []
-    for item in raw if isinstance(raw, list) else []:
-        name = str(item).strip().lower()
-        if name in CATEGORIES and name not in categories:
-            categories.append(name)
+    categories = _categories(data.get("categories"))
     reason = str(data.get("reason") or "").strip()[:500]
     if verdict == "ok":
         reason = ""
     return verdict, categories, reason
+
+
+def _categories(raw) -> list[str]:
+    """The known categories in an answer's list, once each, in order."""
+    if isinstance(raw, str):
+        raw = [raw]
+    out: list[str] = []
+    for item in raw if isinstance(raw, list) else []:
+        name = str(item).strip().lower()
+        if name in CATEGORIES and name not in out:
+            out.append(name)
+    return out
+
+
+def _reason_of(text: str) -> str:
+    """Everything between the reason's opening quote and the answer's last
+    quote — string search, not a regex, so a long answer cannot make it
+    backtrack."""
+    key = text.find('"reason"')
+    colon = text.find(":", key) if key >= 0 else -1
+    start = text.find('"', colon + 1) if colon >= 0 else -1
+    end = text.rfind('"')
+    if start < 0 or end <= start:
+        return ""
+    return text[start + 1:end].replace('\\"', '"')
 
 
 def _salvage(text: str) -> dict | None:
@@ -187,11 +204,10 @@ def _salvage(text: str) -> dict | None:
     if verdict is None:
         return None
     categories = _CATEGORIES_FIELD.search(text)
-    reason = _REASON_FIELD.search(text)
     return {
         "verdict": verdict.group(1),
         "categories": re.findall(r'"(\w+)"', categories.group(1)) if categories else [],
-        "reason": reason.group(1).replace('\\"', '"') if reason else "",
+        "reason": _reason_of(text),
     }
 
 
