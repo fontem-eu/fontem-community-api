@@ -39,7 +39,11 @@ CATEGORIES = (
 #: llama-server; testing and staging point at the scripted mock below, so the
 #: e2e gate can drive each verdict on purpose.
 DEFAULT_URL = "http://llama-server.llm-service.svc.cluster.local:8080"  # NOSONAR - in-cluster service
-DEFAULT_MODEL = "qwen3-4b"
+#: The name llama-server's router serves the model under. Not the picker id
+#: the assistant uses ("qwen3-4b"): the router answers that one with
+#: 400 "model 'qwen3-4b' not found", which would fail every check and hand
+#: every post to a moderator.
+DEFAULT_MODEL = "qwen3-4b-q4_k_m"
 
 #: How long one check may take. A warm 4B answers in about two seconds; the
 #: first call after the router swapped models took 9-15 s when measured. A

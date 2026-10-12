@@ -84,7 +84,8 @@ def test_from_env_defaults_to_the_shared_server_and_the_4b(monkeypatch):
     monkeypatch.delenv("MODERATION_MODEL", raising=False)
     classifier = ModerationClassifier.from_env()
     assert classifier.base_url == "http://llama-server.llm-service.svc.cluster.local:8080"
-    assert classifier.model == "qwen3-4b"
+    # The router's served name; it refuses the assistant's picker id.
+    assert classifier.model == "qwen3-4b-q4_k_m"
 
 
 # ── calling the model ────────────────────────────────────────
