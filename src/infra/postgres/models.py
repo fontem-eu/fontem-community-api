@@ -518,6 +518,136 @@ class ModerationLogModel(Base):
     )
 
 
+# ── Discussions ──────────────────────────────────────────────
+#
+# Threads on an entity, the posts inside them, and the "voices" people give
+# a thread. Deleting an account deletes its threads (with every post in
+# them), its posts and its voices: the cascade does it, so the account
+# deletion in routers/users.py needs no statement of its own here.
+#
+# Counts are not stored. A thread's voices and comments are counted when
+# read — a handful of index lookups per page — so nothing can drift when an
+# account and everything it touched disappears in one cascade.
+
+
+class DiscussionModel(Base):
+    __tablename__ = "discussions"
+    __table_args__ = (
+        Index("ix_discussions_entity", "entity_type", "entity_id", "status",
+              text("last_activity_at DESC")),
+        Index("ix_discussions_recent", "status", text("last_activity_at DESC")),
+        Index("ix_discussions_author", "author_id"),
+        CheckConstraint(
+            "entity_type IN ('story', 'company', 'authority', 'lobbyist', 'contract', 'grant')",
+            name="ck_discussions_entity_type"),
+        CheckConstraint(
+            "status IN ('pending', 'published', 'held', 'blocked', 'removed')",
+            name="ck_discussions_status"),
+    )
+
+    id: Mapped[str] = mapped_column(UUID(as_uuid=False), primary_key=True, default=_new_uuid)
+    entity_type: Mapped[str] = mapped_column(Text, nullable=False)
+    entity_id: Mapped[str] = mapped_column(Text, nullable=False)
+    entity_label: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    title: Mapped[str] = mapped_column(Text, nullable=False)
+    author_id: Mapped[str] = mapped_column(
+        UUID(as_uuid=False), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    status: Mapped[str] = mapped_column(Text, nullable=False, default="pending")
+    last_activity_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True), nullable=False, default=_utcnow
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True), nullable=False, default=_utcnow
+    )
+
+
+class DiscussionPostModel(Base):
+    __tablename__ = "discussion_posts"
+    __table_args__ = (
+        Index("ix_discussion_posts_thread", "discussion_id", "created_at"),
+        Index("ix_discussion_posts_author", "author_id", "created_at"),
+        # The moderation worker's queue: only pending rows, oldest first.
+        Index("ix_discussion_posts_pending", "next_attempt_at",
+              postgresql_where=text("status = 'pending'")),
+        Index("ix_discussion_posts_held", "created_at",
+              postgresql_where=text("status = 'held'")),
+        CheckConstraint(
+            "status IN ('pending', 'published', 'held', 'blocked', 'removed')",
+            name="ck_discussion_posts_status"),
+    )
+
+    id: Mapped[str] = mapped_column(UUID(as_uuid=False), primary_key=True, default=_new_uuid)
+    discussion_id: Mapped[str] = mapped_column(
+        UUID(as_uuid=False), ForeignKey("discussions.id", ondelete="CASCADE"), nullable=False
+    )
+    author_id: Mapped[str] = mapped_column(
+        UUID(as_uuid=False), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    body_md: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    is_opening: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    reply_to: Mapped[str | None] = mapped_column(
+        UUID(as_uuid=False), ForeignKey("discussion_posts.id", ondelete="CASCADE"),
+        nullable=True,
+    )
+    status: Mapped[str] = mapped_column(Text, nullable=False, default="pending")
+    moderation: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    next_attempt_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True), nullable=False, default=_utcnow
+    )
+    blocked_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
+    decided_by: Mapped[str | None] = mapped_column(
+        UUID(as_uuid=False), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    appeal: Mapped[str | None] = mapped_column(Text, nullable=True)
+    appealed_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True), nullable=False, default=_utcnow
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True), nullable=False, default=_utcnow, onupdate=_utcnow
+    )
+
+
+class DiscussionVoiceModel(Base):
+    __tablename__ = "discussion_voices"
+    __table_args__ = (PrimaryKeyConstraint("discussion_id", "user_id"),)
+
+    discussion_id: Mapped[str] = mapped_column(
+        UUID(as_uuid=False), ForeignKey("discussions.id", ondelete="CASCADE"), nullable=False
+    )
+    user_id: Mapped[str] = mapped_column(
+        UUID(as_uuid=False), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True), nullable=False, default=_utcnow
+    )
+
+
+class DiscussionReportModel(Base):
+    """A reader's report of a post. One per reader per post."""
+    __tablename__ = "discussion_reports"
+    __table_args__ = (PrimaryKeyConstraint("post_id", "user_id"),)
+
+    post_id: Mapped[str] = mapped_column(
+        UUID(as_uuid=False), ForeignKey("discussion_posts.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    user_id: Mapped[str] = mapped_column(
+        UUID(as_uuid=False), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    reason: Mapped[str] = mapped_column(Text, nullable=False, default="other")
+    details: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    #: Set when a moderator has looked at the post since this report.
+    resolved_at: Mapped[datetime | None] = mapped_column(
+        TIMESTAMP(timezone=True), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True), nullable=False, default=_utcnow
+    )
+
+
 class ConversationModel(Base):
     __tablename__ = "conversations"
 

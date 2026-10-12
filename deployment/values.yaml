@@ -20,3 +20,11 @@ feedRefresh:
   enabled: false
   schedule: "20 */6 * * *"
   timeoutSeconds: 1800
+
+# The discussion moderation worker. Off by default for the same reason as
+# feedRefresh: the chart and the image advance independently, so each
+# environment turns it on once its image contains src/jobs/moderation_worker.
+# llmUrl / model default to the shared llama-server and qwen3-4b; testing and
+# staging point llmUrl at the scripted moderator (/mock-llm/moderation).
+moderation:
+  enabled: false

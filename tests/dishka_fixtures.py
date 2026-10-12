@@ -56,6 +56,8 @@ from src.services.named_query_service import NamedQueryService
 from src.services.briefing_service import BriefingService
 from src.services.report_service import ReportService
 from src.services.flower_service import FlowerService
+from src.services.discussion_service import DiscussionService
+from src.repositories.discussion_repository import DiscussionRepository
 from src.services.refresh_token_service import RefreshTokenService
 from src.services.mail_service import MailService
 from src.services.email_verification_service import EmailVerificationService
@@ -290,6 +292,14 @@ class InMemoryProvider(Provider):
     @provide(scope=Scope.REQUEST)
     def flower_service(self) -> FlowerService:
         return self._svc["flower_svc"]
+
+    @provide(scope=Scope.REQUEST)
+    def discussion_repo(self) -> DiscussionRepository:
+        return self._svc["discussion_repo"]
+
+    @provide(scope=Scope.REQUEST)
+    def discussion_service(self) -> DiscussionService:
+        return self._svc["discussion_svc"]
 
     @provide(scope=Scope.APP)
     def proxy_client(self) -> ClaudeProxyClient:

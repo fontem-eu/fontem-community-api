@@ -500,3 +500,27 @@ def completion(step: dict, model: str) -> dict:
         "choices": [{"index": 0, "message": message, "finish_reason": finish}],
         "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0},
     }
+
+
+# ── the discussion moderator ───────────────────────────────────
+
+#: What an e2e post contains to choose the moderator's verdict. Anything
+#: without it is "ok". ``garbage`` answers something that is not a verdict,
+#: which is how a test reaches the worker's retry-then-hold path.
+MODERATION_MARKER = "E2E-MODERATE:"
+
+
+def moderation_answer(messages: list[dict]) -> str:
+    """The scripted moderator's reply: the JSON a real one would give."""
+    text = _last_user_text(messages)
+    match = re.search(MODERATION_MARKER + r"(\w+)", text)
+    wanted = match.group(1).lower() if match else "ok"
+    if wanted == "garbage":
+        return "I am not sure what you mean."
+    if wanted == "block":
+        return json.dumps({"verdict": "block", "categories": ["insult"],
+                           "reason": "The post insults a person."})
+    if wanted == "review":
+        return json.dumps({"verdict": "review", "categories": ["accusation"],
+                           "reason": "The post accuses a named person of a crime."})
+    return json.dumps({"verdict": "ok", "categories": [], "reason": ""})

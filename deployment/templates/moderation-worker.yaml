@@ -1,0 +1,79 @@
+{{- /*
+The discussion moderation worker (src/jobs/moderation_worker.py).
+
+Reads every new discussion post with the local model before anyone else can
+see it. One replica, one post at a time: the model runs on the llama-server
+GPU the assistant also uses, and the assistant is what people wait on in
+real time. A second replica would be safe (posts are claimed with SKIP
+LOCKED and a lease) but would occupy both of the GPU's slots.
+
+OFF BY DEFAULT, for the reason feedRefresh is: ArgoCD renders this chart from
+the service repo while the image tag comes from gitops, so a template can
+reach an environment before an image that has src/jobs/moderation_worker.py.
+Each environment turns it on when its image can run it.
+
+Where it sends posts is per environment. Production: the shared llama-server
+and qwen3-4b. testing and staging: the scripted moderator this same service
+serves at /mock-llm/moderation (only mounted where ASSIST_MOCK_MODEL is set),
+so the e2e gate decides each post's verdict instead of a contended 1.7B.
+*/}}
+{{- if and .Values.moderation .Values.moderation.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: fontem-moderation-worker
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app: fontem-moderation-worker
+spec:
+  replicas: 1
+  # Recreate, not RollingUpdate: two workers during a rollout would take
+  # both GPU slots for the length of the overlap.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: fontem-moderation-worker
+  template:
+    metadata:
+      labels:
+        app: fontem-moderation-worker
+    spec:
+      imagePullSecrets:
+        - name: regcred
+      # A worker stopped mid-check leaves its post leased for three minutes,
+      # then another worker takes it; nothing needs draining.
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: worker
+          image: contribute.void42.internal/fontem/fontem-community-api:{{ .Values.version }}
+          imagePullPolicy: Always
+          command: ["python", "-m", "src.jobs.moderation_worker"]
+          env:
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: fontem-postgres-credentials
+                  key: POSTGRES_PASSWORD
+            - name: DATABASE_URL
+              value: {{ .Values.databaseUrl | quote }}
+            - name: MODERATION_LLM_URL
+              value: {{ .Values.moderation.llmUrl | default "http://llama-server.llm-service.svc.cluster.local:8080" | quote }}
+            - name: MODERATION_MODEL
+              value: {{ .Values.moderation.model | default "qwen3-4b" | quote }}
+          resources:
+            requests:
+              cpu: "20m"
+              memory: "128Mi"
+            limits:
+              cpu: "500m"
+              memory: "384Mi"
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- end }}

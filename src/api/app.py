@@ -19,8 +19,8 @@ from src.api.di import make_container
 from src.services.activity_service import ActivityService
 from src.api.rate_limit import limiter
 from src.api.routers import (
-    activity, admin_users, auth, briefings, data_projects, dossiers, feed_catalogue,
-    flowers, groups, investigations, issues, moderation, reports, sharing, sitemap, tags,
+    activity, admin_users, auth, briefings, data_projects, discussions, dossiers,
+    feed_catalogue, flowers, groups, investigations, issues, moderation, reports, sharing, sitemap, tags,
     users, visualizations,
 )
 from src.assistant import mock_llm
@@ -31,6 +31,7 @@ from src.services.exceptions import (
     NotFound,
     PermissionDenied,
     StoreUnavailable,
+    TooSoon,
 )
 
 
@@ -297,6 +298,15 @@ def build_app(database_url: str | None = None) -> FastAPI:
             headers={"Retry-After": "60"},
         )
 
+    @application.exception_handler(TooSoon)
+    async def too_soon_handler(request: Request, exc: TooSoon) -> JSONResponse:
+        # 429 with the reason and the time it ends, so the composer can say
+        # "you can post again at 14:20" rather than just refusing.
+        return JSONResponse(
+            status_code=429, content={"detail": exc.message, **exc.payload},
+            headers={"Retry-After": str(exc.retry_after)},
+        )
+
     @application.exception_handler(DBAPIError)
     async def dbapi_error_handler(request: Request, exc: DBAPIError) -> JSONResponse:
         """Translate driver-level argument errors into a 400 instead of 500.
@@ -365,6 +375,7 @@ def build_app(database_url: str | None = None) -> FastAPI:
     application.include_router(flowers.router, prefix=_DATA_STORIES_PREFIX)
     application.include_router(flowers.router, prefix=_REPORTS_ALIAS_PREFIX, deprecated=True)
     application.include_router(issues.router)
+    application.include_router(discussions.router)
     application.include_router(activity.router)
     application.include_router(users.router)
     application.include_router(groups.router)
