@@ -89,6 +89,13 @@ the language of the post, saying what is wrong. Empty when ok.\
 """
 
 _THINK = re.compile(r"<think>.*?</think>", re.DOTALL)
+# For an answer that is almost JSON: a 4B writing the reason sometimes quotes
+# a word from the post without escaping it ("reason": ""xyz" is an insult"),
+# which breaks the object but not the verdict. Measured on the calibration
+# set: one of 91 answers, a correct block, lost that way.
+_VERDICT_FIELD = re.compile(r'"verdict"\s*:\s*"(ok|review|block)"', re.IGNORECASE)
+_CATEGORIES_FIELD = re.compile(r'"categories"\s*:\s*\[([^\]]*)\]')
+_REASON_FIELD = re.compile(r'"reason"\s*:\s*"(.*)"\s*}?\s*$', re.DOTALL)
 
 
 class ModerationError(Exception):
@@ -136,7 +143,9 @@ def parse(content: str) -> tuple[str, list[str], str]:
     try:
         data = json.loads(text[start:end + 1])
     except json.JSONDecodeError as exc:
-        raise ModerationError(f"unparseable answer: {text[:120]!r}") from exc
+        data = _salvage(text[start:end + 1])
+        if data is None:
+            raise ModerationError(f"unparseable answer: {text[:120]!r}") from exc
     if not isinstance(data, dict):
         raise ModerationError("the answer is not an object")
     verdict = str(data.get("verdict", "")).strip().lower()
@@ -154,6 +163,22 @@ def parse(content: str) -> tuple[str, list[str], str]:
     if verdict == "ok":
         reason = ""
     return verdict, categories, reason
+
+
+def _salvage(text: str) -> dict | None:
+    """The fields of an answer that is not quite JSON, or None when it has
+    no verdict at all. Only ever reads the verdict the model wrote; it never
+    guesses one."""
+    verdict = _VERDICT_FIELD.search(text)
+    if verdict is None:
+        return None
+    categories = _CATEGORIES_FIELD.search(text)
+    reason = _REASON_FIELD.search(text)
+    return {
+        "verdict": verdict.group(1),
+        "categories": re.findall(r'"(\w+)"', categories.group(1)) if categories else [],
+        "reason": reason.group(1).replace('\\"', '"') if reason else "",
+    }
 
 
 class ModerationClassifier:

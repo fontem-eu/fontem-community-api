@@ -142,3 +142,18 @@ def test_the_scripted_moderator_can_answer_garbage():
     answer = mock_llm.moderation_answer([{"role": "user", "content": "E2E-MODERATE:garbage"}])
     with pytest.raises(ModerationError):
         parse(answer)
+
+
+def test_an_answer_broken_by_an_unescaped_quote_still_gives_its_verdict():
+    # The calibration set's pl-05, word for word: a correct block whose
+    # reason quotes the post without escaping the quotes.
+    raw = ('{"verdict": "block", "categories": ["insult", "hate"], "reason": "Wypierdalać do '
+           'siebie" jest insultem wobec osoby."}')
+    verdict, categories, reason = parse(raw)
+    assert (verdict, categories) == ("block", ["insult", "hate"])
+    assert reason.startswith("Wypierdalać do siebie")
+
+
+def test_salvage_never_invents_a_verdict():
+    with pytest.raises(ModerationError):
+        parse('{"categories": ["insult"], "reason": "broken "quote" here"}')
