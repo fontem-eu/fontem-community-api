@@ -201,3 +201,19 @@ def test_a_photo_is_cleaned_stored_and_waits(client, user_id, _minio):
     obj = _minio.get_client().get_object(os.environ["MINIO_BUCKET"], stored).read()
     assert 0x8825 not in Image.open(io.BytesIO(obj)).getexif()
     assert client.get(f"/discussions/{thread['id']}").json()["posts"][0]["photos"] == []
+
+
+def test_following_counts_what_others_posted_since_the_last_visit(client, user_id, user2_id):
+    _drain()
+    thread = _start(client, user_id, title="Who follows this?").json()
+    _check("ok")
+    client.post(f"/discussions/{thread['id']}/posts", json={"body": "News"},
+                headers=make_headers(user2_id))
+    _check("ok")
+    [item] = [i for i in client.get("/discussions/following", headers=make_headers(user_id)).json()["items"]
+              if i["id"] == thread["id"]]
+    assert item["new_posts"] == 1
+    client.get(f"/discussions/{thread['id']}", headers=make_headers(user_id))
+    [item] = [i for i in client.get("/discussions/following", headers=make_headers(user_id)).json()["items"]
+              if i["id"] == thread["id"]]
+    assert item["new_posts"] == 0

@@ -364,6 +364,26 @@
     "title": "Body_upload_my_avatar_users_me_avatar_post",
     "type": "object"
    },
+   "Body_upload_photo_discussions_posts__post_id__photos_post": {
+    "properties": {
+     "caption": {
+      "default": "",
+      "maxLength": 200,
+      "title": "Caption",
+      "type": "string"
+     },
+     "file": {
+      "contentMediaType": "application/octet-stream",
+      "title": "File",
+      "type": "string"
+     }
+    },
+    "required": [
+     "file"
+    ],
+    "title": "Body_upload_photo_discussions_posts__post_id__photos_post",
+    "type": "object"
+   },
    "CommentRequest": {
     "properties": {
      "body": {
@@ -1212,6 +1232,26 @@
      }
     },
     "title": "OpenReviewRequest",
+    "type": "object"
+   },
+   "PhotoDecisionRequest": {
+    "properties": {
+     "decision": {
+      "maxLength": 20,
+      "title": "Decision",
+      "type": "string"
+     },
+     "reason": {
+      "default": "",
+      "maxLength": 500,
+      "title": "Reason",
+      "type": "string"
+     }
+    },
+    "required": [
+     "decision"
+    ],
+    "title": "PhotoDecisionRequest",
     "type": "object"
    },
    "PreviewRequest": {
@@ -10053,6 +10093,202 @@
     ]
    }
   },
+  "/discussions/following": {
+   "get": {
+    "description": "The discussions you follow \u2014 ones you started or commented in, and\nones you chose to \u2014 with how many posts are new since you last looked.",
+    "operationId": "following_discussions_following_get",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "limit",
+      "required": false,
+      "schema": {
+       "default": 20,
+       "maximum": 50,
+       "minimum": 1,
+       "title": "Limit",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "query",
+      "name": "offset",
+      "required": false,
+      "schema": {
+       "default": 0,
+       "maximum": 10000,
+       "minimum": 0,
+       "title": "Offset",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "query",
+      "name": "lang",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "pattern": "^[a-z]{2}$",
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Lang"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "additionalProperties": true,
+         "title": "Response Following Discussions Following Get",
+         "type": "object"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "400": {
+      "description": "Invalid request. Either a path parameter failed to bind (non-UUID where a UUID was expected) or the request body violated a value-level constraint not expressible in the JSON schema (e.g. file too large, password too short)."
+     },
+     "401": {
+      "description": "Authentication required. The caller did not supply a valid Bearer token, or the token was expired/revoked/banned."
+     },
+     "403": {
+      "description": "Permission denied. Caller is authenticated but the target resource is owned by someone else, or the caller's trust level / role is below the threshold for this operation."
+     },
+     "404": {
+      "description": "Resource not found. The path parameter resolved to a row that doesn't exist, or the row exists but the caller has no visibility (private reports return 404 rather than 403 to avoid leaking existence)."
+     },
+     "409": {
+      "description": "Conflict \u2014 the request can't proceed because the resource is in a state that conflicts with the requested operation. Common shapes: a user already flagged a target, an issue is closed and rejects new comments, a section is locked by another editor."
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     },
+     "429": {
+      "description": "Posting paused: a cooldown, too many posts waiting for their check, or the hourly limit."
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Following",
+    "tags": [
+     "discussions"
+    ]
+   }
+  },
+  "/discussions/moderation/photos/{photo_id}": {
+   "post": {
+    "description": "Moderators: approve, reject or remove a photo.",
+    "operationId": "moderation_decide_photo_discussions_moderation_photos__photo_id__post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "photo_id",
+      "required": true,
+      "schema": {
+       "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+       "title": "Photo Id",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "lang",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "pattern": "^[a-z]{2}$",
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Lang"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/PhotoDecisionRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "additionalProperties": true,
+         "title": "Response Moderation Decide Photo Discussions Moderation Photos  Photo Id  Post",
+         "type": "object"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "400": {
+      "description": "Invalid request. Either a path parameter failed to bind (non-UUID where a UUID was expected) or the request body violated a value-level constraint not expressible in the JSON schema (e.g. file too large, password too short)."
+     },
+     "401": {
+      "description": "Authentication required. The caller did not supply a valid Bearer token, or the token was expired/revoked/banned."
+     },
+     "403": {
+      "description": "Permission denied. Caller is authenticated but the target resource is owned by someone else, or the caller's trust level / role is below the threshold for this operation."
+     },
+     "404": {
+      "description": "Resource not found. The path parameter resolved to a row that doesn't exist, or the row exists but the caller has no visibility (private reports return 404 rather than 403 to avoid leaking existence)."
+     },
+     "409": {
+      "description": "Conflict \u2014 the request can't proceed because the resource is in a state that conflicts with the requested operation. Common shapes: a user already flagged a target, an issue is closed and rejects new comments, a section is locked by another editor."
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     },
+     "429": {
+      "description": "Posting paused: a cooldown, too many posts waiting for their check, or the hourly limit."
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Moderation Decide Photo",
+    "tags": [
+     "discussions"
+    ]
+   }
+  },
   "/discussions/moderation/posts/{post_id}": {
    "post": {
     "description": "Moderators: publish, block or remove a post.",
@@ -10151,7 +10387,7 @@
   },
   "/discussions/moderation/queue": {
    "get": {
-    "description": "Moderators: held posts (appeals first), reported posts, and authors\nblocked repeatedly this week.",
+    "description": "Moderators: held posts (appeals first), reported posts, photos\nwaiting for approval, and authors blocked repeatedly this week.",
     "operationId": "moderation_queue_discussions_moderation_queue_get",
     "parameters": [
      {
@@ -10232,6 +10468,92 @@
      }
     ],
     "summary": "Moderation Queue",
+    "tags": [
+     "discussions"
+    ]
+   }
+  },
+  "/discussions/photos/{photo_id}": {
+   "delete": {
+    "description": "Remove a photo: its author, or a moderator.",
+    "operationId": "remove_photo_discussions_photos__photo_id__delete",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "photo_id",
+      "required": true,
+      "schema": {
+       "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+       "title": "Photo Id",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "lang",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "pattern": "^[a-z]{2}$",
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Lang"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "additionalProperties": true,
+         "title": "Response Remove Photo Discussions Photos  Photo Id  Delete",
+         "type": "object"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "400": {
+      "description": "Invalid request. Either a path parameter failed to bind (non-UUID where a UUID was expected) or the request body violated a value-level constraint not expressible in the JSON schema (e.g. file too large, password too short)."
+     },
+     "401": {
+      "description": "Authentication required. The caller did not supply a valid Bearer token, or the token was expired/revoked/banned."
+     },
+     "403": {
+      "description": "Permission denied. Caller is authenticated but the target resource is owned by someone else, or the caller's trust level / role is below the threshold for this operation."
+     },
+     "404": {
+      "description": "Resource not found. The path parameter resolved to a row that doesn't exist, or the row exists but the caller has no visibility (private reports return 404 rather than 403 to avoid leaking existence)."
+     },
+     "409": {
+      "description": "Conflict \u2014 the request can't proceed because the resource is in a state that conflicts with the requested operation. Common shapes: a user already flagged a target, an issue is closed and rejects new comments, a section is locked by another editor."
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     },
+     "429": {
+      "description": "Posting paused: a cooldown, too many posts waiting for their check, or the hourly limit."
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Remove Photo",
     "tags": [
      "discussions"
     ]
@@ -10579,6 +10901,102 @@
     ]
    }
   },
+  "/discussions/posts/{post_id}/photos": {
+   "post": {
+    "description": "Add a photo to your post. It is cleaned (re-encoded, metadata and\nlocation stripped, virus-scanned) and waits for a moderator before\nanyone else sees it.",
+    "operationId": "upload_photo_discussions_posts__post_id__photos_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "post_id",
+      "required": true,
+      "schema": {
+       "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+       "title": "Post Id",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "lang",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "pattern": "^[a-z]{2}$",
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Lang"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "multipart/form-data": {
+       "schema": {
+        "$ref": "#/components/schemas/Body_upload_photo_discussions_posts__post_id__photos_post"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "201": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "additionalProperties": true,
+         "title": "Response Upload Photo Discussions Posts  Post Id  Photos Post",
+         "type": "object"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "400": {
+      "description": "Not a JPEG/PNG/WebP image, too large, or the post already carries five photos."
+     },
+     "401": {
+      "description": "Authentication required. The caller did not supply a valid Bearer token, or the token was expired/revoked/banned."
+     },
+     "403": {
+      "description": "Permission denied. Caller is authenticated but the target resource is owned by someone else, or the caller's trust level / role is below the threshold for this operation."
+     },
+     "404": {
+      "description": "Resource not found. The path parameter resolved to a row that doesn't exist, or the row exists but the caller has no visibility (private reports return 404 rather than 403 to avoid leaking existence)."
+     },
+     "409": {
+      "description": "Conflict \u2014 the request can't proceed because the resource is in a state that conflicts with the requested operation. Common shapes: a user already flagged a target, an issue is closed and rejects new comments, a section is locked by another editor."
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     },
+     "429": {
+      "description": "Posting paused: a cooldown, too many posts waiting for their check, or the hourly limit."
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Upload Photo",
+    "tags": [
+     "discussions"
+    ]
+   }
+  },
   "/discussions/posts/{post_id}/report": {
    "post": {
     "description": "Report a post to the moderators.",
@@ -10773,7 +11191,7 @@
   },
   "/discussions/{discussion_id}": {
    "get": {
-    "description": "A discussion with its posts.",
+    "description": "A discussion with its posts, and each post's photos.",
     "operationId": "get_discussion_discussions__discussion_id__get",
     "parameters": [
      {
@@ -10848,6 +11266,92 @@
     },
     "security": [],
     "summary": "Get Discussion",
+    "tags": [
+     "discussions"
+    ]
+   }
+  },
+  "/discussions/{discussion_id}/follow": {
+   "post": {
+    "description": "Follow a discussion, or stop following it.",
+    "operationId": "toggle_follow_discussions__discussion_id__follow_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "discussion_id",
+      "required": true,
+      "schema": {
+       "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+       "title": "Discussion Id",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "lang",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "pattern": "^[a-z]{2}$",
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Lang"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "additionalProperties": true,
+         "title": "Response Toggle Follow Discussions  Discussion Id  Follow Post",
+         "type": "object"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "400": {
+      "description": "Invalid request. Either a path parameter failed to bind (non-UUID where a UUID was expected) or the request body violated a value-level constraint not expressible in the JSON schema (e.g. file too large, password too short)."
+     },
+     "401": {
+      "description": "Authentication required. The caller did not supply a valid Bearer token, or the token was expired/revoked/banned."
+     },
+     "403": {
+      "description": "Permission denied. Caller is authenticated but the target resource is owned by someone else, or the caller's trust level / role is below the threshold for this operation."
+     },
+     "404": {
+      "description": "Resource not found. The path parameter resolved to a row that doesn't exist, or the row exists but the caller has no visibility (private reports return 404 rather than 403 to avoid leaking existence)."
+     },
+     "409": {
+      "description": "Conflict \u2014 the request can't proceed because the resource is in a state that conflicts with the requested operation. Common shapes: a user already flagged a target, an issue is closed and rejects new comments, a section is locked by another editor."
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     },
+     "429": {
+      "description": "Posting paused: a cooldown, too many posts waiting for their check, or the hourly limit."
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Toggle Follow",
     "tags": [
      "discussions"
     ]
