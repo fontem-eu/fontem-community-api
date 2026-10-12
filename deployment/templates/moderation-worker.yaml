@@ -60,7 +60,7 @@ spec:
             - name: MODERATION_LLM_URL
               value: {{ .Values.moderation.llmUrl | default "http://llama-server.llm-service.svc.cluster.local:8080" | quote }}
             - name: MODERATION_MODEL
-              value: {{ .Values.moderation.model | default "qwen3-4b" | quote }}
+              value: {{ .Values.moderation.model | default "qwen3-4b-q4_k_m" | quote }}
           resources:
             requests:
               cpu: "20m"
