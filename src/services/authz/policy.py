@@ -258,6 +258,10 @@ _VERIFIED_REQUIRED: frozenset[str] = frozenset({
     Action.ISSUES_COMMENT,
     Action.ISSUES_VOTE,
     Action.FLAGS_CREATE,
+    Action.DISCUSSIONS_POST,
+    Action.DISCUSSIONS_VOICE,
+    Action.DISCUSSIONS_REPORT,
+    Action.DISCUSSIONS_APPEAL,
     Action.TAGS_FOLLOW,
     Action.FLOWERS_GIVE,
     Action.INVESTIGATIONS_CREATE,
@@ -491,6 +495,24 @@ def _issues_comment(p: Principal, _r: ResourceRef | None) -> Decision:
     return Decision.deny("trust_level<commenter")
 
 
+def _discussions_post(p: Principal, _r: ResourceRef | None) -> Decision:
+    """Start a discussion or comment in one.
+
+    Any signed-in account from day one (the email check runs before this,
+    in evaluate()); every post is checked by the moderation model before
+    anyone else reads it, so trust is not what stands between a new
+    account and the public. ``mute`` stops it, as it stops commenting on
+    issues.
+    """
+    if p.sanction in ("mute", "suspend"):
+        return Decision.deny(f"sanctioned: {p.sanction}")
+    if _is_admin(p):
+        return Decision.allow(_ADMIN_OVERRIDE_REASON)
+    if _trust_at_least(p, "new_user"):
+        return Decision.allow("trust_level>=new_user")
+    return Decision.deny("trust_level<new_user")
+
+
 # ── Investigation checks ─────────────────────────────────────
 
 
@@ -608,6 +630,14 @@ POLICY: dict[Action, Callable[[Principal, ResourceRef | None], Decision]] = {
     Action.ISSUES_COMMENT: _issues_comment,
     Action.ISSUES_VOTE: _trust_at_least_factory("commenter"),
     Action.ISSUES_SET_STATUS: _trust_at_least_factory("moderator"),
+
+    # Discussions. Posting is any verified account, muted ones excepted;
+    # a voice, a report and an appeal are not speech, so mute leaves them.
+    Action.DISCUSSIONS_POST: _discussions_post,
+    Action.DISCUSSIONS_VOICE: _trust_at_least_factory("new_user"),
+    Action.DISCUSSIONS_REPORT: _trust_at_least_factory("new_user"),
+    Action.DISCUSSIONS_APPEAL: _trust_at_least_factory("new_user"),
+    Action.DISCUSSIONS_MODERATE: _trust_at_least_factory("moderator"),
 
     # Moderation. FLAGS_CREATE accepts any authenticated user — the
     # community needs a friction-free reporting button. Spam-tier abuse

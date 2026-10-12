@@ -54,3 +54,18 @@ class StoreUnavailable(Exception):
     def __init__(self, message: str = "Store unavailable") -> None:
         self.message = message
         super().__init__(message)
+
+
+class TooSoon(Exception):
+    """The caller may do this again, but not yet. Maps to 429.
+
+    ``payload`` says why and until when, so the client can show the wait
+    instead of a bare refusal.
+    """
+
+    def __init__(self, message: str = "Too soon", payload: dict | None = None,
+                 retry_after: int = 60) -> None:
+        self.message = message
+        self.payload = payload or {}
+        self.retry_after = max(1, int(retry_after))
+        super().__init__(message)

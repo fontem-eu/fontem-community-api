@@ -51,6 +51,7 @@ from src.infra.postgres.pg_moderation_repo import PgModerationRepository
 from src.infra.postgres.pg_permission_repo import PgPermissionRepository
 from src.infra.postgres.pg_report_repo import PgReportRepository
 from src.infra.postgres.pg_flower_repo import PgFlowerRepository
+from src.infra.postgres.pg_discussion_repo import PgDiscussionRepository
 from src.infra.postgres.pg_refresh_token_repo import PgRefreshTokenRepository
 from src.infra.postgres.pg_auth_token_repo import PgAuthTokenRepository
 from src.infra.postgres.pg_tag_follow_repo import PgTagFollowRepository
@@ -71,6 +72,7 @@ from src.repositories.moderation_repository import ModerationRepository
 from src.repositories.permission_repository import PermissionRepository
 from src.repositories.report_repository import ReportRepository
 from src.repositories.flower_repository import FlowerRepository
+from src.repositories.discussion_repository import DiscussionRepository
 from src.repositories.refresh_token_repository import RefreshTokenRepository
 from src.repositories.auth_token_repository import AuthTokenRepository
 from src.repositories.tag_follow_repository import TagFollowRepository
@@ -100,6 +102,8 @@ from src.services.email_verification_service import EmailVerificationService
 from src.services.password_reset_service import PasswordResetService
 from src.services.report_service import ReportService
 from src.services.flower_service import FlowerService
+from src.services.discussion_service import DiscussionService
+from src.services.entity_directory import EntityDirectory
 from src.services.tag_service import TagService
 
 
@@ -263,6 +267,10 @@ class RepositoryProvider(Provider):
     @provide(scope=Scope.REQUEST)
     def flower_repo(self, session: AsyncSession) -> FlowerRepository:
         return PgFlowerRepository(session)
+
+    @provide(scope=Scope.REQUEST)
+    def discussion_repo(self, session: AsyncSession) -> DiscussionRepository:
+        return PgDiscussionRepository(session)
 
     @provide(scope=Scope.REQUEST)
     def refresh_token_repo(self, session: AsyncSession) -> RefreshTokenRepository:
@@ -517,6 +525,20 @@ class ServiceProvider(Provider):
         authz: AuthorizationService,
     ) -> FlowerService:
         return FlowerService(flowers=flowers, reports=reports, authz=authz)
+
+    @provide(scope=Scope.APP)
+    def entity_directory(self) -> EntityDirectory:
+        return EntityDirectory()
+
+    @provide(scope=Scope.REQUEST)
+    def discussion_service(
+        self,
+        repo: DiscussionRepository,
+        reports: ReportRepository,
+        authz: AuthorizationService,
+        entities: EntityDirectory,
+    ) -> DiscussionService:
+        return DiscussionService(repo=repo, reports=reports, authz=authz, entities=entities)
 
 
 # ── Assistant module ──────────────────────────────────────────

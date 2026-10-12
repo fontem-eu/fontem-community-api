@@ -57,6 +57,16 @@ async def chat_completions(request: Request):
     )
 
 
+@router.post("/moderation/v1/chat/completions")
+async def moderation_completions(request: Request):
+    """The discussion moderator, scripted: the verdict a test's post asks for
+    (mock_llm.MODERATION_MARKER), so the e2e gate can drive a post to each
+    outcome. testing and staging point the moderation worker here."""
+    body = await request.json()
+    answer = mock_llm.moderation_answer(body.get("messages") or [])
+    return JSONResponse(mock_llm.completion({"text": answer}, body.get("model") or "mock-moderation"))
+
+
 @router.get("/v1/models")
 async def models():
     """Some clients list models before using one."""

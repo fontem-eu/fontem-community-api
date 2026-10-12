@@ -440,3 +440,39 @@ def test_029_indexes_the_studio_owner_page_order():
     assert built["column_sorting"] == {"updated_at": ("desc",), "id": ("desc",)}
     assert dropped is None
     assert again is not None
+
+
+DISCUSSION_TABLES = ("discussions", "discussion_posts", "discussion_voices", "discussion_reports")
+
+
+def test_upgrade_to_head_creates_the_discussion_tables(inspector):
+    assert set(DISCUSSION_TABLES) <= set(inspector.get_table_names())
+    indexes = {i["name"] for i in inspector.get_indexes("discussion_posts")}
+    assert {"ix_discussion_posts_pending", "ix_discussion_posts_held"} <= indexes
+
+
+def test_a_discussion_post_status_is_constrained_at_the_database(migrated_url):
+    engine = sa.create_engine(migrated_url)
+    author = "00000000-0000-4000-8000-0000000000d1"
+    insert = ("INSERT INTO discussions (id, entity_type, entity_id, title, author_id, status) "
+              "VALUES (gen_random_uuid(), :et, 'x', 't', :a, :st)")
+    try:
+        with engine.begin() as conn:
+            conn.execute(sa.text("INSERT INTO users (id, email, failed_login_attempts) VALUES (:a, 'd1@test', 0) "
+                                 "ON CONFLICT DO NOTHING"), {"a": author})
+            conn.execute(sa.text(insert), {"et": "company", "a": author, "st": "pending"})
+        for et, st in (("planet", "pending"), ("company", "approved")):
+            with pytest.raises(sa.exc.IntegrityError), engine.begin() as conn:
+                conn.execute(sa.text(insert), {"et": et, "a": author, "st": st})
+    finally:
+        engine.dispose()
+
+
+def test_the_discussions_downgrade_is_real(migrated_url):
+    _alembic(migrated_url, "downgrade", "029")
+    engine = sa.create_engine(migrated_url)
+    try:
+        assert not set(DISCUSSION_TABLES) & set(sa.inspect(engine).get_table_names())
+    finally:
+        engine.dispose()
+    _alembic(migrated_url, "upgrade", "head")

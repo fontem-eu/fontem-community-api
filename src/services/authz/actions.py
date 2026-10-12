@@ -102,6 +102,16 @@ class Action(StrEnum):
     ISSUES_VOTE = "issues:vote"
     ISSUES_SET_STATUS = "issues:set_status"
 
+    # ── Discussions ───────────────────────────────────────────
+    # Threads on an entity and the posts in them. Reading needs no action:
+    # published posts are public, and what else a reader may see (their own
+    # pending or blocked posts) is decided in DiscussionService.
+    DISCUSSIONS_POST = "discussions:post"         # start a thread, comment
+    DISCUSSIONS_VOICE = "discussions:voice"       # give a thread a voice
+    DISCUSSIONS_REPORT = "discussions:report"     # report a post
+    DISCUSSIONS_APPEAL = "discussions:appeal"     # appeal a blocked post
+    DISCUSSIONS_MODERATE = "discussions:moderate"  # the held queue, decisions
+
     # ── Moderation ────────────────────────────────────────────
     FLAGS_CREATE = "flags:create"
     FLAGS_READ_QUEUE = "flags:read_queue"

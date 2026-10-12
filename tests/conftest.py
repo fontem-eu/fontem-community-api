@@ -61,6 +61,7 @@ from src.infra.memory.mem_permission_repo import InMemoryPermissionRepository
 from src.infra.memory.mem_authz_audit_repo import InMemoryAuthzAuditRepository
 from src.infra.memory.mem_report_repo import InMemoryReportRepository
 from src.infra.memory.mem_flower_repo import InMemoryFlowerRepository
+from src.infra.memory.mem_discussion_repo import InMemoryDiscussionRepository
 from src.infra.memory.mem_refresh_token_repo import InMemoryRefreshTokenRepository
 from src.infra.memory.mem_auth_token_repo import InMemoryAuthTokenRepository
 from src.infra.memory.mem_tag_follow_repo import InMemoryTagFollowRepository
@@ -87,6 +88,8 @@ from tests.fake_query_executor import FakeQueryExecutor
 from src.services.report_service import ReportService
 from src.services.profile_service import ProfileService
 from src.services.flower_service import FlowerService
+from src.services.discussion_service import DiscussionService
+from src.services.exceptions import StoreUnavailable
 from src.services.refresh_token_service import RefreshTokenService
 from src.services.mail_service import MailService
 from src.services.email_verification_service import EmailVerificationService
@@ -121,6 +124,23 @@ def make_token(user_id: str = "user-1", email: str = "test@test.com",
 
 def make_headers(user_id: str = "user-1", **kwargs) -> dict:
     return {"Authorization": f"Bearer {make_token(user_id, **kwargs)}"}
+
+
+class FakeEntityDirectory:
+    """fontem-api's entity lookup, answered from a dict. ``down`` is an id
+    the graph cannot be asked about."""
+
+    def __init__(self) -> None:
+        self.known: dict[tuple[str, str], str] = {
+            ("company", "gmr-acme"): "ACME Construções, S.A.",
+            ("authority", "auth-lisboa"): "Câmara Municipal de Lisboa",
+            ("contract", "013031-2020"): "Aménagement du port",
+        }
+
+    async def label(self, entity_type: str, entity_id: str) -> str | None:
+        if entity_id == "down":
+            raise StoreUnavailable("the data service could not be reached; try again")
+        return self.known.get((entity_type, entity_id))
 
 
 @pytest.fixture()
@@ -176,6 +196,9 @@ def services():
     user_directory_svc = UserDirectoryService(user_directory_repo, authz_svc)
     tag_svc = TagService(report_repo, tag_follow_repo, perm_svc, authz_svc)
     flower_svc = FlowerService(flower_repo, report_repo, authz_svc)
+    entity_directory = FakeEntityDirectory()
+    discussion_repo = InMemoryDiscussionRepository(user_repo)
+    discussion_svc = DiscussionService(discussion_repo, report_repo, authz_svc, entity_directory)
     refresh_token_svc = RefreshTokenService(refresh_token_repo)
     mail_svc = MailService()  # MAIL_SUPPRESS defaults true → no real sends
     email_verify_svc = EmailVerificationService(auth_token_repo, user_repo, mail_svc)
@@ -223,6 +246,9 @@ def services():
         "user_directory_svc": user_directory_svc,
         "tag_svc": tag_svc,
         "flower_svc": flower_svc,
+        "entity_directory": entity_directory,
+        "discussion_repo": discussion_repo,
+        "discussion_svc": discussion_svc,
         "refresh_token_svc": refresh_token_svc,
         "mail_svc": mail_svc,
         "email_verify_svc": email_verify_svc,
