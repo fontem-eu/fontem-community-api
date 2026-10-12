@@ -5,10 +5,10 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from datetime import datetime, timedelta
 
-from src.domain.discussion import Discussion, Post
+from src.domain.discussion import Discussion, Photo, Post
 
 
-class DiscussionRepository(ABC):
+class DiscussionRepository(ABC):  # pylint: disable=too-many-public-methods
     # ── threads ───────────────────────────────────────────────
 
     @abstractmethod
@@ -21,6 +21,7 @@ class DiscussionRepository(ABC):
         whether they gave it a voice."""
 
     @abstractmethod
+    # pylint: disable-next=too-many-arguments
     async def list_for_entity(
         self, entity_type: str, entity_id: str, *, viewer_id: str | None,
         sort: str, limit: int, offset: int,
@@ -103,6 +104,36 @@ class DiscussionRepository(ABC):
     async def repeat_blockers(self, since: datetime, min_blocks: int) -> list[dict]:
         """Authors with at least ``min_blocks`` blocked posts since ``since``:
         ``[{user_id, name, blocks}]``, most first."""
+
+    # ── photos ────────────────────────────────────────────────
+
+    @abstractmethod
+    async def add_photo(self, photo: Photo) -> Photo: ...
+
+    @abstractmethod
+    async def get_photo(self, photo_id: str) -> Photo | None: ...
+
+    @abstractmethod
+    async def photos_for(self, post_ids: list[str]) -> list[Photo]:
+        """Every photo on these posts, any status, oldest first."""
+
+    @abstractmethod
+    async def photo_count(self, post_id: str) -> int:
+        """Photos on a post that have not been removed."""
+
+    @abstractmethod
+    async def photos_since(self, author_id: str, since: datetime) -> int: ...
+
+    @abstractmethod
+    async def update_photo(self, photo_id: str, **fields) -> Photo | None: ...
+
+    @abstractmethod
+    async def pending_photos(self, limit: int) -> list[Photo]:
+        """Photos waiting for a moderator, oldest first."""
+
+    @abstractmethod
+    async def log(self, action: str, actor_id: str, details: dict) -> None:
+        """A line in the moderation log."""
 
 
 #: How long a claimed post stays hidden from other workers.

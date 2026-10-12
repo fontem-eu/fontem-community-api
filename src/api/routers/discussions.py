@@ -13,15 +13,16 @@ from __future__ import annotations
 from typing import Annotated
 
 from dishka.integrations.fastapi import FromDishka, inject
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, File, Form, Query, Request, UploadFile
 from pydantic import BaseModel, Field
 
 from src.api.auth import get_current_user, get_optional_user
 from src.api.openapi_responses import RESOURCE_RESPONSES, UuidPath
 from src.api.rate_limit import limiter, scaled
 from src.api.schemas.text import Label
-from src.domain.discussion import MAX_APPEAL, MAX_BODY, MAX_TITLE
+from src.domain.discussion import MAX_APPEAL, MAX_BODY, MAX_CAPTION, MAX_TITLE
 from src.domain.user import User
+from src.services.discussion_photo_service import DiscussionPhotoService
 from src.services.discussion_service import DiscussionService
 
 router = APIRouter(
@@ -58,6 +59,11 @@ class AppealRequest(BaseModel):
 
 class DecisionRequest(BaseModel):
     decision: str = Field(max_length=20)  # publish, block, remove
+    reason: str = Field(default="", max_length=500)
+
+
+class PhotoDecisionRequest(BaseModel):
+    decision: str = Field(max_length=20)  # approve, reject, remove
     reason: str = Field(default="", max_length=500)
 
 
@@ -128,11 +134,14 @@ async def moderation_queue(
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
     *,
     svc: FromDishka[DiscussionService],
+    photos: FromDishka[DiscussionPhotoService],
     user: Annotated[User, Depends(get_current_user)],
 ) -> dict:
-    """Moderators: held posts (appeals first), reported posts, and authors
-    blocked repeatedly this week."""
-    return await svc.queue(user.id, limit=limit)
+    """Moderators: held posts (appeals first), reported posts, photos
+    waiting for approval, and authors blocked repeatedly this week."""
+    queue = await svc.queue(user.id, limit=limit)
+    queue["photos"] = await photos.queue(user.id, limit=limit)
+    return queue
 
 
 @router.post("/moderation/posts/{post_id}")
@@ -167,10 +176,11 @@ async def get_discussion(
     discussion_id: UuidPath,
     *,
     svc: FromDishka[DiscussionService],
+    photos: FromDishka[DiscussionPhotoService],
     user: Annotated[User | None, Depends(get_optional_user)],
 ) -> dict:
-    """A discussion with its posts."""
-    return await svc.thread(_uid(user), discussion_id)
+    """A discussion with its posts, and each post's photos."""
+    return await photos.attach(await svc.thread(_uid(user), discussion_id), _uid(user))
 
 
 # ── writing ──────────────────────────────────────────────────
@@ -255,3 +265,54 @@ async def appeal_post(
 ) -> dict:
     """Ask a moderator to look again at your blocked post. Once per post."""
     return await svc.appeal(user.id, post_id, body.note)
+
+
+# ── photos ───────────────────────────────────────────────────
+
+
+@router.post(
+    "/posts/{post_id}/photos", status_code=201,
+    responses={400: {"description": "Not a JPEG/PNG/WebP image, too large, or the "
+                                    "post already carries five photos."}},
+)
+@limiter.limit(scaled("60/hour"))
+@inject
+# pylint: disable-next=too-many-arguments,too-many-positional-arguments
+async def upload_photo(
+    request: Request,  # pylint: disable=unused-argument  # slowapi reads it
+    post_id: UuidPath,
+    *,
+    file: Annotated[UploadFile, File(...)],
+    caption: Annotated[Label, Form(max_length=MAX_CAPTION)] = "",
+    photos: FromDishka[DiscussionPhotoService],
+    user: Annotated[User, Depends(get_current_user)],
+) -> dict:
+    """Add a photo to your post. It is cleaned (re-encoded, metadata and
+    location stripped, virus-scanned) and waits for a moderator before
+    anyone else sees it."""
+    return await photos.upload(user.id, post_id, await file.read(), caption)
+
+
+@router.delete("/photos/{photo_id}")
+@inject
+async def remove_photo(
+    photo_id: UuidPath,
+    *,
+    photos: FromDishka[DiscussionPhotoService],
+    user: Annotated[User, Depends(get_current_user)],
+) -> dict:
+    """Remove a photo: its author, or a moderator."""
+    return await photos.remove(user.id, photo_id)
+
+
+@router.post("/moderation/photos/{photo_id}")
+@inject
+async def moderation_decide_photo(
+    photo_id: UuidPath,
+    body: PhotoDecisionRequest,
+    *,
+    photos: FromDishka[DiscussionPhotoService],
+    user: Annotated[User, Depends(get_current_user)],
+) -> dict:
+    """Moderators: approve, reject or remove a photo."""
+    return await photos.decide(user.id, photo_id, body.decision, body.reason)

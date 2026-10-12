@@ -32,7 +32,7 @@ MAX_APPEAL = 1000
 
 
 @dataclass
-class Discussion:
+class Discussion:  # pylint: disable=too-many-instance-attributes
     id: str = ""
     entity_type: str = ""
     entity_id: str = ""
@@ -51,7 +51,7 @@ class Discussion:
 
 
 @dataclass
-class Post:
+class Post:  # pylint: disable=too-many-instance-attributes
     id: str = ""
     discussion_id: str = ""
     author_id: str = ""
@@ -72,3 +72,31 @@ class Post:
     # Read-side, filled in by the repository's joins.
     author_name: str = ""
     open_reports: int = 0
+
+
+PHOTO_STATUSES = ("pending", "approved", "rejected", "removed")
+MAX_PHOTOS_PER_POST = 5
+MAX_PHOTOS_PER_DAY = 20
+MAX_CAPTION = 200
+
+
+@dataclass
+class Photo:  # pylint: disable=too-many-instance-attributes
+    """A photo on a post — the works on a contract, a site, a document.
+
+    The moderation model reads text only, so every photo waits for a person:
+    ``pending`` until a moderator approves or rejects it. Until then only its
+    author and the moderators can see it.
+    """
+    id: str = ""
+    post_id: str = ""
+    author_id: str = ""
+    storage_key: str = ""
+    content_type: str = ""
+    bytes: int = 0
+    caption: str = ""
+    status: str = "pending"
+    decided_by: str | None = None
+    decided_at: datetime | None = None
+    reason: str = ""
+    created_at: datetime | None = None

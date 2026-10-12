@@ -13,9 +13,10 @@ from sqlalchemy import select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.domain.discussion import Discussion, Post
+from src.domain.discussion import Discussion, Photo, Post
 from src.infra.postgres.models import (
     DiscussionModel,
+    DiscussionPhotoModel,
     DiscussionPostModel,
     DiscussionReportModel,
     DiscussionVoiceModel,
@@ -75,7 +76,7 @@ def _post(row) -> Post:
     )
 
 
-class PgDiscussionRepository(DiscussionRepository):
+class PgDiscussionRepository(DiscussionRepository):  # pylint: disable=too-many-public-methods
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
 
@@ -113,6 +114,7 @@ class PgDiscussionRepository(DiscussionRepository):
         row = result.first()
         return _thread(row) if row else None
 
+    # pylint: disable-next=too-many-arguments
     async def list_for_entity(
         self, entity_type: str, entity_id: str, *, viewer_id: str | None,
         sort: str, limit: int, offset: int,
@@ -362,3 +364,82 @@ class PgDiscussionRepository(DiscussionRepository):
             {"since": since, "n": min_blocks},
         )
         return [{"user_id": str(r.author_id), "name": r.name, "blocks": r.blocks} for r in result]
+
+    # ── photos ────────────────────────────────────────────────
+
+    @staticmethod
+    def _photo(row: DiscussionPhotoModel) -> Photo:
+        return Photo(
+            id=str(row.id), post_id=str(row.post_id), author_id=str(row.author_id),
+            storage_key=row.storage_key, content_type=row.content_type, bytes=row.bytes,
+            caption=row.caption, status=row.status,
+            decided_by=str(row.decided_by) if row.decided_by else None,
+            decided_at=row.decided_at, reason=row.reason, created_at=row.created_at,
+        )
+
+    async def add_photo(self, photo: Photo) -> Photo:
+        row = DiscussionPhotoModel(
+            id=photo.id or str(uuid4()), post_id=photo.post_id, author_id=photo.author_id,
+            storage_key=photo.storage_key, content_type=photo.content_type, bytes=photo.bytes,
+            caption=photo.caption, status=photo.status, reason="",
+            created_at=datetime.now(timezone.utc),
+        )
+        self._session.add(row)
+        await self._session.commit()
+        return self._photo(row)
+
+    async def get_photo(self, photo_id: str) -> Photo | None:
+        row = (await self._session.execute(
+            select(DiscussionPhotoModel).where(DiscussionPhotoModel.id == photo_id)
+        )).scalar_one_or_none()
+        return self._photo(row) if row else None
+
+    async def photos_for(self, post_ids: list[str]) -> list[Photo]:
+        if not post_ids:
+            return []
+        rows = (await self._session.execute(
+            select(DiscussionPhotoModel)
+            .where(DiscussionPhotoModel.post_id.in_(post_ids))
+            .order_by(DiscussionPhotoModel.created_at, DiscussionPhotoModel.id)
+        )).scalars().all()
+        return [self._photo(r) for r in rows]
+
+    async def photo_count(self, post_id: str) -> int:
+        result = await self._session.execute(
+            text("SELECT count(*) FROM discussion_photos "
+                 "WHERE post_id = CAST(:p AS uuid) AND status <> 'removed'"),
+            {"p": post_id},
+        )
+        return result.scalar_one()
+
+    async def photos_since(self, author_id: str, since: datetime) -> int:
+        result = await self._session.execute(
+            text("SELECT count(*) FROM discussion_photos "
+                 "WHERE author_id = CAST(:a AS uuid) AND created_at >= :since"),
+            {"a": author_id, "since": since},
+        )
+        return result.scalar_one()
+
+    async def update_photo(self, photo_id: str, **fields) -> Photo | None:
+        row = (await self._session.execute(
+            select(DiscussionPhotoModel).where(DiscussionPhotoModel.id == photo_id)
+        )).scalar_one_or_none()
+        if row is None:
+            return None
+        for name, value in fields.items():
+            setattr(row, name, value)
+        await self._session.commit()
+        return self._photo(row)
+
+    async def pending_photos(self, limit: int) -> list[Photo]:
+        rows = (await self._session.execute(
+            select(DiscussionPhotoModel)
+            .where(DiscussionPhotoModel.status == "pending")
+            .order_by(DiscussionPhotoModel.created_at)
+            .limit(limit)
+        )).scalars().all()
+        return [self._photo(r) for r in rows]
+
+    async def log(self, action: str, actor_id: str, details: dict) -> None:
+        self._session.add(ModerationLogModel(action=action, details=details, actor_id=actor_id))
+        await self._session.commit()

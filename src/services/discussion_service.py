@@ -118,6 +118,7 @@ def _thread_view(thread: Discussion, *, viewer_id: str | None) -> dict:
 
 
 class DiscussionService:  # pylint: disable=too-many-public-methods
+    # pylint: disable-next=too-many-arguments,too-many-positional-arguments
     def __init__(
         self,
         repo: DiscussionRepository,
@@ -224,6 +225,7 @@ class DiscussionService:  # pylint: disable=too-many-public-methods
 
     # ── reading ──────────────────────────────────────────────
 
+    # pylint: disable-next=too-many-arguments
     async def list_for_entity(self, viewer_id: str | None, entity_type: str, entity_id: str,
                               *, sort: str = "voices", limit: int = 20, offset: int = 0) -> dict:
         if entity_type not in ENTITY_TYPES:
@@ -275,6 +277,7 @@ class DiscussionService:  # pylint: disable=too-many-public-methods
 
     # ── writing ──────────────────────────────────────────────
 
+    # pylint: disable-next=too-many-arguments,too-many-positional-arguments
     async def start(self, user_id: str, entity_type: str, entity_id: str,
                     title: str, body: str) -> dict:
         if entity_type not in ENTITY_TYPES:

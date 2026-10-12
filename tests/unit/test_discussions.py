@@ -452,7 +452,7 @@ def test_an_author_or_a_moderator_removes_a_post(client, services, people):  # p
     opening = thread["posts"][0]["id"]
     assert client.delete(f"/discussions/posts/{opening}", headers=_h("mod")).status_code == 200
     assert client.get(f"/discussions/{thread['id']}").status_code == 404
-    assert services["discussion_repo"].log[-1]["action"] == "discussion_post_removed"
+    assert services["discussion_repo"].log_lines[-1]["action"] == "discussion_post_removed"
 
 
 def test_a_post_removed_while_checked_stays_removed(client, services, people):  # pylint: disable=unused-argument

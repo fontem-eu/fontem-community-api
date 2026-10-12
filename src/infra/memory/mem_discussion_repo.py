@@ -6,7 +6,7 @@ from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
-from src.domain.discussion import Discussion, Post
+from src.domain.discussion import Discussion, Photo, Post
 from src.repositories.discussion_repository import DiscussionRepository
 from src.repositories.user_repository import UserRepository
 
@@ -17,6 +17,7 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
+# pylint: disable-next=too-many-public-methods,too-many-instance-attributes
 class InMemoryDiscussionRepository(DiscussionRepository):
     def __init__(self, users: UserRepository | None = None) -> None:
         self._users = users
@@ -26,7 +27,8 @@ class InMemoryDiscussionRepository(DiscussionRepository):
         self._voices: dict[str, set[str]] = {}
         # (post_id, user_id) -> resolved?
         self._reports: dict[tuple[str, str], bool] = {}
-        self.log: list[dict] = []
+        self.log_lines: list[dict] = []
+        self._photos: dict[str, Photo] = {}
 
     async def _name(self, user_id: str) -> str:
         if self._users is None:
@@ -72,6 +74,7 @@ class InMemoryDiscussionRepository(DiscussionRepository):
         thread = self._threads.get(discussion_id)
         return await self._read_thread(thread, viewer_id) if thread else None
 
+    # pylint: disable-next=too-many-arguments
     async def list_for_entity(
         self, entity_type: str, entity_id: str, *, viewer_id: str | None,
         sort: str, limit: int, offset: int,
@@ -217,7 +220,7 @@ class InMemoryDiscussionRepository(DiscussionRepository):
         for key in self._reports:
             if key[0] == post_id:
                 self._reports[key] = True
-        self.log.append({"action": f"discussion_post_{status}", "post_id": post_id,
+        self.log_lines.append({"action": f"discussion_post_{status}", "post_id": post_id,
                          "actor_id": moderator_id, "previous": current.status, "reason": reason})
         return await self.get_post(post_id)
 
@@ -230,3 +233,41 @@ class InMemoryDiscussionRepository(DiscussionRepository):
                 for uid, n in counts.items() if n >= min_blocks]
         rows.sort(key=lambda r: (-r["blocks"], r["name"]))
         return rows
+
+    # ── photos ────────────────────────────────────────────────
+
+    async def add_photo(self, photo: Photo) -> Photo:
+        stored = replace(photo, id=photo.id or str(uuid4()), created_at=_now())
+        self._photos[stored.id] = stored
+        return deepcopy(stored)
+
+    async def get_photo(self, photo_id: str) -> Photo | None:
+        photo = self._photos.get(photo_id)
+        return deepcopy(photo) if photo else None
+
+    async def photos_for(self, post_ids: list[str]) -> list[Photo]:
+        rows = [deepcopy(p) for p in self._photos.values() if p.post_id in post_ids]
+        return sorted(rows, key=lambda p: p.created_at)
+
+    async def photo_count(self, post_id: str) -> int:
+        return sum(1 for p in self._photos.values()
+                   if p.post_id == post_id and p.status != "removed")
+
+    async def photos_since(self, author_id: str, since: datetime) -> int:
+        return sum(1 for p in self._photos.values()
+                   if p.author_id == author_id and p.created_at >= since)
+
+    async def update_photo(self, photo_id: str, **fields) -> Photo | None:
+        photo = self._photos.get(photo_id)
+        if photo is None:
+            return None
+        self._photos[photo_id] = replace(photo, **fields)
+        return deepcopy(self._photos[photo_id])
+
+    async def pending_photos(self, limit: int) -> list[Photo]:
+        rows = sorted((p for p in self._photos.values() if p.status == "pending"),
+                      key=lambda p: p.created_at)
+        return [deepcopy(p) for p in rows[:limit]]
+
+    async def log(self, action: str, actor_id: str, details: dict) -> None:
+        self.log_lines.append({"action": action, "actor_id": actor_id, **details})
