@@ -361,6 +361,13 @@ def _av_scan(
         # the bytes.
         logger.exception("CLAMAV scan failed; allowing upload: %s", e)
         return
+    if not result:
+        # clamd closed the stream without a verdict (busy, reloading, or the
+        # connection dropped mid-scan); the library returns None rather than
+        # raising. Same policy as an outage: allow, loudly. It used to crash
+        # the upload with a 500 (staging, 2026-10-14).
+        logger.error("CLAMAV returned no verdict; allowing upload")
+        return
 
     stream_result = result.get("stream", ("OK", None))
     status, signature = stream_result[0], stream_result[1] if len(stream_result) > 1 else None
