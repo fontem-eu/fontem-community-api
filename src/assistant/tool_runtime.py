@@ -244,11 +244,11 @@ _TOOL_LABELS = {
 _MISTRAL_URL = "https://api.mistral.ai/v1/chat/completions"
 _DEFAULT_MODEL = "mistral-small-latest"
 
-#: The cluster-local llama.cpp server (Qwen3-4B). Shared by every
+#: The cluster-local llama.cpp server (Qwen3 1.7B). Shared by every
 #: environment — see gitops/infra/llm-service.yaml. Empty when unset, in
 #: which case the assistant needs a user-supplied key as before.
 _LOCAL_URL = ""
-_LOCAL_MODEL = "qwen3-4b"
+_LOCAL_MODEL = "qwen3-1.7b"
 #: Provider id for the built-in model. Deliberately not a vendor name:
 #: which weights we host is an operational detail, and users should not
 #: have to re-pick a provider when it changes.

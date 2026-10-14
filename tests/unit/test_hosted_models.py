@@ -18,7 +18,6 @@ from src.assistant import local_models, tool_runtime
 @pytest.fixture(name="with_key")
 def _with_key(monkeypatch):
     monkeypatch.setenv("NEBIUS_API_KEY", "platform-key")
-    monkeypatch.setenv("OPENROUTER_API_KEY", "openrouter-key")
     importlib.reload(local_models)
     yield
     importlib.reload(local_models)
@@ -27,7 +26,6 @@ def _with_key(monkeypatch):
 @pytest.fixture(name="without_key")
 def _without_key(monkeypatch):
     monkeypatch.delenv("NEBIUS_API_KEY", raising=False)
-    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
     importlib.reload(local_models)
     yield
     importlib.reload(local_models)
@@ -39,7 +37,7 @@ def test_hosted_models_are_hidden_without_a_key(without_key):  # pylint: disable
     offered = [m["id"] for m in local_models.as_dicts()]
     assert "gpt-oss-120b" not in offered
     assert "qwen3-30b" not in offered
-    assert "qwen3-4b" in offered
+    assert offered == ["qwen3-1.7b"]
 
 
 def test_hosted_models_are_offered_with_a_key(with_key):  # pylint: disable=unused-argument
@@ -57,7 +55,7 @@ def test_labels_name_the_provider(with_key):  # pylint: disable=unused-argument
 def test_hosted_flag_is_exposed_so_the_ui_need_not_parse_the_label(with_key):  # pylint: disable=unused-argument
     by_id = {m["id"]: m for m in local_models.as_dicts()}
     assert by_id["gpt-oss-120b"]["hosted"] is True
-    assert by_id["qwen3-4b"]["hosted"] is False
+    assert by_id["qwen3-1.7b"]["hosted"] is False
 
 
 def test_an_unconfigured_hosted_id_cannot_be_stored(without_key):  # pylint: disable=unused-argument
@@ -112,14 +110,16 @@ def test_a_hosted_id_without_a_key_degrades_to_the_default(without_key):  # pyli
 
 
 def test_a_local_choice_is_unaffected(with_key):  # pylint: disable=unused-argument
-    r, err = route("qwen3-8b")
+    r, err = route("qwen3-1.7b")
+    assert not err
     assert r.local is True
     assert r.api_key == ""
-    assert r.model == "qwen3-8b-q4_k_m"
+    assert r.model == "qwen3-1.7b-q4_k_m"
 
 
 def test_the_cluster_local_server_is_never_handed_the_platform_key(with_key):  # pylint: disable=unused-argument
-    for model_id in ("qwen3-1.7b", "qwen3-4b", "qwen3-8b"):
+    # The retired ids included: a stored preference for one lands here too.
+    for model_id in ("qwen3-1.7b", "qwen3-4b", "qwen3-8b", "ox-alpha"):
         r, _ = route(model_id)
         assert r.api_key == "", f"{model_id} was routed with a key attached"
 
@@ -156,33 +156,29 @@ def test_anonymous_survives_a_constant_naming_nothing(monkeypatch, with_key):  #
     assert local_models.resolve(local_models.anonymous_model_id()).hosted is False
 
 
-# --- more than one hosted provider ------------------------------------------
+# --- the retired models ----------------------------------------------------
 
-def test_each_provider_gets_its_own_endpoint_and_key(with_key):  # pylint: disable=unused-argument
-    """The bug this prevents is the one the old hand-written loop had: every
-    provider's key sent to one provider's URL. A key posted to the wrong host
-    is a leak, not a 401."""
-    neb, _ = route("glm-5.1")
-    ora, _ = route("ox-alpha")
-    assert neb.base_url == local_models.HOSTED_PROVIDERS["nebius"]["base_url"]
-    assert neb.api_key == "platform-key"
-    assert ora.base_url == local_models.HOSTED_PROVIDERS["openrouter"]["base_url"]
-    assert ora.api_key == "openrouter-key"
-    assert neb.api_key != ora.api_key
+@pytest.mark.parametrize("retired", ["qwen3-4b", "qwen3-8b", "ox-alpha"])
+def test_a_retired_model_is_neither_offered_nor_storable(with_key, retired):  # pylint: disable=unused-argument
+    """The 4B and 8B share one GPU with discussion moderation; Ox Alpha was
+    OpenRouter's only model and was broken. None is on the menu any more."""
+    assert retired not in [m["id"] for m in local_models.as_dicts()]
+    assert local_models.is_known(retired) is False
 
 
-def test_one_provider_configured_does_not_offer_the_other(monkeypatch):
-    """A deployment with only a Nebius key must not advertise OpenRouter
-    models — picking one would fail every turn."""
-    monkeypatch.setenv("NEBIUS_API_KEY", "platform-key")
-    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
-    importlib.reload(local_models)
-    try:
-        offered = [m["id"] for m in local_models.as_dicts()]
-        assert "glm-5.1" in offered
-        assert "ox-alpha" not in offered
-    finally:
-        importlib.reload(local_models)
+@pytest.mark.parametrize("retired", ["qwen3-4b", "qwen3-8b", "ox-alpha"])
+def test_a_stored_preference_for_a_retired_model_lands_on_the_1_7b(with_key, retired):  # pylint: disable=unused-argument
+    """Signed-in users who picked one keep a working assistant: the 1.7B, on
+    the cluster, with no key attached — never the 4B by its served name."""
+    r, err = route(retired)
+    assert not err
+    assert r.local is True
+    assert r.api_key == ""
+    assert r.model == "qwen3-1.7b-q4_k_m"
+
+
+def test_openrouter_is_no_longer_a_provider():
+    assert set(local_models.HOSTED_PROVIDERS) == {"nebius"}
 
 
 def test_a_model_naming_an_unknown_provider_falls_back_to_local(with_key, monkeypatch):  # pylint: disable=unused-argument

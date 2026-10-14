@@ -720,7 +720,7 @@ class AssistantProvider(Provider):
                 # constructor argument only wired into from_env() silently
                 # keeps its default.
                 "local_url": os.environ.get("LOCAL_LLM_URL", ""),
-                "local_model": os.environ.get("LOCAL_LLM_MODEL", "qwen3-4b"),
+                "local_model": os.environ.get("LOCAL_LLM_MODEL", "qwen3-1.7b"),
                 # Where the scripted e2e model answers. Empty in production,
                 # and `resolve_route` also requires ASSIST_MOCK_MODEL, so the
                 # id cannot route anywhere there.

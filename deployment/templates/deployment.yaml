@@ -68,7 +68,7 @@ spec:
               value: {{ .Values.gmrApiInternal | default "http://fontem-api" | quote }}
             - name: LLM_PROVIDER
               value: {{ .Values.llmProvider | default "mistral" | quote }}
-            # The shared llama.cpp server (Qwen3-4B), one instance for
+            # The shared llama.cpp server (Qwen3 1.7B for the assistant), one instance for
             # every environment — see gitops/infra/llm-service.yaml.
             # When set, a user with no API key of their own gets this
             # rather than an "assistant unavailable" message, which is
@@ -77,7 +77,7 @@ spec:
             - name: LOCAL_LLM_URL
               value: {{ .Values.localLlmUrl | default "http://llama-server.llm-service.svc.cluster.local:8080" | quote }}
             - name: LOCAL_LLM_MODEL
-              value: {{ .Values.localLlmModel | default "qwen3-4b" | quote }}
+              value: {{ .Values.localLlmModel | default "qwen3-1.7b" | quote }}
             # Which assistant executor runs the turn. Unset, or anything
             # other than "langgraph", keeps the native tool loop — the
             # tuned one. See src/assistant/langgraph_client.py for what
@@ -110,12 +110,6 @@ spec:
                 secretKeyRef:
                   name: {{ .Values.nebiusSecretName | default "nebius-api" }}
                   key: NEBIUS_API_KEY
-                  optional: true
-            - name: OPENROUTER_API_KEY
-              valueFrom:
-                secretKeyRef:
-                  name: {{ .Values.openrouterSecretName | default "openrouter-api" }}
-                  key: OPENROUTER_API_KEY
                   optional: true
             - name: MINIO_ENDPOINT
               value: {{ .Values.minioEndpoint | default "minio.gmr.svc.cluster.local:9000" | quote }}

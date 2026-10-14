@@ -17,7 +17,13 @@ to get a product name wrong.
 from dataclasses import dataclass
 
 #: Stable id used in the API and stored against the user. Never a filename.
-DEFAULT_MODEL_ID = "qwen3-4b"
+#:
+#: The 1.7B, the same as a signed-out visitor gets. The 4B and 8B were taken
+#: off the menu on 2026-10-14: they share one integrated GPU with discussion
+#: moderation, and a single long assistant prompt on the 4B held it for over
+#: a minute (two at once, 160 s each). Anyone who wants more than the 1.7B
+#: picks a hosted model. A stored preference for a retired id resolves here.
+DEFAULT_MODEL_ID = "qwen3-1.7b"
 
 #: What a signed-out visitor gets. The smallest model we offer, named
 #: explicitly rather than taken as ``LOCAL_MODELS[0]``: that tuple is ordered
@@ -36,19 +42,16 @@ ANONYMOUS_MODEL_ID = "qwen3-1.7b"
 #: A turn on one of these spends platform money rather than CPU, which is why
 #: `offered()` hides them unless a key is configured.
 #:
-#: Both speak the OpenAI chat-completions protocol at these bases. Adding a
-#: third is a row here plus an env var, not another branch.
+#: It speaks the OpenAI chat-completions protocol at this base. Adding a
+#: second provider is a row here plus an env var, not another branch.
+#: (OpenRouter was one until 2026-10-14, when its only model, the Ox Alpha
+#: preview, was dropped as broken.)
 NEBIUS_PROVIDER = "nebius"
-OPENROUTER_PROVIDER = "openrouter"
 
 HOSTED_PROVIDERS: dict[str, dict[str, str]] = {
     NEBIUS_PROVIDER: {
         "base_url": "https://api.studio.nebius.com/v1",
         "env": "NEBIUS_API_KEY",
-    },
-    OPENROUTER_PROVIDER: {
-        "base_url": "https://openrouter.ai/api/v1",
-        "env": "OPENROUTER_API_KEY",
     },
 }
 
@@ -109,7 +112,7 @@ class LocalModel:  # pylint: disable=too-many-instance-attributes
 
 
 #: Order matters — this is the order the UI offers them in: the local
-#: models fastest-first, then the hosted ones.
+#: model first, then the hosted ones.
 #:
 #: The two are not one list ranked by speed. A local model's tokens_per_second
 #: is measured on our own hardware; a hosted one's is whatever the provider
@@ -122,16 +125,8 @@ LOCAL_MODELS: tuple[LocalModel, ...] = (
         served_name="qwen3-1.7b-q4_k_m",
         tokens_per_second=28, context_tokens=32768,
     ),
-    LocalModel(
-        id="qwen3-4b", label="Qwen3 4B",
-        served_name="qwen3-4b-q4_k_m",
-        tokens_per_second=15, context_tokens=32768,
-    ),
-    LocalModel(
-        id="qwen3-8b", label="Qwen3 8B",
-        served_name="qwen3-8b-q4_k_m",
-        tokens_per_second=10, context_tokens=32768,
-    ),
+    # The 4B and 8B are not offered (see DEFAULT_MODEL_ID). The 4B still runs
+    # on the same llama-server, for discussion moderation only.
     # Hosted. These are last because the list is ordered fastest-first for the
     # UI and these are not the fastest — they are the most capable, and they
     # bill per token.
@@ -191,17 +186,6 @@ LOCAL_MODELS: tuple[LocalModel, ...] = (
         reply_max_tokens=32_000,
         note="Hosted by Nebius. Scored worst of these on sticking to figures "
              "the tools returned.",
-    ),
-    LocalModel(
-        id="ox-alpha", label="Ox Alpha [openrouter]",
-        served_name="stealth/ox-alpha",
-        provider=OPENROUTER_PROVIDER,
-        tokens_per_second=20, context_tokens=1048576,
-        reasoning=True, eval_max_rounds=12, eval_max_tokens=4000,
-        reply_max_tokens=32_000,
-        note="Hosted by OpenRouter, on an undisclosed provider's preview "
-             "model. Prompts are shared with them. For evaluation, not "
-             "everyday use.",
     ),
 )
 

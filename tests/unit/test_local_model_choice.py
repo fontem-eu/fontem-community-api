@@ -56,7 +56,15 @@ def test_only_models_that_can_use_tools_are_offered():
 
 def test_a_known_id_resolves_to_its_served_name():
     assert resolve("qwen3-1.7b").served_name == "qwen3-1.7b-q4_k_m"
-    assert resolve("qwen3-8b").served_name == "qwen3-8b-q4_k_m"
+    assert resolve("minimax-m3").served_name == "MiniMaxAI/MiniMax-M3"
+
+
+def test_the_only_local_model_on_offer_is_the_1_7b():
+    """The 4B and 8B were taken off the menu on 2026-10-14: they share one
+    integrated GPU with discussion moderation. Signed-in users default to the
+    same model a visitor gets, and pick a hosted one for more."""
+    assert [m.id for m in LOCAL_MODELS if not m.hosted] == ["qwen3-1.7b"]
+    assert DEFAULT_MODEL_ID == "qwen3-1.7b"
 
 
 def test_an_unknown_id_falls_back_to_the_default():

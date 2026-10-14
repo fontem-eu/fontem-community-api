@@ -53,9 +53,8 @@ def test_full_surface_is_unchanged_by_default():
 
 def test_the_boundary_is_the_schema_tier():
     assert compact_for({"local_model_id": "qwen3-1.7b"}) is True
-    assert compact_for({"local_model_id": "qwen3-8b"}) is True
     assert compact_for({"local_model_id": "gpt-oss-120b"}) is False
-    assert compact_for({"local_model_id": "ox-alpha"}) is False
+    assert compact_for({"local_model_id": "minimax-m3"}) is False
 
 
 def test_the_mock_model_gets_the_full_surface_where_it_exists(monkeypatch):
