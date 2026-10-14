@@ -275,6 +275,18 @@ class TestAvScan:
         assert isinstance(cleaned, CleanedFile)
         assert "CLAMAV scan failed" in caplog.text
 
+    def test_av_without_a_verdict_lets_the_upload_through(self, caplog):
+        """clamd can close the stream without answering (busy, reloading);
+        the library then returns None instead of raising. Same policy as an
+        outage, not a 500 (seen on staging 2026-10-14, DISC-06)."""
+        m = MagicMock()
+        m.instream.return_value = None
+        raw = _make_png(50, 50)
+        with caplog.at_level("ERROR"):
+            cleaned = scan_and_sanitise(raw, clamd_client=m)
+        assert isinstance(cleaned, CleanedFile)
+        assert "no verdict" in caplog.text
+
     def test_av_skipped_when_no_client_configured(self, caplog):
         """No clamd client (dev / in-memory tests) logs a warning
         and lets the upload through. Production wires the env so
