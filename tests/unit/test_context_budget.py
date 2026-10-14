@@ -137,7 +137,7 @@ def test_the_service_sizes_the_window_from_the_chosen_model():
         fixed_prefix_chars=PREFIX, reply_tokens=REPLY,
     )
     small = service._limits_for("qwen3-1.7b")     # 32,768 context
-    large = service._limits_for("ox-alpha")       # 1,048,576 context
+    large = service._limits_for("minimax-m3")     # 1,048,576 context
     assert large.max_chars > small.max_chars * 10
     assert small.max_chars >= FLOOR_HISTORY
 

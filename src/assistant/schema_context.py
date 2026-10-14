@@ -19,7 +19,7 @@ import httpx
 
 #: Context window, in tokens, above which the schema rides in the system
 #: prompt. 128k splits the current roster exactly where it should: the local
-#: models (32k) stay lean, the hosted set (131k) and ox-alpha (1M) get the
+#: model (32k) stays lean, the hosted set (131k and MiniMax's 1M) gets the
 #: schema for free.
 SCHEMA_MIN_CONTEXT_TOKENS = 128_000
 

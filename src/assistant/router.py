@@ -870,7 +870,7 @@ async def list_credentials(
         # server is configured, which is the frontend's signal to go back
         # to saying a key is required.
         "builtin": (
-            {"model": os.environ.get("LOCAL_LLM_MODEL", "qwen3-4b")}
+            {"model": os.environ.get("LOCAL_LLM_MODEL", "qwen3-1.7b")}
             if os.environ.get("LOCAL_LLM_URL")
             else None
         ),

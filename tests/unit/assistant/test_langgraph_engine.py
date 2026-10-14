@@ -169,14 +169,13 @@ def test_the_model_id_is_resolved_to_the_name_the_server_serves():
     source: the resolution moved there when the hand-written loop was
     decommissioned, and both executors now get it from the same place.
     """
-    assert local_models.resolve("qwen3-4b").served_name == "qwen3-4b-q4_k_m"
     assert local_models.resolve("qwen3-1.7b").served_name == "qwen3-1.7b-q4_k_m"
     route, err = resolve_route(
-        {}, local_url="http://llm", local_model_id="qwen3-4b",
+        {}, local_url="http://llm", local_model_id="qwen3-1.7b",
         default_model="unused",
     )
     assert err == ""
-    assert route.model == "qwen3-4b-q4_k_m", (
+    assert route.model == "qwen3-1.7b-q4_k_m", (
         "the served name must reach the server, not the id we store"
     )
     # and the executor must take the model from the route, not re-derive it
