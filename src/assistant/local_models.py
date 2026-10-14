@@ -16,6 +16,9 @@ to get a product name wrong.
 """
 from dataclasses import dataclass
 
+#: The one local model on offer, by its stable id.
+_LOCAL_1_7B = "qwen3-1.7b"
+
 #: Stable id used in the API and stored against the user. Never a filename.
 #:
 #: The 1.7B, the same as a signed-out visitor gets. The 4B and 8B were taken
@@ -23,7 +26,7 @@ from dataclasses import dataclass
 #: moderation, and a single long assistant prompt on the 4B held it for over
 #: a minute (two at once, 160 s each). Anyone who wants more than the 1.7B
 #: picks a hosted model. A stored preference for a retired id resolves here.
-DEFAULT_MODEL_ID = "qwen3-1.7b"
+DEFAULT_MODEL_ID = _LOCAL_1_7B
 
 #: What a signed-out visitor gets. The smallest model we offer, named
 #: explicitly rather than taken as ``LOCAL_MODELS[0]``: that tuple is ordered
@@ -35,7 +38,7 @@ DEFAULT_MODEL_ID = "qwen3-1.7b"
 #: the cheapest model is also the one whose cost an abusive caller cannot run
 #: up — and the shared llama-server is memory-bound enough to have been
 #: OOMKilled by ordinary load before now.
-ANONYMOUS_MODEL_ID = "qwen3-1.7b"
+ANONYMOUS_MODEL_ID = _LOCAL_1_7B
 
 
 #: Providers of models we pay for ourselves, as opposed to llama-server.
@@ -121,7 +124,7 @@ class LocalModel:  # pylint: disable=too-many-instance-attributes
 #: that does not mean the same thing in both halves.
 LOCAL_MODELS: tuple[LocalModel, ...] = (
     LocalModel(
-        id="qwen3-1.7b", label="Qwen3 1.7B",
+        id=_LOCAL_1_7B, label="Qwen3 1.7B",
         served_name="qwen3-1.7b-q4_k_m",
         tokens_per_second=28, context_tokens=32768,
     ),
