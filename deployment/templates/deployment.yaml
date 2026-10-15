@@ -156,11 +156,11 @@ spec:
             - name: RATE_LIMIT_MULTIPLIER
               value: {{ .Values.rateLimitMultiplier | default "1" | quote }}
             - name: MAIL_FROM
-              value: {{ .Values.mailFrom | default "noreply@fontem.eu" | quote }}
+              value: {{ .Values.mailFrom | default "noreply@dargle.eu" | quote }}
             - name: MAIL_FROM_NAME
-              value: {{ .Values.mailFromName | default "Fontem" | quote }}
+              value: {{ .Values.mailFromName | default "Dargle" | quote }}
             - name: MAIL_REPLY_TO
-              value: {{ .Values.mailReplyTo | default "support@fontem.eu" | quote }}
+              value: {{ .Values.mailReplyTo | default "team@dargle.eu" | quote }}
             - name: APP_BASE_URL
               value: {{ .Values.appBaseUrl | default "https://fontem.eu" | quote }}
             # ClamAV daemon for the upload pipeline's final gate. The
