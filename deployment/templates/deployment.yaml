@@ -155,6 +155,14 @@ spec:
             # client behind one address, never trips a limit.
             - name: RATE_LIMIT_MULTIPLIER
               value: {{ .Values.rateLimitMultiplier | default "1" | quote }}
+            # The e2e mailbox (src/api/routers/mock_mail.py): testing and
+            # staging send to a Brevo-shaped stand-in on their own
+            # community-api so the suite can follow the links in the mail.
+            # Both empty in production.
+            - name: MAIL_MOCK
+              value: {{ .Values.mailMock | default "" | quote }}
+            - name: MAIL_MOCK_URL
+              value: {{ .Values.mailMockUrl | default "" | quote }}
             - name: MAIL_FROM
               value: {{ .Values.mailFrom | default "noreply@dargle.eu" | quote }}
             - name: MAIL_FROM_NAME

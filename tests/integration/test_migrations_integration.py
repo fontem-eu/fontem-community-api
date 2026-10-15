@@ -495,3 +495,21 @@ def test_the_031_downgrade_is_real(migrated_url):
     finally:
         engine.dispose()
     _alembic(migrated_url, "upgrade", "head")
+
+
+def test_032_adds_the_e2e_mailbox(inspector):
+    assert "mock_mail_messages" in set(inspector.get_table_names())
+    indexes = {i["name"] for i in inspector.get_indexes("mock_mail_messages")}
+    assert "ix_mock_mail_to_created" in indexes
+
+
+def test_the_032_downgrade_is_real(migrated_url):
+    _alembic(migrated_url, "downgrade", "031")
+    engine = sa.create_engine(migrated_url)
+    try:
+        names = set(sa.inspect(engine).get_table_names())
+        assert "mock_mail_messages" not in names
+        assert "discussion_photos" in names
+    finally:
+        engine.dispose()
+    _alembic(migrated_url, "upgrade", "head")

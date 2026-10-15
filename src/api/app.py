@@ -165,6 +165,24 @@ def _mount_mock_llm(application: FastAPI) -> None:
     application.include_router(mock_llm_router.router)
 
 
+def _mount_mock_mail(application: FastAPI) -> None:
+    """Mount the e2e mailbox, where there is one (MAIL_MOCK).
+
+    Same argument as the mock model: the code ships in every image, the
+    routes exist only where the flag is set, and a test holds that.
+    """
+    # pylint: disable-next=import-outside-toplevel
+    from src.api.routers import mock_mail
+    if mock_mail.enabled():
+        application.include_router(mock_mail.router)
+
+
+def _mount_mocks(application: FastAPI) -> None:
+    """The e2e stand-ins, each only where its flag is set."""
+    _mount_mock_llm(application)
+    _mount_mock_mail(application)
+
+
 def _accept_lang(
     # Aliased on purpose: some routes carry a {lang} PATH param
     # (/translations/{lang}); a dependency argument literally named
@@ -360,7 +378,7 @@ def build_app(database_url: str | None = None) -> FastAPI:
     # pylint: enable=unused-argument
 
     application.include_router(assistant_router.router)
-    _mount_mock_llm(application)
+    _mount_mocks(application)
     application.include_router(auth.router)
     # Data stories — canonical path. The /reports alias below keeps
     # existing API clients working through the rename window; remove
