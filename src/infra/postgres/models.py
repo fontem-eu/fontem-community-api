@@ -1457,3 +1457,28 @@ class WatchModel(Base):
     last_polled_at: Mapped[datetime | None] = mapped_column(
         TIMESTAMP(timezone=True), nullable=True,
     )
+
+
+class MockMailMessageModel(Base):
+    """A message the e2e mailbox received in place of Brevo.
+
+    Written only where MAIL_MOCK is set (testing and staging), so the e2e
+    suite can read the verification and password-reset links it triggers.
+    The table exists everywhere (one schema), and stays empty in production.
+    See src/api/routers/mock_mail.py.
+    """
+
+    __tablename__ = "mock_mail_messages"
+    __table_args__ = (Index("ix_mock_mail_to_created", "to_email", "created_at"),)
+
+    id: Mapped[str] = mapped_column(UUID(as_uuid=False), primary_key=True, default=_new_uuid)
+    to_email: Mapped[str] = mapped_column(Text, nullable=False)
+    from_email: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    from_name: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    reply_to: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    subject: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    text_body: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    html_body: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True), nullable=False, default=_utcnow,
+    )

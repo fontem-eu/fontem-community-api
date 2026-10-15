@@ -37,6 +37,12 @@ _MAX_ATTEMPTS = 3
 _BACKOFF_SECONDS = 0.5
 
 
+def mock_mail_enabled() -> bool:
+    """Whether this environment sends to the e2e mailbox (MAIL_MOCK) —
+    see src/api/routers/mock_mail.py. Unset in production."""
+    return os.environ.get("MAIL_MOCK", "").strip().lower() in ("1", "true", "yes", "on")
+
+
 @dataclass(frozen=True)
 class MailMessage:
     to_email: str
@@ -58,6 +64,16 @@ class MailService:
         self._from_email = os.environ.get("MAIL_FROM", "noreply@dargle.eu")
         self._from_name = os.environ.get("MAIL_FROM_NAME", "Dargle")
         self._reply_to = os.environ.get("MAIL_REPLY_TO", "team@dargle.eu")
+        self._endpoint = _BREVO_ENDPOINT
+        # The e2e mailbox (src/api/routers/mock_mail.py): testing and staging
+        # send for real, the same request to a Brevo-shaped stand-in instead
+        # of Brevo, so the suite can follow the links in the mail. Both the
+        # flag and the address are needed; either alone keeps the default.
+        mock_url = os.environ.get("MAIL_MOCK_URL", "").strip().rstrip("/")
+        if mock_mail_enabled() and mock_url:
+            self._endpoint = f"{mock_url}/v3/smtp/email"
+            self._suppress = False
+            self._api_key = self._api_key or "mock"
 
     @property
     def suppressed(self) -> bool:
@@ -101,7 +117,7 @@ class MailService:
         async with httpx.AsyncClient(timeout=10.0) as client:
             for attempt in range(1, _MAX_ATTEMPTS + 1):
                 try:
-                    resp = await client.post(_BREVO_ENDPOINT, json=payload, headers=headers)
+                    resp = await client.post(self._endpoint, json=payload, headers=headers)
                     if resp.status_code < 300:
                         return
                     # 4xx is a permanent error — bad key, rejected
