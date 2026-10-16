@@ -5,6 +5,8 @@ tables in the right order without leaving orphans.
 """
 from __future__ import annotations
 
+import logging
+
 from tests.integration.conftest import make_headers
 
 
@@ -79,6 +81,25 @@ class TestAccountDeletion:
         r = client.get(f"/reports/{report2['id']}", headers=h2)
         assert r.status_code == 200
         assert r.json()["title"] == "User2Report"
+
+    def test_deletion_leaves_no_error_behind(self, client, user_id, caplog):
+        """The erasure is not followed by an audit entry for the erased user.
+
+        It used to be: the request middleware saw a successful DELETE that
+        nothing had recorded and wrote its generic entry — under the id of
+        the user just removed, whose activity history the erasure had also
+        removed. The foreign key refused it, the failed flush left the
+        request's session unusable, and closing the session logged a second
+        traceback ("unhandled exception on DELETE /users/me").
+        """
+        h = make_headers(user_id)
+        client.get("/users/me", headers=h)
+        caplog.clear()
+        with caplog.at_level(logging.WARNING):
+            assert client.delete("/users/me", headers=h).status_code == 204
+        errors = [r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR]
+        assert errors == []
+        assert client.get(f"/users/{user_id}", headers=make_headers()).status_code == 404
 
     def test_deletion_requires_auth(self, client):
         """Anonymous DELETE /users/me must return 401."""

@@ -40,7 +40,6 @@ class PgActivityRepository(ActivityRepository):
             message_id=event.message_id,
             request_id=event.request_id,
         )
-        self._session.add(model)
         # Flush, not commit. The audit row belongs to the same transaction as
         # the change it describes: either both land or neither does, and a
         # record of something that was rolled back is worse than no record.
@@ -49,7 +48,15 @@ class PgActivityRepository(ActivityRepository):
         # pending, which made an audit write a surprising place for unrelated
         # half-finished work to become permanent. The session provider
         # commits at the end of the request.
-        await self._session.flush()
+        #
+        # Under a savepoint, so that "neither" only ever runs one way: if the
+        # database refuses the entry, the savepoint takes the entry back and
+        # the request's transaction carries on. A bare failed flush left the
+        # whole session unusable — the change being audited was rolled back
+        # at the end of the request, after its response had said it worked.
+        async with self._session.begin_nested():
+            self._session.add(model)
+            await self._session.flush()
         return self._to_domain(model)
 
     async def list_for_actor(self, actor_id: str, limit: int, offset: int) -> list[ActivityEvent]:

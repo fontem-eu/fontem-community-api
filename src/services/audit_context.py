@@ -89,6 +89,17 @@ class AuditContext:
         """Called when something is recorded under this context."""
         self.written.append(f"{entity_type}:{action}")
 
+    def erased(self) -> None:
+        """The actor's own account was just erased (GDPR Art. 17).
+
+        Nothing more may be written under their id, and this stops the
+        request's fallback entry from trying: the erasure removed their
+        activity history, so an entry naming them would put some of it
+        back — and it cannot land anyway, because activity_log.actor_id
+        references the user row that is gone.
+        """
+        self.written.append("user:erased")
+
     def check(self, action: str) -> None:
         """Refuse an action this actor may not perform.
 

@@ -13,6 +13,7 @@ from src.api.openapi_responses import RESOURCE_RESPONSES, UuidPath
 from src.assistant.repository import AssistRepository
 from src.domain.user import User
 from src.repositories.user_repository import UserRepository
+from src.services import audit_context
 from src.services.profile_service import ProfileService
 from src.infra.minio_client import MinioStorage
 from src.services.file_security import AVATAR_MAX_DIM, make_clamd_client, scan_and_sanitise
@@ -133,6 +134,7 @@ async def delete_me(
     for stmt in cleanup:
         await session.execute(text(stmt), {"uid": uid})
     await session.commit()
+    audit_context.current().erased()
 
 
 @router.get("/{user_id}")
