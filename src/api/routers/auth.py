@@ -60,6 +60,7 @@ from src.services.refresh_token_service import (
 )
 from src.services.email_verification_service import EmailVerificationService
 from src.services.password_reset_service import PasswordResetService
+from src.services import passwords
 
 # /auth/* surface returns 400 (body validation), 401 (bad credentials),
 # 409 (email already registered), and 429 (rate-limited by the
@@ -436,11 +437,11 @@ class LoginRequest(BaseModel):
 
 
 def _hash_password(password: str) -> str:
-    return bcrypt.hashpw(password.encode(), bcrypt.gensalt()).decode()
+    return passwords.hash_password(password)
 
 
 def _check_password(password: str, hashed: str) -> bool:
-    return bcrypt.checkpw(password.encode(), hashed.encode())
+    return passwords.check_password(password, hashed)
 
 
 # Constant-time bcrypt dummy. Computed once at import (the cost of
@@ -467,7 +468,7 @@ _DUMMY_PASSWORD_HASH = bcrypt.hashpw(
     "/register",
     status_code=201,
     responses={
-        400: {"description": "Password shorter than 8 characters."},
+        400: {"description": "Password shorter than 8 characters, or longer than 72 bytes."},
         409: {"description": "Email already registered to another account."},
     },
 )
@@ -494,6 +495,8 @@ async def register(
     """
     if len(body.password) < 8:
         raise HTTPException(status_code=400, detail="Password must be at least 8 characters")
+    if not passwords.fits(body.password):
+        raise HTTPException(status_code=400, detail=passwords.TOO_LONG)
 
     existing = await user_repo.get_by_email(body.email)
     if existing is not None:
@@ -808,7 +811,12 @@ async def forgot_password(
 @router.post(
     "/reset",
     responses={
-        400: {"description": "Reset token missing, expired, already used, or invalid."},
+        400: {
+            "description": (
+                "Reset token missing, expired, already used, or invalid; "
+                "or the new password is longer than 72 bytes."
+            ),
+        },
     },
 )
 @limiter.limit(scaled("5/minute"))
@@ -825,6 +833,10 @@ async def reset_password(
     — a reset is the account-recovery path, so any session an attacker
     holds dies here. The user re-logs in with the new password.
     """
+    # Refused before the token is looked at, so the link survives a
+    # password bcrypt cannot take and the reader can simply try again.
+    if not passwords.fits(body.new_password):
+        raise HTTPException(status_code=400, detail=passwords.TOO_LONG)
     ok = await reset_service.reset(body.token, body.new_password)
     if not ok:
         raise HTTPException(
