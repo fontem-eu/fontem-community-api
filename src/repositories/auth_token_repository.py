@@ -50,3 +50,13 @@ class AuthTokenRepository(ABC):
         the count invalidated.
         """
         ...
+
+    @abstractmethod
+    async def issued_since(self, user_id: str, purpose: str, since: datetime) -> list[datetime]:
+        """When each token of ``purpose`` was issued to the user at or
+        after ``since`` — spent, expired and invalidated ones included.
+
+        Backs the password-reset quota: rows are never deleted, so the
+        table is the record of how many links an account was sent.
+        """
+        ...

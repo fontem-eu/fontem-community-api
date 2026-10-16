@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import update
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.infra.postgres.models import AuthTokenModel, _utcnow
@@ -73,3 +73,17 @@ class PgAuthTokenRepository(AuthTokenRepository):
         result = await self._session.execute(stmt)
         await self._session.commit()
         return result.rowcount or 0
+
+    async def issued_since(self, user_id: str, purpose: str, since: datetime) -> list[datetime]:
+        # ix_auth_tokens_user_id_purpose narrows this to one account's
+        # few rows; created_at is filtered on those.
+        stmt = (
+            select(AuthTokenModel.created_at)
+            .where(
+                AuthTokenModel.user_id == user_id,
+                AuthTokenModel.purpose == purpose,
+                AuthTokenModel.created_at >= since,
+            )
+        )
+        result = await self._session.execute(stmt)
+        return list(result.scalars())

@@ -39,3 +39,10 @@ class InMemoryAuthTokenRepository(AuthTokenRepository):
                 self._tokens[tid] = replace(tok, consumed_at=_now())
                 n += 1
         return n
+
+    async def issued_since(self, user_id: str, purpose: str, since: datetime) -> list[datetime]:
+        return [
+            tok.created_at for tok in self._tokens.values()
+            if tok.user_id == user_id and tok.purpose == purpose
+            and tok.created_at is not None and tok.created_at >= since
+        ]
