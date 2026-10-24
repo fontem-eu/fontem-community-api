@@ -422,6 +422,37 @@ def _studio_good_step(messages: list[dict]) -> dict:
     return _studio_step(messages, STUDIO_SAMPLE, refused_is_success=False)
 
 
+ADD_QUERY = "mcp__gmr__studio_add_query"
+
+#: What the "studio-write" script adds: a name the e2e looks for, and a
+#: query any graph plans (the tool checks it against the engine first).
+STUDIO_WRITE_NAME = "MOCK-LIVE query"
+STUDIO_WRITE_QUERY = "RETURN 1 AS mock_live"
+
+
+def _studio_write_step(messages: list[dict]) -> dict:
+    """Add a query to the open project through the server-side Studio tools.
+
+    The assistant's real write path, unlike "studio": nothing is proposed
+    for the browser to apply, the server stores the query, and the page
+    the user is looking at hears of it only through the live stream. The
+    project comes from the system prompt; no query needs to be open.
+    """
+    results = _tool_results(messages)
+    added = next((raw for name, raw in results if name == ADD_QUERY), None)
+    if added is None:
+        project = _PROJECT_ID.search(_system_text(messages))
+        if project is None:
+            return {"text": "MOCK-FAIL: no Data Studio project in the system prompt."}
+        return {"tool": ADD_QUERY, "args": {
+            "project_id": project.group(1), "name": STUDIO_WRITE_NAME,
+            "lang": "cypher", "query": STUDIO_WRITE_QUERY,
+        }}
+    if '"error"' in added:
+        return {"text": "MOCK-FAIL: studio_add_query errored. " + added[:200]}
+    return {"text": "MOCK-OK: added a query to the project."}
+
+
 def _studio_bad_step(messages: list[dict]) -> dict:
     return _studio_step(messages, STUDIO_BAD, refused_is_success=True)
 
@@ -433,6 +464,7 @@ SCRIPTS = {
     "edit": _edit_step,
     "studio": _studio_good_step,
     "studio-bad": _studio_bad_step,
+    "studio-write": _studio_write_step,
 }
 
 

@@ -99,8 +99,13 @@ def install(app, activity_factory) -> None:
 
     async def audit(request: Request, call_next):
         path = request.url.path
-        if not should_audit(request.method, path):
+        if request.method.upper() not in MUTATING:
             return await call_next(request)
+        # Every write gets its provenance — who, which request, which tab —
+        # including the skipped paths: marking a notification read records
+        # no activity, but the live stream still needs to know which tab did
+        # it, so that tab is not told about its own click.
+        record = should_audit(request.method, path)
 
         actor = _actor_from(request)
         request_id = str(uuid.uuid4())
@@ -118,7 +123,7 @@ def install(app, activity_factory) -> None:
 
         # Only successful changes. A 403 or a 422 changed nothing, and a log
         # that cannot tell those apart from real edits is not evidence.
-        if (actor and 200 <= response.status_code < 300 and not ctx.written
+        if (record and actor and 200 <= response.status_code < 300 and not ctx.written
                 and not _is_stream(response)):
             await _record_generic(request, response, ctx, activity_factory)
         return response
