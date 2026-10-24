@@ -29,6 +29,24 @@ EXCERPT_CHARS = 160
 _RANK = {reason: i for i, reason in enumerate(REASONS)}
 
 
+def _thread_reason(uid: str, replied_to: str | None, starter: str | None,
+                   commenters: set[str]) -> str:
+    """Why a follower hears of a comment: the strongest tie they have."""
+    if uid == replied_to:
+        return "reply_to_you"
+    if uid == starter:
+        return "your_discussion"
+    return "joined_discussion" if uid in commenters else "following"
+
+
+def _offer(chosen: dict[str, str], post: Post, user_id: str | None, reason: str) -> None:
+    """Keep the strongest reason per reader; never tell an author of their own post."""
+    if not user_id or user_id == post.author_id:
+        return
+    if user_id not in chosen or _RANK[reason] < _RANK[chosen[user_id]]:
+        chosen[user_id] = reason
+
+
 def _excerpt(body_md: str) -> str:
     """A line of the post: markdown punctuation dropped, whitespace folded."""
     text = re.sub(r"[`*_>#\[\]]", "", body_md or "")
@@ -82,22 +100,22 @@ class NotificationService:
         return made
 
     async def _recipients(self, post: Post, thread: Discussion) -> dict[str, str]:
-        chosen: dict[str, str] = {}
-
-        def offer(user_id: str | None, reason: str) -> None:
-            if not user_id or user_id == post.author_id:
-                return
-            if user_id not in chosen or _RANK[reason] < _RANK[chosen[user_id]]:
-                chosen[user_id] = reason
-
         if post.is_opening:
-            # A new discussion. Its only audience so far is the story's people,
-            # who did not start it and may not know it exists.
-            if thread.entity_type == "story" and self._story_editors is not None:
-                for uid in await self._story_editors(thread.entity_id):
-                    offer(uid, "story_discussion")
-            return chosen
+            return await self._story_recipients(post, thread)
+        return await self._thread_recipients(post, thread)
 
+    async def _story_recipients(self, post: Post, thread: Discussion) -> dict[str, str]:
+        """A new discussion. Its only audience so far is the story's people,
+        who did not start it and may not know it exists."""
+        chosen: dict[str, str] = {}
+        if thread.entity_type == "story" and self._story_editors is not None:
+            for uid in await self._story_editors(thread.entity_id):
+                _offer(chosen, post, uid, "story_discussion")
+        return chosen
+
+    async def _thread_recipients(self, post: Post, thread: Discussion) -> dict[str, str]:
+        """A comment. Followers only: starting or commenting follows, and
+        unfollowing is how a reader says enough."""
         replied_to = None
         if post.reply_to:
             parent = await self._discussions.get_post(post.reply_to)
@@ -105,16 +123,9 @@ class NotificationService:
                 replied_to = parent.author_id
         commenters = {p.author_id for p in await self._discussions.posts(thread.id)
                       if p.status == "published" and not p.is_opening and p.id != post.id}
-        # Followers only: starting or commenting follows, unfollowing mutes.
+        chosen: dict[str, str] = {}
         for uid in await self._discussions.followers(thread.id):
-            if uid == replied_to:
-                offer(uid, "reply_to_you")
-            elif uid == thread.author_id:
-                offer(uid, "your_discussion")
-            elif uid in commenters:
-                offer(uid, "joined_discussion")
-            else:
-                offer(uid, "following")
+            _offer(chosen, post, uid, _thread_reason(uid, replied_to, thread.author_id, commenters))
         return chosen
 
     async def post_withdrawn(self, post: Post) -> None:

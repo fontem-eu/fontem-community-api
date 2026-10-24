@@ -9,10 +9,11 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from src.api.auth import get_current_user
+from src.api.openapi_responses import AUTH_RESPONSES
 from src.domain.user import User
 from src.services.notification_service import MAX_PAGE, PAGE, NotificationService
 
-router = APIRouter(prefix="/notifications", tags=["notifications"])
+router = APIRouter(prefix="/notifications", tags=["notifications"], responses=AUTH_RESPONSES)
 
 
 def _cursor(before: str | None) -> tuple[datetime, str] | None:
@@ -25,7 +26,7 @@ def _cursor(before: str | None) -> tuple[datetime, str] | None:
         raise HTTPException(status_code=422, detail="bad cursor") from exc
 
 
-@router.get("")
+@router.get("", responses={422: {"description": "A `before` cursor that is not one."}})
 @inject
 async def list_notifications(
     *,

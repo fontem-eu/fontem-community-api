@@ -14958,6 +14958,12 @@
       },
       "description": "Server-Sent Events: hello, change, reset, expired."
      },
+     "401": {
+      "description": "Authentication required. The caller did not supply a valid Bearer token, or the token was expired/revoked/banned."
+     },
+     "403": {
+      "description": "Permission denied. Caller is authenticated but the target resource is owned by someone else, or the caller's trust level / role is below the threshold for this operation."
+     },
      "422": {
       "content": {
        "application/json": {
@@ -14967,6 +14973,9 @@
        }
       },
       "description": "Validation Error"
+     },
+     "429": {
+      "description": "Rate limited by the ingress. The request never reached the handler \u2014 retry after a short delay."
      }
     },
     "summary": "Stream",
@@ -15011,6 +15020,12 @@
      "204": {
       "description": "Successful Response"
      },
+     "401": {
+      "description": "Authentication required. The caller did not supply a valid Bearer token, or the token was expired/revoked/banned."
+     },
+     "403": {
+      "description": "Permission denied. Caller is authenticated but the target resource is owned by someone else, or the caller's trust level / role is below the threshold for this operation."
+     },
      "422": {
       "content": {
        "application/json": {
@@ -15020,6 +15035,9 @@
        }
       },
       "description": "Validation Error"
+     },
+     "429": {
+      "description": "Rate limited by the ingress. The request never reached the handler \u2014 retry after a short delay."
      }
     },
     "security": [
@@ -15081,6 +15099,12 @@
       },
       "description": "Successful Response"
      },
+     "401": {
+      "description": "Authentication required. The caller did not supply a valid Bearer token, or the token was expired/revoked/banned."
+     },
+     "403": {
+      "description": "Permission denied. Caller is authenticated but the target resource is owned by someone else, or the caller's trust level / role is below the threshold for this operation."
+     },
      "422": {
       "content": {
        "application/json": {
@@ -15090,6 +15114,9 @@
        }
       },
       "description": "Validation Error"
+     },
+     "429": {
+      "description": "Rate limited by the ingress. The request never reached the handler \u2014 retry after a short delay."
      }
     },
     "security": [
@@ -16032,15 +16059,17 @@
       },
       "description": "Successful Response"
      },
+     "401": {
+      "description": "Authentication required. The caller did not supply a valid Bearer token, or the token was expired/revoked/banned."
+     },
+     "403": {
+      "description": "Permission denied. Caller is authenticated but the target resource is owned by someone else, or the caller's trust level / role is below the threshold for this operation."
+     },
      "422": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/HTTPValidationError"
-        }
-       }
-      },
-      "description": "Validation Error"
+      "description": "A `before` cursor that is not one."
+     },
+     "429": {
+      "description": "Rate limited by the ingress. The request never reached the handler \u2014 retry after a short delay."
      }
     },
     "security": [
@@ -16100,6 +16129,12 @@
       },
       "description": "Successful Response"
      },
+     "401": {
+      "description": "Authentication required. The caller did not supply a valid Bearer token, or the token was expired/revoked/banned."
+     },
+     "403": {
+      "description": "Permission denied. Caller is authenticated but the target resource is owned by someone else, or the caller's trust level / role is below the threshold for this operation."
+     },
      "422": {
       "content": {
        "application/json": {
@@ -16109,6 +16144,9 @@
        }
       },
       "description": "Validation Error"
+     },
+     "429": {
+      "description": "Rate limited by the ingress. The request never reached the handler \u2014 retry after a short delay."
      }
     },
     "security": [
@@ -16157,6 +16195,12 @@
       },
       "description": "Successful Response"
      },
+     "401": {
+      "description": "Authentication required. The caller did not supply a valid Bearer token, or the token was expired/revoked/banned."
+     },
+     "403": {
+      "description": "Permission denied. Caller is authenticated but the target resource is owned by someone else, or the caller's trust level / role is below the threshold for this operation."
+     },
      "422": {
       "content": {
        "application/json": {
@@ -16166,6 +16210,9 @@
        }
       },
       "description": "Validation Error"
+     },
+     "429": {
+      "description": "Rate limited by the ingress. The request never reached the handler \u2014 retry after a short delay."
      }
     },
     "security": [

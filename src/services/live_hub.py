@@ -142,7 +142,8 @@ class LiveHub:  # pylint: disable=too-many-instance-attributes
 
     def _dispatch(self, event: LiveEvent) -> None:
         audience = set(event.audience)
-        for sub in list(self._subs):
+        # Nothing here awaits, so the set cannot change under the loop.
+        for sub in self._subs:
             if sub.user_id not in audience:
                 continue
             try:

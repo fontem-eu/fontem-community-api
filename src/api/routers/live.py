@@ -37,13 +37,14 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from src.api.auth import decode_token, get_current_user
+from src.api.openapi_responses import AUTH_RESPONSES
 from src.domain.live import TRACKED_TYPES, TOPIC_TYPES, LiveEvent
 from src.domain.user import User
 from src.repositories.user_repository import UserRepository
 from src.services.live_hub import LiveHub, Subscription
 from src.services.live_service import LiveService
 
-router = APIRouter(prefix="/live", tags=["live"])
+router = APIRouter(prefix="/live", tags=["live"], responses=AUTH_RESPONSES)
 
 #: Under nginx's 300 s proxy_read_timeout, with plenty of room.
 HEARTBEAT_S = 20.0
@@ -128,7 +129,8 @@ def _last_event_id(request: Request, since: int | None) -> int | None:
     "",
     response_class=StreamingResponse,
     responses={200: {"content": {"text/event-stream": {}},
-                     "description": "Server-Sent Events: hello, change, reset, expired."}},
+                     "description": "Server-Sent Events: hello, change, reset, expired."},
+               401: AUTH_RESPONSES[401]},
 )
 async def stream(
     request: Request,
