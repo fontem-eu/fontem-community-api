@@ -107,6 +107,14 @@ from src.services.discussion_photo_service import DiscussionPhotoService
 from src.services.file_security import make_clamd_client
 from src.services.entity_directory import EntityDirectory
 from src.services.tag_service import TagService
+from src.services.live_hub import LiveHub
+from src.services.live_service import LiveService
+from src.services.notification_service import NotificationService
+from src.repositories.live_repository import LiveRepository
+from src.repositories.notification_repository import NotificationRepository
+from src.infra.postgres.pg_live_repo import PgLiveRepository
+from src.infra.postgres.pg_live_source import PgLiveSource
+from src.infra.postgres.pg_notification_repo import PgNotificationRepository
 
 
 # ── Database layer ────────────────────────────────────────────
@@ -130,6 +138,15 @@ class DatabaseProvider(Provider):
     @provide(scope=Scope.APP)
     def session_factory(self, engine: AsyncEngine) -> async_sessionmaker[AsyncSession]:
         return async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+
+    @provide(scope=Scope.APP)
+    async def live_hub(self) -> AsyncIterator[LiveHub]:
+        # One per process. It opens its LISTEN connection when the first
+        # browser subscribes, so the moderation worker — which builds this
+        # same container — never holds one.
+        hub = LiveHub(PgLiveSource(self._database_url))
+        yield hub
+        await hub.close()
 
     @provide(scope=Scope.APP)
     def minio_storage(self) -> MinioStorage:
@@ -275,6 +292,14 @@ class RepositoryProvider(Provider):
         return PgDiscussionRepository(session)
 
     @provide(scope=Scope.REQUEST)
+    def live_repo(self, session: AsyncSession) -> LiveRepository:
+        return PgLiveRepository(session)
+
+    @provide(scope=Scope.REQUEST)
+    def notification_repo(self, session: AsyncSession) -> NotificationRepository:
+        return PgNotificationRepository(session)
+
+    @provide(scope=Scope.REQUEST)
     def refresh_token_repo(self, session: AsyncSession) -> RefreshTokenRepository:
         return PgRefreshTokenRepository(session)
 
@@ -411,10 +436,11 @@ class ServiceProvider(Provider):
         grants: ResourceGrantRepository,
         users: UserRepository,
         activity: ActivityService,
+        live: LiveService,
     ) -> DataProjectService:
         return DataProjectService(
             repo=repo, investigations=investigations, authz=authz, grants=grants,
-            users=users, activity=activity,
+            users=users, activity=activity, live=live,
         )
 
     @provide(scope=Scope.APP)
@@ -460,10 +486,11 @@ class ServiceProvider(Provider):
         users: UserRepository,
         groups: GroupRepository,
         activity: ActivityService,
+        live: LiveService,
     ) -> ReportService:
         return ReportService(
             reports=reports, perms=perms, authz=authz, inheritance=inheritance,
-            users=users, groups=groups, activity=activity,
+            users=users, groups=groups, activity=activity, live=live,
         )
 
     @provide(scope=Scope.REQUEST)
@@ -479,6 +506,22 @@ class ServiceProvider(Provider):
     @provide(scope=Scope.REQUEST)
     def activity_service(self, activity: ActivityRepository) -> ActivityService:
         return ActivityService(activity_repo=activity)
+
+    @provide(scope=Scope.REQUEST)
+    def live_service(self, repo: LiveRepository) -> LiveService:
+        return LiveService(repo)
+
+    @provide(scope=Scope.REQUEST)
+    def notification_service(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+        self,
+        repo: NotificationRepository,
+        discussions: DiscussionRepository,
+        users: UserRepository,
+        reports: ReportService,
+        live: LiveService,
+    ) -> NotificationService:
+        return NotificationService(repo=repo, discussions=discussions, users=users,
+                                   story_editors=reports.editors, live=live)
 
     @provide(scope=Scope.REQUEST)
     def profile_service(  # pylint: disable=too-many-arguments,too-many-positional-arguments
@@ -539,8 +582,10 @@ class ServiceProvider(Provider):
         reports: ReportRepository,
         authz: AuthorizationService,
         entities: EntityDirectory,
+        notifications: NotificationService,
     ) -> DiscussionService:
-        return DiscussionService(repo=repo, reports=reports, authz=authz, entities=entities)
+        return DiscussionService(repo=repo, reports=reports, authz=authz, entities=entities,
+                                 notifications=notifications)
 
     @provide(scope=Scope.REQUEST)
     def discussion_photo_service(

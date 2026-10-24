@@ -10,6 +10,7 @@ re-runnable recipes.
 """
 from __future__ import annotations
 
+from dataclasses import asdict
 from datetime import datetime
 
 import json
@@ -22,7 +23,7 @@ from src.repositories.user_repository import UserRepository
 from src.services.authz import Action, AuthorizationService, ResourceRef
 from src.services.effective_access import _effective_access
 from src.services.share_targets import resolve_share_target
-from src.services.exceptions import InvalidInput, NotFound
+from src.services.exceptions import Conflict, InvalidInput, NotFound
 from src.services.permission_service import LEVEL_HIERARCHY
 
 _RESOURCE = "data_project"
@@ -76,6 +77,26 @@ def _check_lang(lang: str | None) -> None:
         )
 
 
+def _wire(obj) -> dict:
+    """A query or plot as the API returns it, for a conflict's payload."""
+    return json.loads(json.dumps(
+        asdict(obj), default=lambda v: v.isoformat() if isinstance(v, datetime) else str(v)))
+
+
+def _check_base(current, base_updated_at: datetime | None, what: str) -> None:
+    """Refuse to overwrite a query or plot that changed since the caller read it.
+
+    Optional: the assistant edits by id with no base, and an older browser
+    sends none. A browser that sends one is told about the newer version —
+    the assistant's, or a co-editor's — instead of silently replacing it.
+    """
+    if base_updated_at is None or current.updated_at is None:
+        return
+    if current.updated_at != base_updated_at:
+        raise Conflict(f"this {what} changed since you opened it",
+                       payload={"current": _wire(current)})
+
+
 def _check_spec(spec: dict | None) -> None:
     if spec is None:
         return
@@ -95,6 +116,7 @@ class DataProjectService:
         grants: ResourceGrantRepository,
         users: UserRepository,
         activity=None,
+        live=None,
     ) -> None:
         # Optional so the many places that build this service in tests do not
         # all have to grow an argument to record something they never read.
@@ -102,6 +124,9 @@ class DataProjectService:
         # surface, and until now none of it was logged at all — a Studio
         # project created by a model looked exactly like nothing happening.
         self._activity = activity
+        # Optional like activity: the live stream's LiveService. Every write
+        # below announces itself to the project's audience.
+        self._live = live
         self._repo = repo
         self._inv = investigations
         self._authz = authz
@@ -213,6 +238,7 @@ class DataProjectService:
             investigation_id=investigation_id,
         ))
         await self._record(user_id, "created", project.id, project.name)
+        await self._announce(user_id, project, "data_project", project.id, "created")
         return project
 
     async def rename_project(self, user_id: str, project_id: str, name: str) -> DataProject:
@@ -221,6 +247,7 @@ class DataProjectService:
         project.name = _clean(name, project.name)
         updated = await self._repo.update_project(project)
         await self._record(user_id, "updated", project.id, updated.name)
+        await self._announce(user_id, project, "data_project", project.id, "updated")
         return updated
 
     async def delete_project(self, user_id: str, project_id: str) -> None:
@@ -231,6 +258,26 @@ class DataProjectService:
         # recorded is the one outcome worth preventing outright.
         await self._record(user_id, "deleted", project_id, project.name)
         await self._repo.delete_project(project_id)
+        await self._announce(user_id, project, "data_project", project_id, "deleted")
+
+    async def audience(self, project: DataProject) -> list[str]:
+        """Who may see a project, from the sources the read policy uses: its
+        creator, its investigation's members, and direct grants."""
+        people = {project.created_by}
+        if project.investigation_id:
+            people |= {m.user_id for m in await self._inv.list_members(project.investigation_id)}
+        people |= {g.user_id for g in await self._grants.list_grants(_RESOURCE, project.id)}
+        return sorted(p for p in people if p)
+
+    # pylint: disable-next=too-many-arguments,too-many-positional-arguments
+    async def _announce(self, user_id: str, project: DataProject, entity_type: str,
+                        entity_id: str, action: str) -> None:
+        """Tell the open Studio tabs of everyone who can see the project."""
+        if self._live is None:
+            return
+        await self._live.publish(
+            "data_project", project.id or "", entity_type, entity_id, action,
+            audience=await self.audience(project), actor_id=user_id)
 
     async def _record(self, user_id: str, action: str,
                       entity_id: str, summary: str = "") -> None:
@@ -248,11 +295,15 @@ class DataProjectService:
         await self._require_project(user_id, project, Action.DATA_PROJECTS_EDIT)
         await self._require_inv(user_id, investigation_id, Action.INVESTIGATIONS_ADD_DATA_PROJECT)
         await self._repo.set_investigation(project_id, investigation_id)
+        project.investigation_id = investigation_id
+        await self._announce(user_id, project, "data_project", project_id, "updated")
 
     async def detach(self, user_id: str, project_id: str) -> None:
         project = await self._load(project_id)
         await self._require_project(user_id, project, Action.DATA_PROJECTS_EDIT)
         await self._repo.set_investigation(project_id, None)
+        project.investigation_id = None
+        await self._announce(user_id, project, "data_project", project_id, "updated")
 
     async def share(  # pylint: disable=too-many-arguments,too-many-positional-arguments
         self, user_id: str, project_id: str,
@@ -309,17 +360,20 @@ class DataProjectService:
             lang=lang or "cypher", query=query or "", sort_order=len(project.queries),
         ))
         await self._record_child(user_id, "query", "added", project_id, created.name)
+        await self._announce(user_id, project, "data_query", created.id or "", "created")
         return created
 
     async def update_query(  # pylint: disable=too-many-arguments,too-many-positional-arguments
         self, user_id: str, project_id: str, query_id: str,
         name: str | None, lang: str | None, query: str | None,
+        *, base_updated_at: datetime | None = None,
     ) -> DataQuery:
         _check_query(query)
         _check_lang(lang)
         project = await self._load(project_id)
         await self._require_project(user_id, project, Action.DATA_PROJECTS_EDIT)
         existing = self._find_query(project, query_id)
+        _check_base(existing, base_updated_at, "query")
         if name is not None:
             existing.name = _clean(name, existing.name)
         if lang is not None:
@@ -329,6 +383,7 @@ class DataProjectService:
         updated = await self._repo.update_query(existing)
         await self._record_child(user_id, "query", "updated", project_id,
                                  updated.name)
+        await self._announce(user_id, project, "data_query", query_id, "updated")
         return updated
 
     async def _record_child(self, user_id: str, kind: str, action: str,
@@ -350,6 +405,7 @@ class DataProjectService:
         await self._record_child(user_id, "query", "deleted", project_id,
                                  existing.name)
         await self._repo.delete_query(query_id)
+        await self._announce(user_id, project, "data_query", query_id, "deleted")
 
     async def duplicate_query(self, user_id: str, project_id: str, query_id: str) -> DataQuery:
         project = await self._load(project_id)
@@ -360,6 +416,7 @@ class DataProjectService:
             sort_order=len(project.queries),
         ))
         await self._record_child(user_id, "query", "added", project_id, created.name)
+        await self._announce(user_id, project, "data_query", created.id or "", "created")
         return created
 
     # ── plots ───────────────────────────────────────────────────
@@ -372,15 +429,18 @@ class DataProjectService:
             spec=spec or {}, sort_order=len(project.plots),
         ))
         await self._record_child(user_id, "plot", "added", project_id, created.name)
+        await self._announce(user_id, project, "data_plot", created.id or "", "created")
         return created
 
     async def update_plot(  # pylint: disable=too-many-arguments,too-many-positional-arguments
         self, user_id: str, project_id: str, plot_id: str, name: str | None, spec: dict | None,
+        *, base_updated_at: datetime | None = None,
     ) -> DataPlot:
         _check_spec(spec)
         project = await self._load(project_id)
         await self._require_project(user_id, project, Action.DATA_PROJECTS_EDIT)
         existing = self._find_plot(project, plot_id)
+        _check_base(existing, base_updated_at, "plot")
         if name is not None:
             existing.name = _clean(name, existing.name)
         if spec is not None:
@@ -388,6 +448,7 @@ class DataProjectService:
         updated = await self._repo.update_plot(existing)
         await self._record_child(user_id, "plot", "updated", project_id,
                                  updated.name)
+        await self._announce(user_id, project, "data_plot", plot_id, "updated")
         return updated
 
     async def delete_plot(self, user_id: str, project_id: str, plot_id: str) -> None:
@@ -397,3 +458,4 @@ class DataProjectService:
         await self._record_child(user_id, "plot", "deleted", project_id,
                                  existing.name)
         await self._repo.delete_plot(plot_id)
+        await self._announce(user_id, project, "data_plot", plot_id, "deleted")

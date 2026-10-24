@@ -9,6 +9,7 @@ recipes are stored — query execution + the DuckDB combine happen client-side.
 from __future__ import annotations
 
 from dataclasses import asdict
+from datetime import datetime
 from typing import Annotated
 
 from dishka.integrations.fastapi import FromDishka, inject
@@ -40,10 +41,16 @@ class CreateQueryRequest(BaseModel):
     query: str = Field(default="", max_length=8000)
 
 
+#: The ``updated_at`` the editor last read. Sent, a save over a newer version
+#: (the assistant's, a co-editor's) is refused with 409 and the current one.
+_BASE_DOC = "The updated_at this edit is based on; 409 if the stored one differs."
+
+
 class UpdateQueryRequest(BaseModel):
     name: Label | None = Field(default=None, max_length=300)
     lang: str | None = Field(default=None, max_length=20)
     query: str | None = Field(default=None, max_length=8000)
+    base_updated_at: datetime | None = Field(default=None, description=_BASE_DOC)
 
 
 class CreatePlotRequest(BaseModel):
@@ -54,6 +61,7 @@ class CreatePlotRequest(BaseModel):
 class UpdatePlotRequest(BaseModel):
     name: Label | None = Field(default=None, max_length=300)
     spec: SpecDocument | None = None
+    base_updated_at: datetime | None = Field(default=None, description=_BASE_DOC)
 
 
 class AttachRequest(BaseModel):
@@ -174,7 +182,8 @@ async def update_query(
     svc: FromDishka[DataProjectService],
     user: Annotated[User, Depends(get_current_user)],
 ) -> dict:
-    return asdict(await svc.update_query(user.id, project_id, query_id, body.name, body.lang, body.query))
+    return asdict(await svc.update_query(user.id, project_id, query_id, body.name, body.lang,
+                                         body.query, base_updated_at=body.base_updated_at))
 
 
 @router.delete("/projects/{project_id}/queries/{query_id}", status_code=204)
@@ -224,7 +233,8 @@ async def update_plot(
     svc: FromDishka[DataProjectService],
     user: Annotated[User, Depends(get_current_user)],
 ) -> dict:
-    return asdict(await svc.update_plot(user.id, project_id, plot_id, body.name, body.spec))
+    return asdict(await svc.update_plot(user.id, project_id, plot_id, body.name, body.spec,
+                                        base_updated_at=body.base_updated_at))
 
 
 @router.delete("/projects/{project_id}/plots/{plot_id}", status_code=204)

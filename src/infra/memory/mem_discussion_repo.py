@@ -166,6 +166,9 @@ class InMemoryDiscussionRepository(DiscussionRepository):
     async def is_following(self, discussion_id: str, user_id: str) -> bool:
         return (discussion_id, user_id) in self._follows
 
+    async def followers(self, discussion_id: str) -> list[str]:
+        return [u for (d, u) in self._follows if d == discussion_id]
+
     async def mark_seen(self, discussion_id: str, user_id: str) -> None:
         if (discussion_id, user_id) in self._follows:
             self._follows[(discussion_id, user_id)] = _now()

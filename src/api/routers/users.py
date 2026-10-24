@@ -14,6 +14,7 @@ from src.assistant.repository import AssistRepository
 from src.domain.user import User
 from src.repositories.user_repository import UserRepository
 from src.services import audit_context
+from src.services.live_service import LiveService
 from src.services.profile_service import ProfileService
 from src.infra.minio_client import MinioStorage
 from src.services.file_security import AVATAR_MAX_DIM, make_clamd_client, scan_and_sanitise
@@ -85,6 +86,7 @@ async def delete_me(
     session: FromDishka[AsyncSession],
     assist_repo: FromDishka[AssistRepository],
     authz: FromDishka[AuthorizationService],
+    live: FromDishka[LiveService],
     user: Annotated[User, Depends(get_current_user)],
 ) -> None:
     """Delete the current user's account and all associated data (GDPR Art. 17).
@@ -100,6 +102,10 @@ async def delete_me(
 
     # Assist conversations (and their messages via FK cascade)
     await assist_repo.delete_user_conversations(uid)
+    # The live change log names actors and audiences by id with no foreign
+    # key (it is pruned, not cascaded). Seen marks and notifications cascade
+    # with the user row below.
+    await live.forget_user(uid)
 
     # Tables referencing users.id, ordered to satisfy FK constraints.
     # Most have no cascade so we delete them explicitly. Reports cascade

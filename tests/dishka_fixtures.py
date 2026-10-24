@@ -57,6 +57,11 @@ from src.services.briefing_service import BriefingService
 from src.services.report_service import ReportService
 from src.services.flower_service import FlowerService
 from src.services.discussion_service import DiscussionService
+from src.services.live_hub import LiveHub
+from src.services.live_service import LiveService
+from src.services.notification_service import NotificationService
+from src.repositories.live_repository import LiveRepository
+from src.repositories.notification_repository import NotificationRepository
 from src.services.discussion_photo_service import DiscussionPhotoService
 from src.repositories.discussion_repository import DiscussionRepository
 from src.services.refresh_token_service import RefreshTokenService
@@ -305,6 +310,26 @@ class InMemoryProvider(Provider):
     @provide(scope=Scope.REQUEST)
     def discussion_photo_service(self) -> DiscussionPhotoService:
         return self._svc["photo_svc"]
+
+    @provide(scope=Scope.REQUEST)
+    def live_repo(self) -> LiveRepository:
+        return self._svc["live_repo"]
+
+    @provide(scope=Scope.REQUEST)
+    def live_service(self) -> LiveService:
+        return self._svc["live_svc"]
+
+    @provide(scope=Scope.APP)
+    def live_hub(self) -> LiveHub:
+        return self._svc["live_hub"]
+
+    @provide(scope=Scope.REQUEST)
+    def notification_repo(self) -> NotificationRepository:
+        return self._svc["notification_repo"]
+
+    @provide(scope=Scope.REQUEST)
+    def notification_service(self) -> NotificationService:
+        return self._svc["notification_svc"]
 
     @provide(scope=Scope.APP)
     def proxy_client(self) -> ClaudeProxyClient:

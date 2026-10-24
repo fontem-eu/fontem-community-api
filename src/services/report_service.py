@@ -110,9 +110,13 @@ class ReportService:  # pylint: disable=too-many-public-methods
         users: UserRepository,
         groups: GroupRepository,
         activity: ActivityService,
+        live=None,
     ) -> None:
         self._reports = reports
         self._activity = activity
+        # The live stream's LiveService, optional like the other late
+        # additions: a change others can see announces itself to them.
+        self._live = live
         self._perms = perms
         self._authz = authz
         self._inheritance = inheritance
@@ -148,6 +152,49 @@ class ReportService:  # pylint: disable=too-many-public-methods
             ResourceRef.for_story(report, effective_grant=grant),
         )
         return report, principal
+
+    async def access_levels(self, report: Report) -> dict[str, str]:
+        """Each person's highest level on a story, from the sources the policy
+        reads: its creator, inherited investigation roles, and direct grants —
+        a group's members each getting the group's level. Public visibility is
+        not a level: it lets a reader in, it does not make them one of the
+        story's people."""
+        rows: dict[str, str] = {}
+
+        def add(uid: str | None, level: str) -> None:
+            # viewer ranks 0: "higher than nothing" must not be "higher than 0".
+            if uid and (uid not in rows or LEVEL_HIERARCHY.get(level, 0)
+                        > LEVEL_HIERARCHY.get(rows[uid], 0)):
+                rows[uid] = level
+
+        add(report.created_by, "owner")
+        for uid, _role, level in await self._inheritance.inherited_members_for_report(report):
+            add(uid, level)
+        for grant in await self._perms.list_collaborators(report.id or ""):
+            if grant.user_id:
+                add(grant.user_id, grant.level)
+            elif grant.group_id:
+                for uid in await self._groups.get_members(grant.group_id):
+                    add(uid, grant.level)
+        return rows
+
+    async def editors(self, report_id: str) -> list[str]:
+        """The people who own or edit a story: who hears of a new discussion on it."""
+        report = await self._reports.get_by_id(report_id)
+        if report is None:
+            return []
+        floor = LEVEL_HIERARCHY["editor"]
+        return sorted(uid for uid, level in (await self.access_levels(report)).items()
+                      if LEVEL_HIERARCHY.get(level, 0) >= floor)
+
+    async def _announce(self, user_id: str, report: Report, action: str,
+                        part: str | None = None) -> None:
+        """Tell the story's people — not its public readers — that it changed."""
+        if self._live is None:
+            return
+        await self._live.publish(
+            "story", report.id or "", "story", report.id or "", action, part=part,
+            audience=list(await self.access_levels(report)), actor_id=user_id)
 
     async def create(
         self, user_id: str, title: str,
@@ -221,6 +268,8 @@ class ReportService:  # pylint: disable=too-many-public-methods
         nuts_region: str | None = None,
     ) -> Report:
         report, _ = await self._load_for(user_id, report_id, Action.STORIES_EDIT_META)
+        before = (report.title, report.abstract, report.visibility, report.language,
+                  report.nuts_region)
         translatable_changed = False
         if title is not None:
             clean = sanitize_text(title)
@@ -238,18 +287,29 @@ class ReportService:  # pylint: disable=too-many-public-methods
             # Region tag isn't translated content, so it never bumps the
             # translation content_version.
             report.nuts_region = normalize_nuts(nuts_region, report.nuts_region)
+        changed = before != (report.title, report.abstract, report.visibility,
+                             report.language, report.nuts_region)
         # Title/abstract are part of what translators translate — a real
         # change makes existing translations potentially outdated.
         if translatable_changed:
             report.content_version += 1
         report = await self._reports.update(report)
         await self._activity.record(user_id, "story", report_id, "updated", report.title)
+        # The editor sends the metadata with every save; only a real change
+        # is news to the story's other people.
+        if changed:
+            await self._announce(user_id, report, "updated", part="meta")
         return report
 
     async def delete(self, user_id: str, report_id: str) -> None:
         report, _ = await self._load_for(user_id, report_id, Action.STORIES_DELETE)
+        # Who could see it is worked out before it is gone.
+        people = await self.access_levels(report) if self._live is not None else {}
         await self._reports.delete(report_id)
         await self._activity.record(user_id, "story", report_id, "deleted", report.title)
+        if self._live is not None:
+            await self._live.publish("story", report_id, "story", report_id, "deleted",
+                                     audience=list(people), actor_id=user_id)
 
     # add_section / edit_section / delete_section / acquire_lock /
     # release_lock lived here. An article is one document now: it is
@@ -367,7 +427,7 @@ class ReportService:  # pylint: disable=too-many-public-methods
         return head_id, main_head
 
     async def _publish_first_save(
-        self, report_id: str, revision: DocRevision,
+        self, user_id: str, report_id: str, revision: DocRevision,
     ) -> None:
         """An article's first save is also its first published version.
 
@@ -381,6 +441,7 @@ class ReportService:  # pylint: disable=too-many-public-methods
         if report is not None:
             report.content_version += 1
             await self._reports.update(report)
+            await self._announce(user_id, report, "updated", part="content")
 
     # Six, and each one is load-bearing: who is writing, which article,
     # what, on top of what, and whether a human or the assistant wrote it.
@@ -445,7 +506,7 @@ class ReportService:  # pylint: disable=too-many-public-methods
             )
 
         if main_head is None:
-            await self._publish_first_save(report_id, revision)
+            await self._publish_first_save(user_id, report_id, revision)
         return revision
 
     async def _write_read_model(self, report_id: str, content: dict) -> None:
@@ -911,6 +972,7 @@ class ReportService:  # pylint: disable=too-many-public-methods
         if report is not None:
             report.content_version += 1
             await self._reports.update(report)
+            await self._announce(user_id, report, "updated", part="content")
 
         review.state = "merged"
         review.merged_at = datetime.now(timezone.utc)
@@ -1019,6 +1081,7 @@ class ReportService:  # pylint: disable=too-many-public-methods
         saved = await self._reports.upsert_translation(translation)
         await self._activity.record(
             user_id, "story", report_id, "translated", f"{report.title} [{lang}]")
+        await self._announce(user_id, report, "updated", part="translation")
         return saved
 
     async def resolve_translation(self, user_id: str, report_id: str, lang: str) -> None:
@@ -1031,10 +1094,12 @@ class ReportService:  # pylint: disable=too-many-public-methods
             raise NotFound(f"No {lang} translation for story {report_id}")
         t.source_version = report.content_version
         await self._reports.upsert_translation(t)
+        await self._announce(user_id, report, "updated", part="translation")
 
     async def delete_translation(self, user_id: str, report_id: str, lang: str) -> None:
-        await self._load_for(user_id, report_id, Action.STORIES_EDIT)
+        report, _ = await self._load_for(user_id, report_id, Action.STORIES_EDIT)
         await self._reports.delete_translation(report_id, self._validate_lang(lang))
+        await self._announce(user_id, report, "updated", part="translation")
 
     async def require_upload(self, user_id: str, report_id: str) -> None:
         """Authorisation gate for image/SVG upload.

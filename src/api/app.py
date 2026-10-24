@@ -20,8 +20,8 @@ from src.services.activity_service import ActivityService
 from src.api.rate_limit import limiter
 from src.api.routers import (
     activity, admin_users, auth, briefings, data_projects, discussions, dossiers,
-    feed_catalogue, flowers, groups, investigations, issues, moderation, reports, sharing, sitemap, tags,
-    users, visualizations,
+    feed_catalogue, flowers, groups, investigations, issues, live, moderation, notifications,
+    reports, sharing, sitemap, tags, users, visualizations,
 )
 from src.assistant import mock_llm
 from src.assistant import router as assistant_router
@@ -394,6 +394,8 @@ def build_app(database_url: str | None = None) -> FastAPI:
     application.include_router(flowers.router, prefix=_REPORTS_ALIAS_PREFIX, deprecated=True)
     application.include_router(issues.router)
     application.include_router(discussions.router)
+    application.include_router(live.router)
+    application.include_router(notifications.router)
     application.include_router(activity.router)
     application.include_router(users.router)
     application.include_router(groups.router)

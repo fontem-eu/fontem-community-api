@@ -20,6 +20,7 @@ people take it down until a moderator has looked.
 """
 from __future__ import annotations
 
+import logging
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Callable
@@ -54,6 +55,8 @@ NO_POST = "no such post"
 # A story's discussions are seen by whoever may see the story: anonymous
 # readers only the openly public ones, signed-in readers the login-walled
 # ones too. Private and group stories take no discussions at all.
+logger = logging.getLogger(__name__)
+
 _STORY_ANON = {"public_open"}
 _STORY_AUTH = {"public_open", "public_auth"}
 
@@ -126,12 +129,35 @@ class DiscussionService:  # pylint: disable=too-many-public-methods
         authz: AuthorizationService,
         entities: EntityDirectory,
         clock: Callable[[], datetime] | None = None,
+        notifications=None,
     ) -> None:
         self._repo = repo
         self._reports = reports
         self._authz = authz
         self._entities = entities
         self._clock = clock or (lambda: datetime.now(timezone.utc))
+        # The bell (NotificationService). A post is announced when it becomes
+        # public and withdrawn when it stops being: see _went_public/_went_private.
+        self._notifications = notifications
+
+    async def _went_public(self, post: Post | None) -> None:
+        """Tell the people who follow the thread (or own the story) about a post
+        that just became readable. Best-effort: a failed notification must not
+        undo a moderation decision that has already been stored."""
+        if self._notifications is None or post is None or post.status != "published":
+            return
+        try:
+            await self._notifications.post_published(post)
+        except Exception:  # pylint: disable=broad-except
+            logger.warning("discussions: notifying about post %s failed", post.id, exc_info=True)
+
+    async def _went_private(self, post: Post | None) -> None:
+        if self._notifications is None or post is None:
+            return
+        try:
+            await self._notifications.post_withdrawn(post)
+        except Exception:  # pylint: disable=broad-except
+            logger.warning("discussions: withdrawing post %s failed", post.id, exc_info=True)
 
     # ── who may post ─────────────────────────────────────────
 
@@ -383,6 +409,7 @@ class DiscussionService:  # pylint: disable=too-many-public-methods
             else:
                 post = await self._repo.decide(post.id, "removed", user_id,
                                                "removed by a moderator") or post
+            await self._went_private(post)
         return _post_view(post, viewer_id=user_id, moderator=moderator)
 
     async def report(self, user_id: str, post_id: str, reason: str, details: str = "") -> dict:
@@ -398,7 +425,7 @@ class DiscussionService:  # pylint: disable=too-many-public-methods
         await self._visible_thread(post.discussion_id, user_id, moderator=False)
         await self._repo.add_report(post.id, user_id, reason, (details or "").strip()[:1000])
         if await self._repo.open_report_count(post.id) >= REPORTS_TO_HOLD:
-            await self._repo.update_post(post.id, status="held")
+            await self._went_private(await self._repo.update_post(post.id, status="held"))
         return {"reported": True}
 
     async def appeal(self, user_id: str, post_id: str, note: str) -> dict:
@@ -439,6 +466,10 @@ class DiscussionService:  # pylint: disable=too-many-public-methods
                                           (reason or "").strip()[:500])
         if decided is None:
             raise NotFound(NO_POST)
+        if decided.status == "published":
+            await self._went_public(decided)
+        else:
+            await self._went_private(decided)
         return _post_view(decided, viewer_id=user_id, moderator=True)
 
     # ── the moderation worker ────────────────────────────────
@@ -454,7 +485,9 @@ class DiscussionService:  # pylint: disable=too-many-public-methods
                         "moderation": {**verdict.as_dict(), "attempts": current.attempts}}
         if status == "blocked":
             fields["blocked_at"] = self._clock()
-        return await self._repo.update_post(post.id, **fields)
+        updated = await self._repo.update_post(post.id, **fields)
+        await self._went_public(updated)
+        return updated
 
     async def record_failure(self, post: Post, error: str) -> Post | None:
         """The check failed. Try again later — or, after the last attempt,
