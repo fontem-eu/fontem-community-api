@@ -302,6 +302,11 @@ class TestWikidataRidesAlong:
         capped, _ = tool_budget.cap_tool_result(raw, tool_budget.MAX_TOOL_RESULT_CHARS_PER_TURN)
         assert '"wikidata"' in capped
         assert "Grégory Doucet" in capped or "Germany" in capped
+        # And so does the count: it leads, ahead of the Wikidata block. It
+        # used to follow the contracts list and was the first thing cut
+        # once Wikidata joined the head (ASSIST-23, testing, 2026-10-23).
+        assert '"contract_count": 8' in capped
+        assert capped.index('"contract_count"') < capped.index('"wikidata"')
 
 
 class TestTheCapScalesWithTheModel:
