@@ -43,7 +43,9 @@ minio>=7.2
 #   the client can't spoof Content-Type to slip a polyglot through.
 # - clamd talks to the ClamAV daemon over TCP INSTREAM (deployed in
 #   fontem-shared) — the final gate for known-malware signatures.
-Pillow>=12.3.0
+# 13.0.0 fixes the 41 advisories published 2026-10-21..23 against 12.x
+# (28 at CVSS >= 7, up to 9.2); the security gate blocked every build.
+Pillow>=13.0.0
 python-magic>=0.4.27
 clamd>=1.0.2
 # python-multipart <0.0.30 had a querystring O(n^2) DoS + earlier CVEs.
