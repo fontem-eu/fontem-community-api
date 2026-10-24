@@ -537,3 +537,31 @@ class TestStudioScenarios:
             "studio-bad", ("mcp__gmr__studio_propose_query",
                            '{"proposed": true, "action": "propose_query"}')))
         assert step == {"text": "MOCK-FAIL: the bad query was accepted."}
+
+
+class TestStudioWriteScenario:
+    """The scripted twin of the assistant writing to a project itself — the
+    path whose result only the live stream brings to the open page."""
+
+    def test_it_adds_a_query_to_the_project_the_prompt_names(self):
+        step = mock_llm.next_step(_studio_history("studio-write", open_query=False))
+        assert step["tool"] == "mcp__gmr__studio_add_query"
+        assert step["args"] == {
+            "project_id": PROJECT, "name": mock_llm.STUDIO_WRITE_NAME,
+            "lang": "cypher", "query": mock_llm.STUDIO_WRITE_QUERY,
+        }
+
+    def test_without_a_studio_project_it_fails_loudly(self):
+        msgs = [m for m in _studio_history("studio-write") if m.get("role") != "system"]
+        assert mock_llm.next_step(msgs)["text"].startswith("MOCK-FAIL: no Data Studio project")
+
+    def test_a_stored_query_ends_the_script(self):
+        step = mock_llm.next_step(_studio_history(
+            "studio-write", ("mcp__gmr__studio_add_query", '{"id": "q9", "name": "MOCK-LIVE query"}')))
+        assert step == {"text": "MOCK-OK: added a query to the project."}
+
+    def test_a_refused_query_fails_with_the_reason(self):
+        step = mock_llm.next_step(_studio_history(
+            "studio-write", ("mcp__gmr__studio_add_query", '{"error": "the engine refused it"}')))
+        assert step["text"].startswith("MOCK-FAIL: studio_add_query errored.")
+        assert "engine refused" in step["text"]
