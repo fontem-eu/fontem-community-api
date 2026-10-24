@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from src.assistant.tool_budget import attach_pacing, pacing_note, new_turn_budget
 
 
@@ -55,10 +57,18 @@ class TestTheOriginalFailure:
             "props": {"company_name": "Siemens AG", "contract_count": 29},
             "contract_count": 29,
         })
-        assert self._contract_count(payload + NOTE) == "", (
-            "concatenation is what broke it — if this ever passes, the "
-            "regression this test guards is no longer reachable")
-        assert self._contract_count(attach_pacing(payload, NOTE)) == "29"
+        # Concatenation is what broke it: the result stopped being JSON.
+        with pytest.raises(ValueError):
+            json.loads(payload + NOTE)
+        attached = attach_pacing(payload, NOTE)
+        assert json.loads(attached)["contract_count"] == 29
+        assert self._contract_count(attached) == "29"
+
+    def test_a_result_cut_at_the_cap_still_gives_its_count(self):
+        """The 2026-10-23 shape: the head arrived, the JSON did not close."""
+        cut = ('{"label": "Company", "entity_id": "2c1f32c2", "summary": "Siemens AG", '
+               '"contract_count": 29, "contracts_shown": 5, "wikidata": {"facts": [')
+        assert self._contract_count(cut + '\n\n[... truncated: 4000 of 12000 characters') == "29"
 
 
 class TestPacingStillFires:

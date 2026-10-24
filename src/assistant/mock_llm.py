@@ -29,8 +29,8 @@ is a claim about configuration and configuration drifts.
 from __future__ import annotations
 
 import json
-import re
 import os
+import re
 import time
 import uuid
 from typing import Any
@@ -155,18 +155,32 @@ def _candidate_hits(data) -> list[dict]:
 
 
 def _contract_count(raw: str) -> str:
-    """The count investigate_entity reported, as a string, or ''."""
+    """The count investigate_entity reported, as a string, or ''.
+
+    The tool's own top-level ``contract_count`` first — it is always there
+    and always an int (the profile's total when the profile has one, the
+    contracts listed otherwise). Only then the profile's properties. Reading
+    the profile alone failed the e2e (ASSIST-23, 2026-10-23) the day the
+    first "Siemens AG" hit became a record whose profile carries no count:
+    the tool had answered, and the script said it had not.
+    """
     try:
         data = json.loads(raw)
     except (TypeError, ValueError):
-        return ""
+        # A result cut at the per-result cap is no longer JSON, but its
+        # head — where the count is — arrived intact.
+        found = re.search(r'"contract_count":\s*(\d+)', raw or "")
+        return found.group(1) if found else ""
     if not isinstance(data, dict):
         return ""
-    props = data.get("props") if isinstance(data.get("props"), dict) else data
-    for key in ("contract_count", "contracts", "total_contracts"):
-        value = props.get(key)
-        if isinstance(value, int):
-            return str(value)
+    places = [data]
+    if isinstance(data.get("props"), dict):
+        places.append(data["props"])
+    for place in places:
+        for key in ("contract_count", "contracts", "total_contracts"):
+            value = place.get(key)
+            if isinstance(value, int) and not isinstance(value, bool):
+                return str(value)
     return ""
 
 

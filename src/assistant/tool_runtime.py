@@ -1530,10 +1530,20 @@ class ToolRuntime:
         # model, see tool_budget.per_result_cap), and a real company
         # (Sanofi CZ, staging, 2026-10-11) came to 9,275 before any Wikidata.
         # So the short, high-value parts lead and the bulky ones follow.
+        #
+        # The counts belong to the head too. They sat after the contracts
+        # list, and once the Wikidata block joined the head a well-linked
+        # company (Siemens AG, testing, 2026-10-23) ran past the cap with
+        # its count cut off — the scripted agent of ASSIST-23 found no count
+        # in a result that had one.
         result = {
             "label": label,
             "entity_id": entity_id,
             "summary": _build_summary(label, props, contract_count),
+            # Both numbers, because they differ and the difference matters:
+            # the model must not describe a page as the whole set.
+            "contract_count": contract_count,
+            "contracts_shown": contracts_shown,
         }
         wikidata = await self._wikidata(client, props)
         if wikidata:
@@ -1542,10 +1552,6 @@ class ToolRuntime:
             "props": slim_props(props),
             "contracts": ([slim_contract(c) for c in contracts]
                           if isinstance(contracts, list) else contracts),
-            # Both numbers, because they differ and the difference matters:
-            # the model must not describe a page as the whole set.
-            "contract_count": contract_count,
-            "contracts_shown": contracts_shown,
             "graph": slim_graph(graph),
         }
         return json.dumps(result)
