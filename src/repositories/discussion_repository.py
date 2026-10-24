@@ -69,6 +69,10 @@ class DiscussionRepository(ABC):  # pylint: disable=too-many-public-methods
     async def is_following(self, discussion_id: str, user_id: str) -> bool: ...
 
     @abstractmethod
+    async def followers(self, discussion_id: str) -> list[str]:
+        """Who follows a discussion: the people its notifications go to."""
+
+    @abstractmethod
     async def mark_seen(self, discussion_id: str, user_id: str) -> None:
         """The reader opened the discussion now (no-op unless following)."""
 

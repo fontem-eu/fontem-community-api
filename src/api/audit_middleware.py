@@ -24,6 +24,7 @@ records every GET buries that in noise it cannot afford.
 from __future__ import annotations
 
 import logging
+import re
 import uuid
 
 import jwt
@@ -44,7 +45,18 @@ MUTATING = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 #: for every visitor, and "someone's browser renewed a token" is noise that
 #: would drown the entries this table exists for. Logging in and out is
 #: genuinely interesting, and is recorded by the auth service itself.
-SKIP_PREFIXES = ("/auth/refresh", "/auth/login", "/auth/logout")
+SKIP_PREFIXES = ("/auth/refresh", "/auth/login", "/auth/logout",
+                 # Bookkeeping about what a reader has looked at, not a change
+                 # to anything: logged, every opened query would be an entry.
+                 "/live/seen", "/notifications/read")
+
+#: What a client id may look like: the browser sends crypto.randomUUID().
+_CLIENT_ID = re.compile(r"^[A-Za-z0-9-]{1,64}$")
+
+
+def _client_id(request: Request) -> str | None:
+    value = request.headers.get("x-client-id") or ""
+    return value if _CLIENT_ID.match(value) else None
 
 
 def _actor_from(request: Request) -> str:
@@ -96,6 +108,7 @@ def install(app, activity_factory) -> None:
             actor_id=actor,
             actor_kind=audit_context.USER,
             request_id=request_id,
+            client_id=_client_id(request),
         )
         token = audit_context.set_current(ctx)
         try:

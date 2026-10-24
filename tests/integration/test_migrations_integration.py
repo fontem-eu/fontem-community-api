@@ -513,3 +513,25 @@ def test_the_032_downgrade_is_real(migrated_url):
     finally:
         engine.dispose()
     _alembic(migrated_url, "upgrade", "head")
+
+
+def test_033_adds_live_changes_and_notifications(inspector):
+    names = set(inspector.get_table_names())
+    assert {"live_events", "live_entity_changes", "live_seen_marks", "notifications"} <= names
+    indexes = {i["name"] for i in inspector.get_indexes("live_entity_changes")}
+    assert {"ix_live_entity_changes_topic", "ix_live_entity_changes_audience"} <= indexes
+    uniques = {u["name"] for u in inspector.get_unique_constraints("notifications")}
+    assert "uq_notifications_user_object" in uniques
+
+
+def test_the_033_downgrade_is_real(migrated_url):
+    _alembic(migrated_url, "downgrade", "032")
+    engine = sa.create_engine(migrated_url)
+    try:
+        names = set(sa.inspect(engine).get_table_names())
+        assert not names & {"live_events", "live_entity_changes", "live_seen_marks",
+                            "notifications"}
+        assert "mock_mail_messages" in names
+    finally:
+        engine.dispose()
+    _alembic(migrated_url, "upgrade", "head")

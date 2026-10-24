@@ -1440,6 +1440,37 @@
     "title": "ProviderCredentialIn",
     "type": "object"
    },
+   "ReadRequest": {
+    "properties": {
+     "all": {
+      "default": false,
+      "title": "All",
+      "type": "boolean"
+     },
+     "discussion_id": {
+      "anyOf": [
+       {
+        "maxLength": 100,
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Discussion Id"
+     },
+     "ids": {
+      "items": {
+       "type": "string"
+      },
+      "maxItems": 100,
+      "title": "Ids",
+      "type": "array"
+     }
+    },
+    "title": "ReadRequest",
+    "type": "object"
+   },
    "RegisterRequest": {
     "description": "Local account registration.",
     "properties": {
@@ -1820,6 +1851,43 @@
      "tiptap"
     ],
     "title": "SaveTranslationRequest",
+    "type": "object"
+   },
+   "SeenItem": {
+    "properties": {
+     "entity_id": {
+      "maxLength": 100,
+      "title": "Entity Id",
+      "type": "string"
+     },
+     "entity_type": {
+      "maxLength": 40,
+      "title": "Entity Type",
+      "type": "string"
+     }
+    },
+    "required": [
+     "entity_type",
+     "entity_id"
+    ],
+    "title": "SeenItem",
+    "type": "object"
+   },
+   "SeenRequest": {
+    "properties": {
+     "items": {
+      "items": {
+       "$ref": "#/components/schemas/SeenItem"
+      },
+      "maxItems": 200,
+      "title": "Items",
+      "type": "array"
+     }
+    },
+    "required": [
+     "items"
+    ],
+    "title": "SeenRequest",
     "type": "object"
    },
    "SetAccessRequest": {
@@ -2214,6 +2282,19 @@
    },
    "UpdatePlotRequest": {
     "properties": {
+     "base_updated_at": {
+      "anyOf": [
+       {
+        "format": "date-time",
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "The updated_at this edit is based on; 409 if the stored one differs.",
+      "title": "Base Updated At"
+     },
      "name": {
       "anyOf": [
        {
@@ -2309,6 +2390,19 @@
    },
    "UpdateQueryRequest": {
     "properties": {
+     "base_updated_at": {
+      "anyOf": [
+       {
+        "format": "date-time",
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "The updated_at this edit is based on; 409 if the stored one differs.",
+      "title": "Base Updated At"
+     },
      "lang": {
       "anyOf": [
        {
@@ -6049,7 +6143,7 @@
       "description": "Successful Response"
      },
      "400": {
-      "description": "Password shorter than 8 characters."
+      "description": "Password shorter than 8 characters, or longer than 72 bytes."
      },
      "401": {
       "description": "Authentication required. The caller did not supply a valid Bearer token, or the token was expired/revoked/banned."
@@ -6196,7 +6290,7 @@
       "description": "Successful Response"
      },
      "400": {
-      "description": "Reset token missing, expired, already used, or invalid."
+      "description": "Reset token missing, expired, already used, or invalid; or the new password is longer than 72 bytes."
      },
      "401": {
       "description": "Authentication required. The caller did not supply a valid Bearer token, or the token was expired/revoked/banned."
@@ -14816,6 +14910,226 @@
     ]
    }
   },
+  "/live": {
+   "get": {
+    "operationId": "stream_live_get",
+    "parameters": [
+     {
+      "description": "Resume after this event id (else Last-Event-ID).",
+      "in": "query",
+      "name": "since",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "minimum": 0,
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "description": "Resume after this event id (else Last-Event-ID).",
+       "title": "Since"
+      }
+     },
+     {
+      "in": "query",
+      "name": "lang",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "pattern": "^[a-z]{2}$",
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Lang"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "text/event-stream": {}
+      },
+      "description": "Server-Sent Events: hello, change, reset, expired."
+     },
+     "401": {
+      "description": "Authentication required. The caller did not supply a valid Bearer token, or the token was expired/revoked/banned."
+     },
+     "403": {
+      "description": "Permission denied. Caller is authenticated but the target resource is owned by someone else, or the caller's trust level / role is below the threshold for this operation."
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     },
+     "429": {
+      "description": "Rate limited by the ingress. The request never reached the handler \u2014 retry after a short delay."
+     }
+    },
+    "summary": "Stream",
+    "tags": [
+     "live"
+    ]
+   }
+  },
+  "/live/seen": {
+   "post": {
+    "operationId": "seen_live_seen_post",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "lang",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "pattern": "^[a-z]{2}$",
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Lang"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/SeenRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "204": {
+      "description": "Successful Response"
+     },
+     "401": {
+      "description": "Authentication required. The caller did not supply a valid Bearer token, or the token was expired/revoked/banned."
+     },
+     "403": {
+      "description": "Permission denied. Caller is authenticated but the target resource is owned by someone else, or the caller's trust level / role is below the threshold for this operation."
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     },
+     "429": {
+      "description": "Rate limited by the ingress. The request never reached the handler \u2014 retry after a short delay."
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Seen",
+    "tags": [
+     "live"
+    ]
+   }
+  },
+  "/live/unseen": {
+   "get": {
+    "description": "What changed since the caller last opened it, by someone else (or by\nthe assistant for them).",
+    "operationId": "unseen_live_unseen_get",
+    "parameters": [
+     {
+      "description": "Comma-separated topic types.",
+      "in": "query",
+      "name": "types",
+      "required": false,
+      "schema": {
+       "default": "data_project,story",
+       "description": "Comma-separated topic types.",
+       "title": "Types",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "lang",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "pattern": "^[a-z]{2}$",
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Lang"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "additionalProperties": true,
+         "title": "Response Unseen Live Unseen Get",
+         "type": "object"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "401": {
+      "description": "Authentication required. The caller did not supply a valid Bearer token, or the token was expired/revoked/banned."
+     },
+     "403": {
+      "description": "Permission denied. Caller is authenticated but the target resource is owned by someone else, or the caller's trust level / role is below the threshold for this operation."
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     },
+     "429": {
+      "description": "Rate limited by the ingress. The request never reached the handler \u2014 retry after a short delay."
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Unseen",
+    "tags": [
+     "live"
+    ]
+   }
+  },
   "/me/followed-tags": {
    "get": {
     "operationId": "list_followed_tags_me_followed_tags_get",
@@ -15677,6 +15991,238 @@
     "summary": "Create Sanction",
     "tags": [
      "moderation"
+    ]
+   }
+  },
+  "/notifications": {
+   "get": {
+    "description": "Newest first, with the unread count and a cursor for the next page.",
+    "operationId": "list_notifications_notifications_get",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "limit",
+      "required": false,
+      "schema": {
+       "default": 20,
+       "maximum": 50,
+       "minimum": 1,
+       "title": "Limit",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "query",
+      "name": "before",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "maxLength": 120,
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Before"
+      }
+     },
+     {
+      "in": "query",
+      "name": "lang",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "pattern": "^[a-z]{2}$",
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Lang"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "additionalProperties": true,
+         "title": "Response List Notifications Notifications Get",
+         "type": "object"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "401": {
+      "description": "Authentication required. The caller did not supply a valid Bearer token, or the token was expired/revoked/banned."
+     },
+     "403": {
+      "description": "Permission denied. Caller is authenticated but the target resource is owned by someone else, or the caller's trust level / role is below the threshold for this operation."
+     },
+     "422": {
+      "description": "A `before` cursor that is not one."
+     },
+     "429": {
+      "description": "Rate limited by the ingress. The request never reached the handler \u2014 retry after a short delay."
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "List Notifications",
+    "tags": [
+     "notifications"
+    ]
+   }
+  },
+  "/notifications/read": {
+   "post": {
+    "description": "Mark some read \u2014 by id, every one about a discussion, or all \u2014 and\nreturn what is still unread.",
+    "operationId": "mark_read_notifications_read_post",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "lang",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "pattern": "^[a-z]{2}$",
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Lang"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ReadRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "additionalProperties": true,
+         "title": "Response Mark Read Notifications Read Post",
+         "type": "object"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "401": {
+      "description": "Authentication required. The caller did not supply a valid Bearer token, or the token was expired/revoked/banned."
+     },
+     "403": {
+      "description": "Permission denied. Caller is authenticated but the target resource is owned by someone else, or the caller's trust level / role is below the threshold for this operation."
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     },
+     "429": {
+      "description": "Rate limited by the ingress. The request never reached the handler \u2014 retry after a short delay."
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Mark Read",
+    "tags": [
+     "notifications"
+    ]
+   }
+  },
+  "/notifications/unread": {
+   "get": {
+    "operationId": "unread_notifications_unread_get",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "lang",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "pattern": "^[a-z]{2}$",
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Lang"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "additionalProperties": true,
+         "title": "Response Unread Notifications Unread Get",
+         "type": "object"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "401": {
+      "description": "Authentication required. The caller did not supply a valid Bearer token, or the token was expired/revoked/banned."
+     },
+     "403": {
+      "description": "Permission denied. Caller is authenticated but the target resource is owned by someone else, or the caller's trust level / role is below the threshold for this operation."
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     },
+     "429": {
+      "description": "Rate limited by the ingress. The request never reached the handler \u2014 retry after a short delay."
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Unread",
+    "tags": [
+     "notifications"
     ]
    }
   },

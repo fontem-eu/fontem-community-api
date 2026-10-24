@@ -259,6 +259,14 @@ class PgDiscussionRepository(DiscussionRepository):  # pylint: disable=too-many-
         )
         return result.first() is not None
 
+    async def followers(self, discussion_id: str) -> list[str]:
+        result = await self._session.execute(
+            text("SELECT user_id::text FROM discussion_follows "
+                 "WHERE discussion_id = CAST(:d AS uuid)"),
+            {"d": discussion_id},
+        )
+        return [r[0] for r in result]
+
     async def mark_seen(self, discussion_id: str, user_id: str) -> None:
         await self._session.execute(
             text("UPDATE discussion_follows SET last_seen_at = now() "

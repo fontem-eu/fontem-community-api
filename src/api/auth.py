@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import time
 import uuid as _uuid
 
 from dishka.integrations.fastapi import FromDishka, inject
@@ -17,12 +18,8 @@ JWT_ALGORITHM = "HS256"
 _bearer_scheme = HTTPBearer()
 
 
-async def _resolve_user(
-    credentials: HTTPAuthorizationCredentials,
-    user_repo: UserRepository,
-) -> User:
-    """Core token → User logic; shared by the strict and optional deps."""
-    token = credentials.credentials
+def _decode(token: str) -> tuple[dict, str]:
+    """A verified token's claims and the user id they name, or a 401."""
     try:
         payload = jwt.decode(token, JWT_SECRET, algorithms=[JWT_ALGORITHM])
     except jwt.PyJWTError as exc:
@@ -38,6 +35,32 @@ async def _resolve_user(
         _uuid.UUID(user_id)
     except ValueError:
         user_id = str(_uuid.uuid5(_uuid.NAMESPACE_URL, user_id))
+    return payload, user_id
+
+
+#: Assumed lifetime of a token that carries no ``exp`` — the access TTL.
+_DEFAULT_TTL_S = 15 * 60
+
+
+def decode_token(token: str) -> tuple[str, float]:
+    """(user id, expiry in epoch seconds) from an access token, or a 401.
+
+    For the live stream, which must not hold a database session open for
+    its lifetime the way a route dependency does (see routers/live.py).
+    """
+    payload, user_id = _decode(token)
+    exp = payload.get("exp")
+    if not isinstance(exp, (int, float)):
+        exp = time.time() + _DEFAULT_TTL_S
+    return user_id, float(exp)
+
+
+async def _resolve_user(
+    credentials: HTTPAuthorizationCredentials,
+    user_repo: UserRepository,
+) -> User:
+    """Core token → User logic; shared by the strict and optional deps."""
+    payload, user_id = _decode(credentials.credentials)
 
     # Auto-create user on first request. This only fires when no row
     # exists for a JWT we *signed* — i.e. a deleted account whose token

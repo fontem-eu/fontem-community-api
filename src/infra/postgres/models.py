@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 from uuid import uuid4
 
 from sqlalchemy import (
+    BigInteger,
     CheckConstraint,
     Boolean,
     Float,
@@ -1482,3 +1483,104 @@ class MockMailMessageModel(Base):
     created_at: Mapped[datetime] = mapped_column(
         TIMESTAMP(timezone=True), nullable=False, default=_utcnow,
     )
+
+
+# ── Live changes + notifications (migration 033) ──────────────
+
+
+class LiveEventModel(Base):
+    """One change, for the live stream and its replays. See src/domain/live.py.
+
+    ``audience`` is who may hear of it, fixed when the change was made.
+    ``actor_id`` has no foreign key: the log outlives nothing, it is pruned
+    after a fortnight, and account erasure removes a user from it by hand.
+    """
+
+    __tablename__ = "live_events"
+    __table_args__ = (Index("ix_live_events_created", "created_at"),)
+
+    seq: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    topic_type: Mapped[str] = mapped_column(Text, nullable=False)
+    topic_id: Mapped[str] = mapped_column(Text, nullable=False)
+    entity_type: Mapped[str] = mapped_column(Text, nullable=False)
+    entity_id: Mapped[str] = mapped_column(Text, nullable=False)
+    action: Mapped[str] = mapped_column(Text, nullable=False)
+    part: Mapped[str | None] = mapped_column(Text, nullable=True)
+    actor_id: Mapped[str | None] = mapped_column(UUID(as_uuid=False), nullable=True)
+    actor_kind: Mapped[str] = mapped_column(Text, nullable=False, default="user")
+    client_id: Mapped[str | None] = mapped_column(Text, nullable=True)
+    audience: Mapped[list[str]] = mapped_column(ARRAY(Text), nullable=False, default=list)
+    created_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True), nullable=False, default=_utcnow,
+    )
+
+
+class LiveEntityChangeModel(Base):
+    """The latest change to each entity — what "unseen" is measured against."""
+
+    __tablename__ = "live_entity_changes"
+    __table_args__ = (
+        PrimaryKeyConstraint("entity_type", "entity_id"),
+        Index("ix_live_entity_changes_topic", "topic_type", "topic_id"),
+        Index("ix_live_entity_changes_audience", "audience", postgresql_using="gin"),
+    )
+
+    entity_type: Mapped[str] = mapped_column(Text, nullable=False)
+    entity_id: Mapped[str] = mapped_column(Text, nullable=False)
+    topic_type: Mapped[str] = mapped_column(Text, nullable=False)
+    topic_id: Mapped[str] = mapped_column(Text, nullable=False)
+    seq: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    actor_id: Mapped[str | None] = mapped_column(UUID(as_uuid=False), nullable=True)
+    actor_kind: Mapped[str] = mapped_column(Text, nullable=False, default="user")
+    audience: Mapped[list[str]] = mapped_column(ARRAY(Text), nullable=False, default=list)
+    changed_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True), nullable=False, default=_utcnow,
+    )
+
+
+class LiveSeenMarkModel(Base):
+    """The change a user had seen when they last opened an entity."""
+
+    __tablename__ = "live_seen_marks"
+    __table_args__ = (PrimaryKeyConstraint("user_id", "entity_type", "entity_id"),)
+
+    user_id: Mapped[str] = mapped_column(
+        UUID(as_uuid=False), ForeignKey("users.id", ondelete="CASCADE"), nullable=False,
+    )
+    entity_type: Mapped[str] = mapped_column(Text, nullable=False)
+    entity_id: Mapped[str] = mapped_column(Text, nullable=False)
+    seen_seq: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    seen_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True), nullable=False, default=_utcnow, onupdate=_utcnow,
+    )
+
+
+class NotificationModel(Base):
+    """Something a user is told about in the bell. See src/domain/notification.py."""
+
+    __tablename__ = "notifications"
+    __table_args__ = (
+        UniqueConstraint("user_id", "kind", "object_id", name="uq_notifications_user_object"),
+        Index("ix_notifications_user_created", "user_id", "created_at"),
+        Index("ix_notifications_unread", "user_id",
+              postgresql_where=text("read_at IS NULL")),
+        Index("ix_notifications_object", "object_id"),
+    )
+
+    id: Mapped[str] = mapped_column(UUID(as_uuid=False), primary_key=True, default=_new_uuid)
+    user_id: Mapped[str] = mapped_column(
+        UUID(as_uuid=False), ForeignKey("users.id", ondelete="CASCADE"), nullable=False,
+    )
+    kind: Mapped[str] = mapped_column(Text, nullable=False)
+    reason: Mapped[str] = mapped_column(Text, nullable=False)
+    subject_type: Mapped[str] = mapped_column(Text, nullable=False)
+    subject_id: Mapped[str] = mapped_column(Text, nullable=False)
+    object_id: Mapped[str] = mapped_column(Text, nullable=False)
+    actor_id: Mapped[str | None] = mapped_column(
+        UUID(as_uuid=False), ForeignKey("users.id", ondelete="SET NULL"), nullable=True,
+    )
+    data: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    created_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True), nullable=False, default=_utcnow,
+    )
+    read_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)

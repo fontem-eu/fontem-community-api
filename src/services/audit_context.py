@@ -55,6 +55,11 @@ class AuditContext:
     conversation_id: str | None = None
     #: Set while one tool call inside that turn is running.
     message_id: str | None = None
+    #: The browser tab the request came from (X-Client-Id). Carried into the
+    #: live change log so that tab can tell its own edits from everyone
+    #: else's; an agent turn keeps it, and the browser tells the two apart by
+    #: ``actor_kind``.
+    client_id: str | None = None
     #: What has been recorded while this context was installed. A list rather
     #: than a counter so the fallback entry can say what it is standing in
     #: for, and mutable on purpose: `replace()` shares it, which is what lets
@@ -80,6 +85,7 @@ class AuditContext:
             "request_id": self.request_id,
             "conversation_id": self.conversation_id,
             "message_id": self.message_id,
+            "client_id": self.client_id,
             "written": self.written,
         }
         fields.update(changes)
