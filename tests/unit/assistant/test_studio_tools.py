@@ -95,6 +95,19 @@ def test_find_paths_is_no_longer_advertised():
         turn_tool_specs(GENERATED, True, ROUTES))
 
 
+def test_sparql_is_never_offered_for_companies_or_ownership():
+    """Virtuoso holds the reference mirrors only since 2026-10-26: the
+    platform's companies, contracts and ownership left it for Neo4j. A tool
+    that still routes ownership questions to SPARQL gets the model an empty
+    answer it may read as "none"."""
+    add_query = next(t for t in studio_tools.STUDIO_TOOLS
+                     if t["function"]["name"] == "mcp__gmr__studio_add_query")
+    description = add_query["function"]["description"]
+    sparql = description[description.index("'sparql'"):].split(". ")[0]
+    assert "EUR-Lex" in sparql and "Wikidata" in sparql
+    assert "ownership" not in sparql
+
+
 def test_studio_tools_need_no_open_project():
     """They act on the user's own projects through the service, which checks
     access per call, so there is no state the caller has to be "in".
