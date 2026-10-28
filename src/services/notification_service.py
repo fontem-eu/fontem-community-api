@@ -156,6 +156,13 @@ class NotificationService:
 
     @staticmethod
     def _view(n: Notification, names: dict[str, str | None]) -> dict:
+        if n.kind == "achievement":
+            # The bell words it from the code; there is no thread to open.
+            return {
+                "id": n.id, "kind": n.kind, "reason": n.reason, "code": n.object_id,
+                "created_at": n.created_at.isoformat() if n.created_at else None,
+                "read": n.read_at is not None,
+            }
         return {
             "id": n.id, "kind": n.kind, "reason": n.reason,
             "discussion_id": n.subject_id, "post_id": n.object_id,

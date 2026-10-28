@@ -55,6 +55,7 @@ from src.infra.postgres.pg_discussion_repo import PgDiscussionRepository
 from src.infra.postgres.pg_refresh_token_repo import PgRefreshTokenRepository
 from src.infra.postgres.pg_auth_token_repo import PgAuthTokenRepository
 from src.infra.postgres.pg_tag_follow_repo import PgTagFollowRepository
+from src.infra.postgres.pg_achievement_repo import PgAchievementRepository
 from src.infra.postgres.pg_user_repo import PgUserRepository
 from src.repositories.group_repository import GroupRepository
 from src.repositories.investigation_repository import InvestigationRepository
@@ -76,6 +77,7 @@ from src.repositories.discussion_repository import DiscussionRepository
 from src.repositories.refresh_token_repository import RefreshTokenRepository
 from src.repositories.auth_token_repository import AuthTokenRepository
 from src.repositories.tag_follow_repository import TagFollowRepository
+from src.repositories.achievement_repository import AchievementRepository
 from src.repositories.user_repository import UserRepository
 from src.services.authz import AuthorizationService
 from src.services.authz.audit import AuditLogger, AuthzAuditRepository
@@ -107,6 +109,7 @@ from src.services.discussion_photo_service import DiscussionPhotoService
 from src.services.file_security import make_clamd_client
 from src.services.entity_directory import EntityDirectory
 from src.services.tag_service import TagService
+from src.services.achievement_service import AchievementService
 from src.services.live_hub import LiveHub
 from src.services.live_service import LiveService
 from src.services.notification_service import NotificationService
@@ -288,6 +291,10 @@ class RepositoryProvider(Provider):
         return PgFlowerRepository(session)
 
     @provide(scope=Scope.REQUEST)
+    def achievement_repo(self, session: AsyncSession) -> AchievementRepository:
+        return PgAchievementRepository(session)
+
+    @provide(scope=Scope.REQUEST)
     def discussion_repo(self, session: AsyncSession) -> DiscussionRepository:
         return PgDiscussionRepository(session)
 
@@ -437,10 +444,11 @@ class ServiceProvider(Provider):
         users: UserRepository,
         activity: ActivityService,
         live: LiveService,
+        achievements: AchievementService,
     ) -> DataProjectService:
         return DataProjectService(
             repo=repo, investigations=investigations, authz=authz, grants=grants,
-            users=users, activity=activity, live=live,
+            users=users, activity=activity, live=live, achievements=achievements,
         )
 
     @provide(scope=Scope.APP)
@@ -462,10 +470,12 @@ class ServiceProvider(Provider):
     @provide(scope=Scope.REQUEST)
     def briefing_service(
         self, catalogue: NamedQueryRepository, feed: FeedRepository,
+        achievements: AchievementService,
     ) -> BriefingService:
         # The translator is process-wide (shared_translator): it holds the
         # cache of looked-up titles, which a per-request one would discard.
-        return BriefingService(catalogue=catalogue, feed=feed, translator=shared_translator())
+        return BriefingService(catalogue=catalogue, feed=feed, translator=shared_translator(),
+                               achievements=achievements)
 
     @provide(scope=Scope.REQUEST)
     def feed_runner(
@@ -487,10 +497,12 @@ class ServiceProvider(Provider):
         groups: GroupRepository,
         activity: ActivityService,
         live: LiveService,
+        achievements: AchievementService,
     ) -> ReportService:
         return ReportService(
             reports=reports, perms=perms, authz=authz, inheritance=inheritance,
             users=users, groups=groups, activity=activity, live=live,
+            achievements=achievements,
         )
 
     @provide(scope=Scope.REQUEST)
@@ -512,6 +524,15 @@ class ServiceProvider(Provider):
         return LiveService(repo)
 
     @provide(scope=Scope.REQUEST)
+    def achievement_service(
+        self,
+        repo: AchievementRepository,
+        notifications: NotificationRepository,
+        live: LiveService,
+    ) -> AchievementService:
+        return AchievementService(repo=repo, notifications=notifications, live=live)
+
+    @provide(scope=Scope.REQUEST)
     def notification_service(  # pylint: disable=too-many-arguments,too-many-positional-arguments
         self,
         repo: NotificationRepository,
@@ -530,9 +551,11 @@ class ServiceProvider(Provider):
         profiles: UserProfileRepository,
         reports: ReportRepository,
         activity: ActivityRepository,
+        achievements: AchievementService,
     ) -> ProfileService:
         return ProfileService(
             users=users, profiles=profiles, reports=reports, activity=activity,
+            achievements=achievements,
         )
 
     @provide(scope=Scope.REQUEST)
@@ -553,14 +576,16 @@ class ServiceProvider(Provider):
         return UserDirectoryService(directory=directory, authz=authz)
 
     @provide(scope=Scope.REQUEST)
-    def tag_service(
+    def tag_service(  # pylint: disable=too-many-arguments,too-many-positional-arguments
         self,
         reports: ReportRepository,
         follows: TagFollowRepository,
         perms: PermissionService,
         authz: AuthorizationService,
+        achievements: AchievementService,
     ) -> TagService:
-        return TagService(reports=reports, follows=follows, perms=perms, authz=authz)
+        return TagService(reports=reports, follows=follows, perms=perms, authz=authz,
+                          achievements=achievements)
 
     @provide(scope=Scope.REQUEST)
     def flower_service(
@@ -568,24 +593,27 @@ class ServiceProvider(Provider):
         flowers: FlowerRepository,
         reports: ReportRepository,
         authz: AuthorizationService,
+        achievements: AchievementService,
     ) -> FlowerService:
-        return FlowerService(flowers=flowers, reports=reports, authz=authz)
+        return FlowerService(flowers=flowers, reports=reports, authz=authz,
+                             achievements=achievements)
 
     @provide(scope=Scope.APP)
     def entity_directory(self) -> EntityDirectory:
         return EntityDirectory()
 
     @provide(scope=Scope.REQUEST)
-    def discussion_service(
+    def discussion_service(  # pylint: disable=too-many-arguments,too-many-positional-arguments
         self,
         repo: DiscussionRepository,
         reports: ReportRepository,
         authz: AuthorizationService,
         entities: EntityDirectory,
         notifications: NotificationService,
+        achievements: AchievementService,
     ) -> DiscussionService:
         return DiscussionService(repo=repo, reports=reports, authz=authz, entities=entities,
-                                 notifications=notifications)
+                                 notifications=notifications, achievements=achievements)
 
     @provide(scope=Scope.REQUEST)
     def discussion_photo_service(

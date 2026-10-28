@@ -15,13 +15,17 @@ follows a discussion, and unfollowing is how a person says "enough".
 Stored generically — a subject (the discussion) and an object (the post)
 plus a small ``data`` dict for display — so the next kind needs no new
 table, only a reason and a line of copy in the bell.
+
+The second kind is an ``achievement``: a badge the person just earned
+(src/domain/achievement.py). Its subject is the person, its object the
+badge's code, so it can be had once.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime
 
-KINDS = ("discussion_post",)
+KINDS = ("discussion_post", "achievement")
 
 REASONS = ("reply_to_you", "your_discussion", "joined_discussion", "following",
            "story_discussion")

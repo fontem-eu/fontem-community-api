@@ -92,9 +92,11 @@ from src.services.discussion_service import DiscussionService
 from src.infra.memory.mem_live_repo import InMemoryLiveRepository
 from src.infra.memory.mem_live_source import MemoryLiveSource
 from src.infra.memory.mem_notification_repo import InMemoryNotificationRepository
+from src.infra.memory.mem_achievement_repo import InMemoryAchievementRepository
 from src.services.live_hub import LiveHub
 from src.services.live_service import LiveService
 from src.services.notification_service import NotificationService
+from src.services.achievement_service import AchievementService
 from src.services.discussion_photo_service import DiscussionPhotoService
 from src.services.exceptions import StoreUnavailable
 from src.services.refresh_token_service import RefreshTokenService
@@ -201,9 +203,13 @@ def services():
     live_repo = InMemoryLiveRepository()
     live_svc = LiveService(live_repo)
     live_hub = LiveHub(MemoryLiveSource(live_repo))
+    notification_repo = InMemoryNotificationRepository()
+    achievement_repo = InMemoryAchievementRepository()
+    achievement_svc = AchievementService(achievement_repo, notification_repo, live_svc)
     user_profile_repo = InMemoryUserProfileRepository()
     profile_svc = ProfileService(
-        users=user_repo, profiles=user_profile_repo, reports=report_repo, activity=activity_repo)
+        users=user_repo, profiles=user_profile_repo, reports=report_repo, activity=activity_repo,
+        achievements=achievement_svc)
     investigation_svc = InvestigationService(
         investigation_repo, user_repo, authz_svc, report_repo, dossier_repo, visualization_repo,
         activity_svc)
@@ -211,32 +217,35 @@ def services():
     visualization_svc = VisualizationService(visualization_repo, investigation_repo, authz_svc, resource_grant_repo, user_repo)
     data_project_svc = DataProjectService(
         data_project_repo, investigation_repo, authz_svc,
-        resource_grant_repo, user_repo, activity_svc, live=live_svc)
+        resource_grant_repo, user_repo, activity_svc, live=live_svc,
+        achievements=achievement_svc)
     named_query_repo = InMemoryNamedQueryRepository()
     query_executor = FakeQueryExecutor()
     named_query_svc = NamedQueryService(
         repo=named_query_repo, authz=authz_svc, executor=query_executor)
     feed_repo = InMemoryFeedRepository()
-    briefing_svc = BriefingService(catalogue=named_query_repo, feed=feed_repo)
+    briefing_svc = BriefingService(catalogue=named_query_repo, feed=feed_repo,
+                                   achievements=achievement_svc)
     feed_runner = FeedRunner(
         queries=named_query_repo, feed=feed_repo, executor=query_executor)
     inheritance = AccessInheritance(investigation_repo, dossier_repo)
     report_svc = ReportService(report_repo, perm_svc, authz_svc, inheritance, user_repo, group_repo,
-                               activity_svc, live=live_svc)
+                               activity_svc, live=live_svc, achievements=achievement_svc)
     issue_svc = IssueService(issue_repo, user_repo, authz_svc, activity_svc)
     mod_svc = ModerationService(mod_repo, user_repo, authz_svc)
     user_directory_repo = InMemoryUserDirectoryRepository(user_repo, activity_repo, refresh_token_repo)
     user_directory_svc = UserDirectoryService(user_directory_repo, authz_svc)
-    tag_svc = TagService(report_repo, tag_follow_repo, perm_svc, authz_svc)
-    flower_svc = FlowerService(flower_repo, report_repo, authz_svc)
+    tag_svc = TagService(report_repo, tag_follow_repo, perm_svc, authz_svc,
+                         achievements=achievement_svc)
+    flower_svc = FlowerService(flower_repo, report_repo, authz_svc, achievements=achievement_svc)
     entity_directory = FakeEntityDirectory()
     discussion_repo = InMemoryDiscussionRepository(user_repo)
-    notification_repo = InMemoryNotificationRepository()
     notification_svc = NotificationService(
         notification_repo, discussion_repo, user_repo, story_editors=report_svc.editors,
         live=live_svc)
     discussion_svc = DiscussionService(discussion_repo, report_repo, authz_svc, entity_directory,
-                                       notifications=notification_svc)
+                                       notifications=notification_svc,
+                                       achievements=achievement_svc)
     photo_storage = FakePhotoStorage()
     photo_svc = DiscussionPhotoService(discussion_repo, authz_svc, photo_storage)
     refresh_token_svc = RefreshTokenService(refresh_token_repo)
@@ -294,6 +303,8 @@ def services():
         "live_hub": live_hub,
         "notification_repo": notification_repo,
         "notification_svc": notification_svc,
+        "achievement_repo": achievement_repo,
+        "achievement_svc": achievement_svc,
         "photo_storage": photo_storage,
         "photo_svc": photo_svc,
         "refresh_token_svc": refresh_token_svc,

@@ -33,7 +33,8 @@ from datetime import datetime
 TOPIC_TYPES = ("data_project", "story", "discussion", "user")
 
 #: What changed. Children name themselves so a view can update one row.
-ENTITY_TYPES = ("data_project", "data_query", "data_plot", "story", "notification")
+ENTITY_TYPES = ("data_project", "data_query", "data_plot", "story", "notification",
+                "achievement")
 
 #: The entities that carry an "unseen" mark. Notifications have read state
 #: of their own, so they are streamed but not tracked as changes.

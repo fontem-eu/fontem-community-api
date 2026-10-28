@@ -111,12 +111,16 @@ class ReportService:  # pylint: disable=too-many-public-methods
         groups: GroupRepository,
         activity: ActivityService,
         live=None,
+        achievements=None,
     ) -> None:
         self._reports = reports
         self._activity = activity
         # The live stream's LiveService, optional like the other late
         # additions: a change others can see announces itself to them.
         self._live = live
+        # AchievementService, optional likewise: a first story and a first
+        # published one are badges.
+        self._achievements = achievements
         self._perms = perms
         self._authz = authz
         self._inheritance = inheritance
@@ -216,6 +220,8 @@ class ReportService:  # pylint: disable=too-many-public-methods
         report = await self._reports.create(report)
         await self._perms.grant_access(report.id, user_id, "owner")
         await self._activity.record(user_id, "story", report.id or "", "created", report.title)
+        if self._achievements is not None:
+            await self._achievements.award(user_id, "first_story", report.id)
         return report
 
     async def get(self, user_id: str, report_id: str) -> Report:
@@ -299,6 +305,9 @@ class ReportService:  # pylint: disable=too-many-public-methods
         # is news to the story's other people.
         if changed:
             await self._announce(user_id, report, "updated", part="meta")
+        if (self._achievements is not None and report.visibility != before[2]
+                and report.visibility in ("public_auth", "public_open")):
+            await self._achievements.award(user_id, "published_story", report_id)
         return report
 
     async def delete(self, user_id: str, report_id: str) -> None:

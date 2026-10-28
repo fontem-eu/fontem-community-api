@@ -69,6 +69,8 @@ from src.services.mail_service import MailService
 from src.services.email_verification_service import EmailVerificationService
 from src.services.password_reset_service import PasswordResetService
 from src.services.tag_service import TagService
+from src.services.achievement_service import AchievementService
+from src.repositories.achievement_repository import AchievementRepository
 
 
 class _PresignFake:
@@ -330,6 +332,14 @@ class InMemoryProvider(Provider):
     @provide(scope=Scope.REQUEST)
     def notification_service(self) -> NotificationService:
         return self._svc["notification_svc"]
+
+    @provide(scope=Scope.REQUEST)
+    def achievement_repo(self) -> AchievementRepository:
+        return self._svc["achievement_repo"]
+
+    @provide(scope=Scope.REQUEST)
+    def achievement_service(self) -> AchievementService:
+        return self._svc["achievement_svc"]
 
     @provide(scope=Scope.APP)
     def proxy_client(self) -> ClaudeProxyClient:

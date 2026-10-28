@@ -23,6 +23,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from src.api.auth import get_current_user, get_optional_user
 from src.api.rate_limit import anonymous_assist_allowed
 from src.api.openapi_responses import RESOURCE_RESPONSES, UuidPath
+from src.services.achievement_service import AchievementService
 from src.services.exceptions import NotFound
 from src.assistant.credential_repository import CredentialRepository, McpTokenRepository
 from src.assistant import local_models
@@ -277,6 +278,7 @@ async def chat_stream(
     service: FromDishka[AssistantService],
     credentials: FromDishka[CredentialRepository],
     model_prefs: FromDishka[ModelPreferenceRepository],
+    achievements: FromDishka[AchievementService],
     user: Annotated[User | None, Depends(get_optional_user)],
 ):
     """Stream an assistant reply via SSE.
@@ -340,6 +342,9 @@ async def chat_stream(
         # client is an APP-scoped singleton, so anything user-specific has to
         # travel with the turn rather than live on it.
         local_model_id = await model_prefs.get(user.id)
+        # A first question is a badge. Awarded here, before the stream, so it
+        # is stored in this request's session rather than the generator's.
+        await achievements.award(user.id, "asked_assistant")
 
         req = ChatRequest(
             user_id=user.id,

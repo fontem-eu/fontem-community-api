@@ -130,6 +130,7 @@ class DiscussionService:  # pylint: disable=too-many-public-methods
         entities: EntityDirectory,
         clock: Callable[[], datetime] | None = None,
         notifications=None,
+        achievements=None,
     ) -> None:
         self._repo = repo
         self._reports = reports
@@ -139,12 +140,18 @@ class DiscussionService:  # pylint: disable=too-many-public-methods
         # The bell (NotificationService). A post is announced when it becomes
         # public and withdrawn when it stops being: see _went_public/_went_private.
         self._notifications = notifications
+        # AchievementService: a first public post is a badge.
+        self._achievements = achievements
 
     async def _went_public(self, post: Post | None) -> None:
         """Tell the people who follow the thread (or own the story) about a post
         that just became readable. Best-effort: a failed notification must not
         undo a moderation decision that has already been stored."""
-        if self._notifications is None or post is None or post.status != "published":
+        if post is None or post.status != "published":
+            return
+        if self._achievements is not None:
+            await self._achievements.award(post.author_id, "first_post", post.id)
+        if self._notifications is None:
             return
         try:
             await self._notifications.post_published(post)
