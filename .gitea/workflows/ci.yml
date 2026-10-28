@@ -51,7 +51,7 @@ jobs:
           fi
       - uses: actions/setup-node@v7
         with:
-          node-version: '24'
+          node-version: '26'
       - name: Validate consumer pacts against the spec
         env:
           PACT_USER: ${{ secrets.PACT_BROKER_USERNAME }}
