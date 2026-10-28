@@ -149,11 +149,14 @@ class ProfileService:
         profiles: UserProfileRepository,
         reports: ReportRepository,
         activity: ActivityRepository,
+        achievements=None,
     ) -> None:
         self._users = users
         self._profiles = profiles
         self._reports = reports
         self._activity = activity
+        # AchievementService, optional: saying who you are is a badge.
+        self._achievements = achievements
 
     async def get_profile(  # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals
         self, user_id: str, *, viewer_authed: bool, caller_id: str | None = None,
@@ -256,6 +259,8 @@ class ProfileService:
             use_custom_email=use_custom, custom_email=custom, home_nuts=home,
         ))
         current_name = await self._maybe_rename(user_id, name)
+        if saved.summary and self._achievements is not None:
+            await self._achievements.award(user_id, "profile_complete")
         return {
             "name": current_name,
             "summary": saved.summary,

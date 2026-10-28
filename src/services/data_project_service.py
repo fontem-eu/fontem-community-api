@@ -20,6 +20,7 @@ from src.repositories.data_project_repository import DataProjectRepository
 from src.repositories.investigation_repository import InvestigationRepository
 from src.repositories.resource_grant_repository import ResourceGrantRepository
 from src.repositories.user_repository import UserRepository
+from src.services import audit_context
 from src.services.authz import Action, AuthorizationService, ResourceRef
 from src.services.effective_access import _effective_access
 from src.services.share_targets import resolve_share_target
@@ -117,6 +118,7 @@ class DataProjectService:
         users: UserRepository,
         activity=None,
         live=None,
+        achievements=None,
     ) -> None:
         # Optional so the many places that build this service in tests do not
         # all have to grow an argument to record something they never read.
@@ -127,6 +129,8 @@ class DataProjectService:
         # Optional like activity: the live stream's LiveService. Every write
         # below announces itself to the project's audience.
         self._live = live
+        # AchievementService: a first query and a first chart are badges.
+        self._achievements = achievements
         self._repo = repo
         self._inv = investigations
         self._authz = authz
@@ -361,6 +365,7 @@ class DataProjectService:
         ))
         await self._record_child(user_id, "query", "added", project_id, created.name)
         await self._announce(user_id, project, "data_query", created.id or "", "created")
+        await self._award(user_id, "studio_query", project_id)
         return created
 
     async def update_query(  # pylint: disable=too-many-arguments,too-many-positional-arguments
@@ -385,6 +390,13 @@ class DataProjectService:
                                  updated.name)
         await self._announce(user_id, project, "data_query", query_id, "updated")
         return updated
+
+    async def _award(self, user_id: str, code: str, project_id: str) -> None:
+        """The person whose hands did it: work the assistant does for someone
+        is not a badge they earned."""
+        if self._achievements is None or audit_context.current().is_agent:
+            return
+        await self._achievements.award(user_id, code, project_id)
 
     async def _record_child(self, user_id: str, kind: str, action: str,
                             project_id: str, name: str) -> None:
@@ -417,6 +429,7 @@ class DataProjectService:
         ))
         await self._record_child(user_id, "query", "added", project_id, created.name)
         await self._announce(user_id, project, "data_query", created.id or "", "created")
+        await self._award(user_id, "studio_query", project_id)
         return created
 
     # ── plots ───────────────────────────────────────────────────
@@ -430,6 +443,7 @@ class DataProjectService:
         ))
         await self._record_child(user_id, "plot", "added", project_id, created.name)
         await self._announce(user_id, project, "data_plot", created.id or "", "created")
+        await self._award(user_id, "studio_chart", project_id)
         return created
 
     async def update_plot(  # pylint: disable=too-many-arguments,too-many-positional-arguments

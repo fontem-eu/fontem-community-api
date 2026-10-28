@@ -10,7 +10,7 @@ import pytest
 
 from src.domain.feed import FeedItem
 from src.domain.named_query import NamedQuery, QueryGroup
-from tests.conftest import make_headers, seed_user
+from tests.conftest import _stable_uuid, make_headers, seed_user
 
 MEMBER, OTHER = "member-1", "other-1"
 ATOM = "{http://www.w3.org/2005/Atom}"
@@ -111,6 +111,12 @@ def test_watching_returns_a_feed_url(client, briefing):
     assert body["nuts"] == ["PT"]
     assert body["volume_per_week"] == 5
     assert body["feed_url"].endswith(".atom")
+
+
+def test_a_first_watch_is_a_badge(client, services, briefing):
+    client.post("/briefings/public-investment/watches", json={}, headers=make_headers(MEMBER))
+    earned = _run(services["achievement_repo"].list(_stable_uuid(MEMBER)))
+    assert [(a.code, a.ref) for a in earned] == [("briefing_watch", "public-investment")]
 
 
 def test_one_briefing_can_be_watched_at_several_scopes(client, briefing):

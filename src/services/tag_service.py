@@ -67,11 +67,14 @@ class TagService:
         follows: TagFollowRepository,
         perms: PermissionService,
         authz: AuthorizationService,
+        achievements=None,
     ) -> None:
         self._reports = reports
         self._follows = follows
         self._perms = perms
         self._authz = authz
+        # AchievementService, optional: a first followed topic is a badge.
+        self._achievements = achievements
 
     # ── Story tags ────────────────────────────────────────────
 
@@ -127,6 +130,8 @@ class TagService:
                 "unfollow one before adding a new one",
             )
         await self._follows.follow(user_id, slug)
+        if self._achievements is not None:
+            await self._achievements.award(user_id, "followed_tag", slug)
         return slug
 
     async def unfollow(self, user_id: str, tag: str) -> str:

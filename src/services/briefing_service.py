@@ -42,9 +42,11 @@ MAX_WATCHES = 60
 
 class BriefingService:
     def __init__(self, catalogue: NamedQueryRepository, feed: FeedRepository,
-                 translator: TitleTranslator | None = None) -> None:
+                 translator: TitleTranslator | None = None, achievements=None) -> None:
         self._catalogue = catalogue
         self._feed = feed
+        # AchievementService, optional: a first watch is a badge.
+        self._achievements = achievements
         # None: items are shown as stored (tests, and anything that does
         # not render for a reader, like the Atom feed).
         self._translator = translator
@@ -140,7 +142,7 @@ class BriefingService:
             raise InvalidInput(
                 f"You can hold {MAX_WATCHES} watches at once. Remove one first.")
 
-        return await self._feed.create_watch(Watch(
+        watch = await self._feed.create_watch(Watch(
             user_id=user_id, group_id=group.id, nuts=regions,
             volume_per_week=per_week,
             # 32 bytes of urlsafe randomness. It is a bearer secret in a URL
@@ -148,6 +150,9 @@ class BriefingService:
             # nothing else — no user id, no briefing slug.
             token=secrets.token_urlsafe(32),
         ))
+        if self._achievements is not None:
+            await self._achievements.award(user_id, "briefing_watch", slug)
+        return watch
 
     async def adjust_watch(self, user_id: str, watch_id: str,
                            nuts: list[str] | None = None,

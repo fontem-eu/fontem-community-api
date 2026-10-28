@@ -2118,6 +2118,23 @@
     "title": "TokenResponse",
     "type": "object"
    },
+   "TourState": {
+    "properties": {
+     "status": {
+      "enum": [
+       "done",
+       "skipped"
+      ],
+      "title": "Status",
+      "type": "string"
+     }
+    },
+    "required": [
+     "status"
+    ],
+    "title": "TourState",
+    "type": "object"
+   },
    "UpdateDossierRequest": {
     "properties": {
      "name": {
@@ -21188,6 +21205,95 @@
     ]
    }
   },
+  "/users/me/achievements/{code}": {
+   "post": {
+    "description": "A badge only the browser can see earned \u2014 a search, a look at the Atlas.",
+    "operationId": "report_achievement_users_me_achievements__code__post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "code",
+      "required": true,
+      "schema": {
+       "enum": [
+        "explored_map",
+        "searched"
+       ],
+       "title": "Code",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "lang",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "pattern": "^[a-z]{2}$",
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Lang"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "additionalProperties": true,
+         "title": "Response Report Achievement Users Me Achievements  Code  Post",
+         "type": "object"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "400": {
+      "description": "Invalid request. Either a path parameter failed to bind (non-UUID where a UUID was expected) or the request body violated a value-level constraint not expressible in the JSON schema (e.g. file too large, password too short)."
+     },
+     "401": {
+      "description": "Authentication required. The caller did not supply a valid Bearer token, or the token was expired/revoked/banned."
+     },
+     "403": {
+      "description": "Permission denied. Caller is authenticated but the target resource is owned by someone else, or the caller's trust level / role is below the threshold for this operation."
+     },
+     "404": {
+      "description": "Resource not found. The path parameter resolved to a row that doesn't exist, or the row exists but the caller has no visibility (private reports return 404 rather than 403 to avoid leaking existence)."
+     },
+     "409": {
+      "description": "Conflict \u2014 the request can't proceed because the resource is in a state that conflicts with the requested operation. Common shapes: a user already flagged a target, an issue is closed and rejects new comments, a section is locked by another editor."
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     },
+     "429": {
+      "description": "Rate limited by the ingress. The request never reached the handler \u2014 retry after a short delay."
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Report Achievement",
+    "tags": [
+     "achievements"
+    ]
+   }
+  },
   "/users/me/avatar": {
    "post": {
     "description": "Upload the signed-in user's avatar.\n\nGoes through the same file_security pipeline as story images (magic-byte\nsniff -> raster re-encode / SVG sanitise -> clamd). We store the stable\n``/uploads/<key>`` reference on the user and return a presigned URL for\nimmediate display; subsequent reads presign afresh (TTLs never persist).",
@@ -21271,6 +21377,82 @@
     "summary": "Upload My Avatar",
     "tags": [
      "users"
+    ]
+   }
+  },
+  "/users/me/onboarding": {
+   "get": {
+    "description": "The caller's badges and the tours they have been through.",
+    "operationId": "my_onboarding_users_me_onboarding_get",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "lang",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "pattern": "^[a-z]{2}$",
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Lang"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "additionalProperties": true,
+         "title": "Response My Onboarding Users Me Onboarding Get",
+         "type": "object"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "400": {
+      "description": "Invalid request. Either a path parameter failed to bind (non-UUID where a UUID was expected) or the request body violated a value-level constraint not expressible in the JSON schema (e.g. file too large, password too short)."
+     },
+     "401": {
+      "description": "Authentication required. The caller did not supply a valid Bearer token, or the token was expired/revoked/banned."
+     },
+     "403": {
+      "description": "Permission denied. Caller is authenticated but the target resource is owned by someone else, or the caller's trust level / role is below the threshold for this operation."
+     },
+     "404": {
+      "description": "Resource not found. The path parameter resolved to a row that doesn't exist, or the row exists but the caller has no visibility (private reports return 404 rather than 403 to avoid leaking existence)."
+     },
+     "409": {
+      "description": "Conflict \u2014 the request can't proceed because the resource is in a state that conflicts with the requested operation. Common shapes: a user already flagged a target, an issue is closed and rejects new comments, a section is locked by another editor."
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     },
+     "429": {
+      "description": "Rate limited by the ingress. The request never reached the handler \u2014 retry after a short delay."
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "My Onboarding",
+    "tags": [
+     "achievements"
     ]
    }
   },
@@ -21359,6 +21541,164 @@
     ]
    }
   },
+  "/users/me/tours": {
+   "delete": {
+    "description": "Forget every tour, so each is offered again where it starts.",
+    "operationId": "replay_tours_users_me_tours_delete",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "lang",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "pattern": "^[a-z]{2}$",
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Lang"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Successful Response"
+     },
+     "400": {
+      "description": "Invalid request. Either a path parameter failed to bind (non-UUID where a UUID was expected) or the request body violated a value-level constraint not expressible in the JSON schema (e.g. file too large, password too short)."
+     },
+     "401": {
+      "description": "Authentication required. The caller did not supply a valid Bearer token, or the token was expired/revoked/banned."
+     },
+     "403": {
+      "description": "Permission denied. Caller is authenticated but the target resource is owned by someone else, or the caller's trust level / role is below the threshold for this operation."
+     },
+     "404": {
+      "description": "Resource not found. The path parameter resolved to a row that doesn't exist, or the row exists but the caller has no visibility (private reports return 404 rather than 403 to avoid leaking existence)."
+     },
+     "409": {
+      "description": "Conflict \u2014 the request can't proceed because the resource is in a state that conflicts with the requested operation. Common shapes: a user already flagged a target, an issue is closed and rejects new comments, a section is locked by another editor."
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     },
+     "429": {
+      "description": "Rate limited by the ingress. The request never reached the handler \u2014 retry after a short delay."
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Replay Tours",
+    "tags": [
+     "achievements"
+    ]
+   }
+  },
+  "/users/me/tours/{tour}": {
+   "put": {
+    "description": "Record that a tour was finished or skipped, so no device offers it again.",
+    "operationId": "end_tour_users_me_tours__tour__put",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "tour",
+      "required": true,
+      "schema": {
+       "enum": [
+        "welcome",
+        "account",
+        "story"
+       ],
+       "title": "Tour",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "lang",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "pattern": "^[a-z]{2}$",
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Lang"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/TourState"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "204": {
+      "description": "Successful Response"
+     },
+     "400": {
+      "description": "Invalid request. Either a path parameter failed to bind (non-UUID where a UUID was expected) or the request body violated a value-level constraint not expressible in the JSON schema (e.g. file too large, password too short)."
+     },
+     "401": {
+      "description": "Authentication required. The caller did not supply a valid Bearer token, or the token was expired/revoked/banned."
+     },
+     "403": {
+      "description": "Permission denied. Caller is authenticated but the target resource is owned by someone else, or the caller's trust level / role is below the threshold for this operation."
+     },
+     "404": {
+      "description": "Resource not found. The path parameter resolved to a row that doesn't exist, or the row exists but the caller has no visibility (private reports return 404 rather than 403 to avoid leaking existence)."
+     },
+     "409": {
+      "description": "Conflict \u2014 the request can't proceed because the resource is in a state that conflicts with the requested operation. Common shapes: a user already flagged a target, an issue is closed and rejects new comments, a section is locked by another editor."
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     },
+     "429": {
+      "description": "Rate limited by the ingress. The request never reached the handler \u2014 retry after a short delay."
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "End Tour",
+    "tags": [
+     "achievements"
+    ]
+   }
+  },
   "/users/{user_id}": {
    "get": {
     "operationId": "get_user_users__user_id__get",
@@ -21441,6 +21781,88 @@
     "summary": "Get User",
     "tags": [
      "users"
+    ]
+   }
+  },
+  "/users/{user_id}/achievements": {
+   "get": {
+    "description": "A profile's badges: every one to its owner, the public ones to anyone\nelse \u2014 signed in or not, like the profile they sit on.",
+    "operationId": "user_achievements_users__user_id__achievements_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "user_id",
+      "required": true,
+      "schema": {
+       "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+       "title": "User Id",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "lang",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "pattern": "^[a-z]{2}$",
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Lang"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "additionalProperties": true,
+         "title": "Response User Achievements Users  User Id  Achievements Get",
+         "type": "object"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "400": {
+      "description": "Invalid request. Either a path parameter failed to bind (non-UUID where a UUID was expected) or the request body violated a value-level constraint not expressible in the JSON schema (e.g. file too large, password too short)."
+     },
+     "401": {
+      "description": "Authentication required. The caller did not supply a valid Bearer token, or the token was expired/revoked/banned."
+     },
+     "403": {
+      "description": "Permission denied. Caller is authenticated but the target resource is owned by someone else, or the caller's trust level / role is below the threshold for this operation."
+     },
+     "404": {
+      "description": "Resource not found. The path parameter resolved to a row that doesn't exist, or the row exists but the caller has no visibility (private reports return 404 rather than 403 to avoid leaking existence)."
+     },
+     "409": {
+      "description": "Conflict \u2014 the request can't proceed because the resource is in a state that conflicts with the requested operation. Common shapes: a user already flagged a target, an issue is closed and rejects new comments, a section is locked by another editor."
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     },
+     "429": {
+      "description": "Rate limited by the ingress. The request never reached the handler \u2014 retry after a short delay."
+     }
+    },
+    "security": [],
+    "summary": "User Achievements",
+    "tags": [
+     "achievements"
     ]
    }
   },

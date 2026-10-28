@@ -33,6 +33,10 @@ def people(services):
     names = ("owner", "editor", "member", "bea", "caio", "dina", "eva")
     out = {n: asyncio.run(seed_user(repo, n, trust_level="new_user")) for n in names}
     out["mod"] = asyncio.run(seed_user(repo, "mod", trust_level="moderator"))
+    # Old hands: each has posted before, so a first post here earns no badge
+    # and the bell holds only what these tests are about.
+    for person in out.values():
+        asyncio.run(services["achievement_repo"].award(person.id, "first_post"))
     return out
 
 

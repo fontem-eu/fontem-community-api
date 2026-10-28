@@ -48,7 +48,10 @@ MUTATING = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 SKIP_PREFIXES = ("/auth/refresh", "/auth/login", "/auth/logout",
                  # Bookkeeping about what a reader has looked at, not a change
                  # to anything: logged, every opened query would be an entry.
-                 "/live/seen", "/notifications/read")
+                 "/live/seen", "/notifications/read",
+                 # Likewise a tour finished or a search noticed: logged, they
+                 # read as raw requests in the profile's public activity.
+                 "/users/me/tours", "/users/me/achievements")
 
 #: What a client id may look like: the browser sends crypto.randomUUID().
 _CLIENT_ID = re.compile(r"^[A-Za-z0-9-]{1,64}$")

@@ -103,8 +103,8 @@ async def delete_me(
     # Assist conversations (and their messages via FK cascade)
     await assist_repo.delete_user_conversations(uid)
     # The live change log names actors and audiences by id with no foreign
-    # key (it is pruned, not cascaded). Seen marks and notifications cascade
-    # with the user row below.
+    # key (it is pruned, not cascaded). Seen marks, notifications,
+    # achievements and tours cascade with the user row below.
     await live.forget_user(uid)
 
     # Tables referencing users.id, ordered to satisfy FK constraints.

@@ -85,6 +85,21 @@ class TestAssistRouter:
         assert "Hello" in body
         assert "world" in body
 
+    def test_a_first_question_is_a_badge(self, client, services, fake_assistant):
+        user = asyncio.get_event_loop().run_until_complete(
+            seed_user(services["user_repo"], "user-1")
+        )
+        resp = client.post(
+            "/assist/chat/stream",
+            json={"message": "Who builds the most schools?", "conversation_key": "chat:x",
+                  "context_block": ""},
+            headers=make_headers("user-1"),
+        )
+        assert resp.status_code == 200
+        earned = asyncio.get_event_loop().run_until_complete(
+            services["achievement_repo"].list(user.id))
+        assert [a.code for a in earned] == ["asked_assistant"]
+
     def test_the_conversation_list_includes_report_chats(
         self, client, services, fake_assistant,
     ):

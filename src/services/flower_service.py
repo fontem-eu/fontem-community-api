@@ -40,10 +40,14 @@ class FlowerService:
         flowers: FlowerRepository,
         reports: ReportRepository,
         authz: AuthorizationService,
+        achievements=None,
     ) -> None:
         self._flowers = flowers
         self._reports = reports
         self._authz = authz
+        # AchievementService, optional: a reader's first flower is a badge
+        # for the story's author.
+        self._achievements = achievements
 
     async def get_state(
         self, user_id: str | None, report_id: str,
@@ -107,4 +111,6 @@ class FlowerService:
         # the delta in-memory — keeps the response consistent with
         # what other concurrent clappers have written.
         total = await self._flowers.get_total(report_id)
+        if self._achievements is not None and report.created_by != user_id:
+            await self._achievements.award(report.created_by, "flower_received", report_id)
         return {"total": total, "mine": mine}

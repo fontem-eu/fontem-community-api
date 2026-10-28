@@ -759,6 +759,40 @@ class UserFollowedTagModel(Base):
     )
 
 
+# ── user_achievements / user_tours ───────────────────────────
+# Badges a user has earned, and the guided tours they have been through.
+# See src/domain/achievement.py. Both go with the user (ON DELETE CASCADE).
+
+class UserAchievementModel(Base):
+    __tablename__ = "user_achievements"
+
+    user_id: Mapped[str] = mapped_column(
+        UUID(as_uuid=False),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    code: Mapped[str] = mapped_column(Text, primary_key=True)
+    awarded_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True), nullable=False, default=_utcnow,
+    )
+    ref: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class UserTourModel(Base):
+    __tablename__ = "user_tours"
+
+    user_id: Mapped[str] = mapped_column(
+        UUID(as_uuid=False),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    tour: Mapped[str] = mapped_column(Text, primary_key=True)
+    status: Mapped[str] = mapped_column(Text, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True), nullable=False, default=_utcnow, onupdate=_utcnow,
+    )
+
+
 # ── flowers_given ────────────────────────────────────────────
 # Medium-style clap. One row per (user, story) holding the count of
 # flowers that user has given to that story. The service layer caps

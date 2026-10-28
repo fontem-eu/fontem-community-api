@@ -34,13 +34,17 @@ class LiveService:
     async def publish(
         self, topic_type: str, topic_id: str, entity_type: str, entity_id: str,
         action: str, *, audience, part: str | None = None,
-        actor_id: str | None = None,
+        actor_id: str | None = None, echo_to_origin: bool = False,
     ) -> LiveEvent | None:
         """Record a change and wake the streams of ``audience``.
 
         Who did it and from which tab come from the audit context the request
         (or the assistant's turn) installed; ``actor_id`` overrides the actor
         for work done outside a request, such as the moderation worker.
+
+        The tab that made a change ignores its echo, having applied it already.
+        ``echo_to_origin`` leaves the tab out of the event for news that tab
+        cannot know yet — a badge its request happened to earn.
         """
         people = sorted({a for a in audience if a})
         if not people:
@@ -50,7 +54,7 @@ class LiveService:
             topic_type=topic_type, topic_id=topic_id, entity_type=entity_type,
             entity_id=entity_id, action=action, part=part,
             actor_id=actor_id or ctx.actor_id or None, actor_kind=ctx.actor_kind,
-            client_id=ctx.client_id, audience=people,
+            client_id=None if echo_to_origin else ctx.client_id, audience=people,
         )
         try:
             return await self._repo.append(event)

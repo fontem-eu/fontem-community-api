@@ -19,7 +19,7 @@ from src.api.di import make_container
 from src.services.activity_service import ActivityService
 from src.api.rate_limit import limiter
 from src.api.routers import (
-    activity, admin_users, auth, briefings, data_projects, discussions, dossiers,
+    achievements, activity, admin_users, auth, briefings, data_projects, discussions, dossiers,
     feed_catalogue, flowers, groups, investigations, issues, live, moderation, notifications,
     reports, sharing, sitemap, tags, users, visualizations,
 )
@@ -398,6 +398,9 @@ def build_app(database_url: str | None = None) -> FastAPI:
     application.include_router(notifications.router)
     application.include_router(activity.router)
     application.include_router(users.router)
+    # Badges and guided tours: /users/me/onboarding, /users/me/tours/*,
+    # /users/{id}/achievements.
+    application.include_router(achievements.router)
     application.include_router(groups.router)
     application.include_router(investigations.router)
     application.include_router(dossiers.router)
