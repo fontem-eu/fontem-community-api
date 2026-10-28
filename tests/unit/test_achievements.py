@@ -215,3 +215,11 @@ def test_a_profile_shows_its_public_badges_to_everyone_else(client, people):
     assert codes(headers=make_headers("ana")) == ["explored_map", "first_story", "published_story"]
     assert codes(headers=make_headers("bea")) == ["published_story"]
     assert codes() == ["published_story"]
+
+
+def test_tour_and_badge_bookkeeping_stays_out_of_the_activity_log(client, people):
+    h = make_headers("ana")
+    client.put("/users/me/tours/welcome", json={"status": "done"}, headers=h)
+    client.post("/users/me/achievements/searched", headers=h)
+    profile = client.get(f"/users/{people['ana'].id}/profile", headers=h).json()
+    assert profile["recent_activity"] == []
