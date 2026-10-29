@@ -36,6 +36,14 @@ class TestTheReplyCeiling:
     def test_a_direct_answerer_gets_the_standard_budget(self):
         assert _reply_ceiling(_payload("qwen3-4b"), "sys", "hi") == 8_000
 
+    def test_a_caller_can_ask_for_less(self):
+        # The conversation summary is capped at 2,000 characters; it asks
+        # for a ceiling to match instead of the model's 8,000.
+        assert _reply_ceiling({**_payload("qwen3-4b"), "max_tokens": 816}, "sys", "hi") == 816
+
+    def test_asking_for_more_never_raises_the_ceiling(self):
+        assert _reply_ceiling({**_payload("qwen3-4b"), "max_tokens": 50_000}, "sys", "hi") == 8_000
+
     def test_it_never_asks_for_more_than_the_window_has_left(self):
         # 32k model, ~80k characters of thread: a flat 8k ceiling would ask
         # for tokens that do not exist, and llama.cpp answers that with a
