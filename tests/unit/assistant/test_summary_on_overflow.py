@@ -170,3 +170,20 @@ def test_a_stored_summary_reaches_the_model():
     turn_calls = [p for p in proxy.payloads if p.get("system") != summariser.SYSTEM_PROMPT]
     assert any(summariser.SUMMARY_PREFIX in p["system"] for p in turn_calls), \
         "the summary is useless if it never reaches the prompt"
+
+
+def test_the_summariser_asks_for_no_more_than_its_cap():
+    """The cap applied after generation did not stop generation: handed the
+    1.7B's 8,000-token ceiling, a summary ran 4,487 tokens (200 s) before the
+    user's turn began, and ASSIST-22 timed out behind it (attest 23306)."""
+    from src.assistant import summariser  # pylint: disable=import-outside-toplevel
+    repo = InMemoryAssistRepository()
+    proxy = _RecordingProxy(reply="y" * 400)
+    svc = _service(proxy, repo, max_chars=500)
+
+    for _ in range(6):
+        _run(_say(svc, "x" * 400))
+
+    calls = _summary_calls(proxy)
+    assert calls
+    assert all(c.get("max_tokens") == summariser.MAX_SUMMARY_TOKENS for c in calls)

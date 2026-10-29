@@ -65,4 +65,4 @@ langgraph>=1.2.10
 # Third assistant executor, behind ASSISTANT_ENGINE=pydantic-ai. Imported
 # lazily like the LangGraph one, but pinned here because the image has to
 # contain it for the flag to be flippable.
-pydantic-ai>=2.27.0
+pydantic-ai>=2.63.0

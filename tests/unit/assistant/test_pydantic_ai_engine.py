@@ -231,8 +231,8 @@ class _RecordingAgent:
         del model, system_prompt, model_settings
         _RecordingAgent.built.append(list(tools))
 
-    def run_stream_events(self, message):
-        del message
+    def run_stream_events(self, message, **kwargs):
+        del message, kwargs
 
         class _Events:
             async def __aenter__(self):
@@ -250,11 +250,15 @@ class _RecordingAgent:
         return _Events()
 
 
+class _Named(str):
+    """A tool name that, like pydantic-ai's Tool, takes a `prepare` hook."""
+
+
 class _FakeTool:
     @staticmethod
     def from_schema(function, name, description, json_schema):
         del function, description, json_schema
-        return name
+        return _Named(name)
 
 
 def _fake_pydantic_ai(monkeypatch):
