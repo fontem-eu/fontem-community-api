@@ -201,11 +201,12 @@ def repeated_call(messages, times: int) -> bool:
     return False
 
 
-async def close_when_spent(ctx, tool_def):  # NOSONAR: pydantic-ai awaits prepare hooks
+def close_when_spent(ctx, tool_def):
     """pydantic-ai `prepare` hook shared by every tool of a turn: offered
     until the step budget is spent or the model starts repeating itself,
     withdrawn after, so the next request can only be answered in text.
-    Async without an await because pydantic-ai awaits whatever it is given."""
+    Plain, not async: pydantic-ai (>= 2.63, requirements.txt) awaits a
+    prepare hook's result only when it is awaitable."""
     if ctx.run_step >= MAX_ITERATIONS or repeated_call(ctx.messages, REPEATS_TO_CLOSE):
         return None
     return tool_def
