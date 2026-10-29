@@ -671,6 +671,7 @@ class AssistantService:
             # to three minutes, all of it before the user's turn began.
             "tools": False,
             "has_editor": False,
+            "max_tokens": summariser.MAX_SUMMARY_TOKENS,
         }
         if req.local_model_id:
             payload["local_model_id"] = req.local_model_id

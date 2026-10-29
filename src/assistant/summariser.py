@@ -32,6 +32,12 @@ SYSTEM_PROMPT = (
     f"Hard limit: {MAX_SUMMARY_CHARS} characters."
 )
 
+#: What the summary call may generate: the character cap in tokens, at the
+#: pessimistic 3 characters a token context_budget uses, plus room for the
+#: last sentence. The cap is applied after generation; this stops the model
+#: spending minutes on text the cap would throw away.
+MAX_SUMMARY_TOKENS = MAX_SUMMARY_CHARS // 3 + 150
+
 #: How a stored summary re-enters the window. Marked as a note rather than
 #: dialogue so the model does not read it as something a person said.
 SUMMARY_PREFIX = "Earlier in this conversation: "

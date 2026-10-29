@@ -63,8 +63,34 @@ from src.assistant.language import _language_directive
 logger = logging.getLogger(__name__)
 
 #: Matches the other engines so a comparison measures the loop, not a
-#: different budget.
+#: different budget. From this model request on, the turn's tools are
+#: withdrawn and the model has to answer with what it has.
+#:
+#: It was declared and never applied: pydantic-ai's own default is 50
+#: requests, and a 1.7B that repeats one call ran all 50 (~200 s) in the
+#: gates, on every engine-selected environment including production. The
+#: turn ended in an error the panel shows instead of an answer, or in an
+#: answer about the error (ASSIST-21/22/25, 2026-10-26..29).
 MAX_ITERATIONS = 10
+
+#: The run's hard ceiling, two requests past the step budget: room for the
+#: answer once the tools are withdrawn. A model that still asks for a tool
+#: it is no longer offered gets a retry prompt from pydantic-ai, and this
+#: is what ends that.
+REQUEST_LIMIT = MAX_ITERATIONS + 2
+
+#: Byte-identical calls after which the tools close for the rest of the
+#: turn. tool_runtime already answers the third such call with "answer
+#: now" instead of running it, but a small model reads that and calls
+#: again; withdrawing the tools is what makes it answer.
+REPEATS_TO_CLOSE = 3
+
+#: What the reader sees when even the hard ceiling is reached: an answer
+#: bubble that says what happened, rather than an error in its place.
+BUDGET_SPENT_REPLY = (
+    "I could not finish this answer within the steps one turn allows. "
+    "Please ask again, more narrowly, or split the question."
+)
 
 ENGINE_ENV = "ASSISTANT_ENGINE"
 ENGINE_NAME = "pydantic-ai"
@@ -109,6 +135,65 @@ class PydanticAIUnavailable(RuntimeError):
     """pydantic-ai is not importable, or too old for the API used here."""
 
 
+def _limits_api():
+    """pydantic-ai's UsageLimits and the errors that mean a turn spent its
+    budget, or (None, None, None) where it is not importable (the stream
+    then reports that on its own)."""
+    try:
+        # pylint: disable=import-outside-toplevel
+        from pydantic_ai.exceptions import UnexpectedModelBehavior, UsageLimitExceeded
+        from pydantic_ai.usage import UsageLimits
+    except ImportError:                             # pragma: no cover - env
+        return None, None, None
+    return UsageLimits, UsageLimitExceeded, UnexpectedModelBehavior
+
+
+def budget_spent(exc: Exception, limit_exceeded, unexpected) -> bool:
+    """Whether a run ended because the turn ran out of room: the request
+    limit, or a model that kept calling a tool it was no longer offered
+    until pydantic-ai's retries ran out. Any other model misbehaviour is
+    still an error."""
+    if limit_exceeded is not None and isinstance(exc, limit_exceeded):
+        return True
+    return (unexpected is not None and isinstance(exc, unexpected)
+            and "exceeded max retries" in str(exc))
+
+
+def _call_key(part) -> str:
+    """One tool call as a comparable string: name and canonical arguments."""
+    args = part.args
+    if isinstance(args, str):
+        try:
+            args = json.loads(args or "{}")
+        except ValueError:
+            pass
+    return part.tool_name + json.dumps(args, sort_keys=True, default=str)
+
+
+def repeated_call(messages, times: int) -> bool:
+    """Whether any byte-identical tool call occurs `times` times in the
+    turn's messages so far."""
+    seen: dict[str, int] = {}
+    for msg in messages or ():
+        for part in getattr(msg, "parts", ()):
+            if getattr(part, "part_kind", "") != "tool-call":
+                continue
+            key = _call_key(part)
+            seen[key] = seen.get(key, 0) + 1
+            if seen[key] >= times:
+                return True
+    return False
+
+
+async def close_when_spent(ctx, tool_def):
+    """pydantic-ai `prepare` hook shared by every tool of a turn: offered
+    until the step budget is spent or the model starts repeating itself,
+    withdrawn after, so the next request can only be answered in text."""
+    if ctx.run_step >= MAX_ITERATIONS or repeated_call(ctx.messages, REPEATS_TO_CLOSE):
+        return None
+    return tool_def
+
+
 def _reply_ceiling(payload: dict, system: str, message: str) -> int:
     """How many tokens this turn may generate.
 
@@ -123,6 +208,12 @@ def _reply_ceiling(payload: dict, system: str, message: str) -> int:
     deliberately pessimistic 3 as context_budget, for the same reason:
     being wrong high overflows the window, being wrong low only shortens
     a reply nobody was going to reach.
+
+    A caller that knows its answer is short says so with `max_tokens`: the
+    conversation summary is capped at 2,000 characters, but without its own
+    ceiling the 1.7B was handed 8,000 tokens and once generated 4,487 of
+    them (200 s, before the user's turn even began; ASSIST-22 in attest
+    23306) only for the cap to cut them afterwards.
     """
     model = local_models.resolve(payload.get("local_model_id"))
     prompt_chars = len(system or "") + len(message or "")
@@ -130,7 +221,9 @@ def _reply_ceiling(payload: dict, system: str, message: str) -> int:
         prompt_chars += len(str(m.get("content") or ""))
     spent = prompt_chars // context_budget.CHARS_PER_TOKEN
     room = model.context_tokens - spent - 512      # 512: same safety margin
-    return max(512, min(model.reply_max_tokens, room))
+    ceiling = max(512, min(model.reply_max_tokens, room))
+    asked = payload.get("max_tokens")
+    return min(ceiling, int(asked)) if asked else ceiling
 
 
 def _import_pydantic_ai():
@@ -215,10 +308,13 @@ class PydanticAIProxyClient:
                         return await _dispatch()
                 return await _dispatch()
 
-            tools.append(tool_cls.from_schema(
+            tool = tool_cls.from_schema(
                 function=run, name=name, description=fn["description"],
                 json_schema=fn["parameters"],
-            ))
+            )
+            # from_schema takes no `prepare`; the Tool it builds has one.
+            tool.prepare = close_when_spent
+            tools.append(tool)
         return tools
 
     async def stream(self, payload: dict) -> AsyncIterator[str]:
@@ -357,21 +453,41 @@ class PydanticAIProxyClient:
         branch chain nested inside this loop -- same behaviour, but readable
         without holding the loop state in your head.
         """
-        state = {"streaming": False, "text_len": 0,
+        state = {"streaming": False, "text_len": 0, "tool_calls": 0,
                  "name_cache": name_cache if name_cache is not None else {},
                  "usage": {"input_tokens": 0, "output_tokens": 0}}
-        async with agent.run_stream_events(message) as events:
-            async for ev in events:
-                for out in self._translate(ev, state, start):
-                    yield out
-                # Traces before navigations: the panel draws the tool bubble,
-                # then is asked to move.
-                for out in drain_traces(traced):
-                    yield out
-                # After the tool result, so the panel has already drawn the
-                # trace bubble by the time it is asked to move.
-                for out in drain_navigations(pending_nav):
-                    yield out
+        limits_cls, limit_exceeded, unexpected = _limits_api()
+        kwargs = ({"usage_limits": limits_cls(request_limit=REQUEST_LIMIT)}
+                  if limits_cls else {})
+        spent = False
+        try:
+            async with agent.run_stream_events(message, **kwargs) as events:
+                async for ev in events:
+                    for out in self._translate(ev, state, start):
+                        yield out
+                    # Traces before navigations: the panel draws the tool
+                    # bubble, then is asked to move.
+                    for out in drain_traces(traced):
+                        yield out
+                    # After the tool result, so the panel has already drawn
+                    # the trace bubble by the time it is asked to move.
+                    for out in drain_navigations(pending_nav):
+                        yield out
+        except Exception as exc:  # pylint: disable=broad-exception-caught
+            if not budget_spent(exc, limit_exceeded, unexpected):
+                raise
+            spent = True
+            state["text_len"] += len(BUDGET_SPENT_REPLY)
+            yield _sse("chunk", {"text": BUDGET_SPENT_REPLY})
+        # One line per turn: what it cost and how it ended. Without it a
+        # gate that waited 200 s on a turn could not say whether the model
+        # looped, generated without end, or never got the request.
+        logger.info(
+            "assistant turn: %d tool calls, %d in / %d out tokens, %.1f s, %s",
+            state["tool_calls"], state["usage"]["input_tokens"],
+            state["usage"]["output_tokens"], time.time() - start,
+            "request limit reached" if spent else
+            ("answered" if state["text_len"] else "no answer"))
 
         if not state["text_len"]:
             yield _sse("status", {
@@ -386,6 +502,7 @@ class PydanticAIProxyClient:
         kind = getattr(ev, "event_kind", "")
 
         if kind == "function_tool_call":
+            state["tool_calls"] += 1
             return [self._tool_status(ev, state["name_cache"], start)]
 
         if kind == "agent_run_result":
