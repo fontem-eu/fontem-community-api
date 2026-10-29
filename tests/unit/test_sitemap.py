@@ -56,7 +56,8 @@ class TestSitemap:
         assert not any(u.endswith("/feed") for u in locs)
         assert any(u.endswith("/search") for u in locs)
         assert any(u.endswith("/countries") for u in locs)
-        assert any(u.endswith("/country/PRT") for u in locs)
+        # Reached through /countries, which links only those with data.
+        assert not any("/country/" in u for u in locs)
         assert any(u.endswith("/privacy") for u in locs)
         assert any(u.endswith("/data-quality") for u in locs)
         # Login, admin, my-reports MUST NOT appear in the sitemap — those

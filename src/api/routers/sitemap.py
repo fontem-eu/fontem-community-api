@@ -55,8 +55,10 @@ ENTITY_COUNTRIES: tuple[str, ...] = (
 _CORE_ROUTES: list[tuple[str, str]] = [
     ("/", "daily"),
     ("/search", "monthly"),
+    # The country pages themselves are reached from /countries, which links
+    # each one that has trade data: listing all 32 here would advertise a
+    # 404 wherever that data is not loaded (testing and staging have none).
     ("/countries", "monthly"),
-    *((f"/country/{c}", "monthly") for c in ENTITY_COUNTRIES),
     ("/map", "monthly"),
     ("/spending", "weekly"),
     ("/briefings", "daily"),
