@@ -98,8 +98,9 @@ async def test_other_model_misbehaviour_is_still_an_error():
 
     async def stream_fn(messages, info):
         del messages, info
+        for _ in ():  # a yield, so this is a stream function like the others
+            yield ""
         raise UnexpectedModelBehavior("Received empty model response")
-        yield ""  # pragma: no cover  (makes this an async generator)
 
     with pytest.raises(UnexpectedModelBehavior):
         await _turn(_agent(stream_fn))

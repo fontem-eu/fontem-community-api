@@ -368,6 +368,12 @@ class PydanticAIProxyClient:
         # way has_editor gates the document verbs.
         studio_editor = engine_tools.studio_editor_for(payload, anonymous=anonymous)
 
+        # Paired with the line at the end of the turn: a turn that stalls is
+        # placed before this engine (no start line), inside it (a start line,
+        # no model request in llama-server's log), or in the model. ASSIST-20
+        # once waited 447 s with no model request and nothing to say where.
+        logger.info("assistant turn started: model %s, %s", route.model,
+                    "no tools" if not engine_tools.offers_tools(payload) else "tools")
         yield _sse("status", {"phase": "connecting",
                               "detail": "Starting assistant...", "elapsed": 0})
         try:
