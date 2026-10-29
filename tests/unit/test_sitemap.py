@@ -52,7 +52,12 @@ class TestSitemap:
         locs = [el.text for el in root.findall(".//sm:url/sm:loc", NS)]
         # Spot-check a few required entries
         assert any(u.endswith("/") for u in locs)
-        assert any(u.endswith("/feed") for u in locs)
+        # /feed is a redirect to /; a sitemap lists final URLs only.
+        assert not any(u.endswith("/feed") for u in locs)
+        assert any(u.endswith("/search") for u in locs)
+        assert any(u.endswith("/countries") for u in locs)
+        # Reached through /countries, which links only those with data.
+        assert not any("/country/" in u for u in locs)
         assert any(u.endswith("/privacy") for u in locs)
         assert any(u.endswith("/data-quality") for u in locs)
         # Login, admin, my-reports MUST NOT appear in the sitemap — those
@@ -154,3 +159,12 @@ class TestSitemap:
         for code in ("MLT", "CYP", "LIE"):
             assert f"/sitemap-companies-{code}.xml" in body, code
             assert f"/sitemap-authorities-{code}.xml" in body, code
+
+    def test_index_lists_contract_grant_and_lobbyist_shards(self, client, services):
+        """Served by fontem-api from its nightly lists; every one needs a
+        page that renders server-side, which they all have since web #709."""
+        body = client.get("/sitemap.xml").text
+        for code in sitemap_mod.ENTITY_COUNTRIES:
+            assert f"/sitemap-contracts-{code}.xml" in body, code
+            assert f"/sitemap-grants-{code}.xml" in body, code
+        assert "/sitemap-lobbyists.xml" in body
