@@ -148,6 +148,22 @@ def _limits_api():
     return UsageLimits, UsageLimitExceeded, UnexpectedModelBehavior
 
 
+def _log_turn(state: dict, start: float, spent: bool) -> None:
+    """One line per turn: what it cost and how it ended. Without it a gate
+    that waited 200 s on a turn could not say whether the model looped,
+    generated without end, or never got the request."""
+    if spent:
+        outcome = "request limit reached"
+    elif state["text_len"]:
+        outcome = "answered"
+    else:
+        outcome = "no answer"
+    logger.info(
+        "assistant turn: %d tool calls, %d in / %d out tokens, %.1f s, %s",
+        state["tool_calls"], state["usage"]["input_tokens"],
+        state["usage"]["output_tokens"], time.time() - start, outcome)
+
+
 def budget_spent(exc: Exception, limit_exceeded, unexpected) -> bool:
     """Whether a run ended because the turn ran out of room: the request
     limit, or a model that kept calling a tool it was no longer offered
@@ -185,10 +201,11 @@ def repeated_call(messages, times: int) -> bool:
     return False
 
 
-async def close_when_spent(ctx, tool_def):
+async def close_when_spent(ctx, tool_def):  # NOSONAR: pydantic-ai awaits prepare hooks
     """pydantic-ai `prepare` hook shared by every tool of a turn: offered
     until the step budget is spent or the model starts repeating itself,
-    withdrawn after, so the next request can only be answered in text."""
+    withdrawn after, so the next request can only be answered in text.
+    Async without an await because pydantic-ai awaits whatever it is given."""
     if ctx.run_step >= MAX_ITERATIONS or repeated_call(ctx.messages, REPEATS_TO_CLOSE):
         return None
     return tool_def
@@ -372,8 +389,7 @@ class PydanticAIProxyClient:
         # placed before this engine (no start line), inside it (a start line,
         # no model request in llama-server's log), or in the model. ASSIST-20
         # once waited 447 s with no model request and nothing to say where.
-        logger.info("assistant turn started: model %s, %s", route.model,
-                    "no tools" if not engine_tools.offers_tools(payload) else "tools")
+        logger.info("assistant turn started: model %s", route.model)
         yield _sse("status", {"phase": "connecting",
                               "detail": "Starting assistant...", "elapsed": 0})
         try:
@@ -462,38 +478,19 @@ class PydanticAIProxyClient:
         state = {"streaming": False, "text_len": 0, "tool_calls": 0,
                  "name_cache": name_cache if name_cache is not None else {},
                  "usage": {"input_tokens": 0, "output_tokens": 0}}
-        limits_cls, limit_exceeded, unexpected = _limits_api()
-        kwargs = ({"usage_limits": limits_cls(request_limit=REQUEST_LIMIT)}
-                  if limits_cls else {})
+        _, limit_exceeded, unexpected = _limits_api()
         spent = False
         try:
-            async with agent.run_stream_events(message, **kwargs) as events:
-                async for ev in events:
-                    for out in self._translate(ev, state, start):
-                        yield out
-                    # Traces before navigations: the panel draws the tool
-                    # bubble, then is asked to move.
-                    for out in drain_traces(traced):
-                        yield out
-                    # After the tool result, so the panel has already drawn
-                    # the trace bubble by the time it is asked to move.
-                    for out in drain_navigations(pending_nav):
-                        yield out
+            async for out in self._events(agent, message, state, start,
+                                          pending_nav, traced):
+                yield out
         except Exception as exc:  # pylint: disable=broad-exception-caught
             if not budget_spent(exc, limit_exceeded, unexpected):
                 raise
             spent = True
             state["text_len"] += len(BUDGET_SPENT_REPLY)
             yield _sse("chunk", {"text": BUDGET_SPENT_REPLY})
-        # One line per turn: what it cost and how it ended. Without it a
-        # gate that waited 200 s on a turn could not say whether the model
-        # looped, generated without end, or never got the request.
-        logger.info(
-            "assistant turn: %d tool calls, %d in / %d out tokens, %.1f s, %s",
-            state["tool_calls"], state["usage"]["input_tokens"],
-            state["usage"]["output_tokens"], time.time() - start,
-            "request limit reached" if spent else
-            ("answered" if state["text_len"] else "no answer"))
+        _log_turn(state, start, spent)
 
         if not state["text_len"]:
             yield _sse("status", {
@@ -501,6 +498,27 @@ class PydanticAIProxyClient:
                 "detail": "The assistant produced no output this turn.",
                 "elapsed": round(time.time() - start, 1)})
         yield _sse("usage", state["usage"])
+
+    async def _events(self, agent, message: str, state: dict, start: float,
+                      pending_nav: list | None,
+                      traced: list | None) -> AsyncIterator[str]:
+        """The run's events in our SSE vocabulary, within the turn's request
+        limit."""
+        limits_cls = _limits_api()[0]
+        kwargs = ({"usage_limits": limits_cls(request_limit=REQUEST_LIMIT)}
+                  if limits_cls else {})
+        async with agent.run_stream_events(message, **kwargs) as events:
+            async for ev in events:
+                for out in self._translate(ev, state, start):
+                    yield out
+                # Traces before navigations: the panel draws the tool
+                # bubble, then is asked to move.
+                for out in drain_traces(traced):
+                    yield out
+                # After the tool result, so the panel has already drawn the
+                # trace bubble by the time it is asked to move.
+                for out in drain_navigations(pending_nav):
+                    yield out
 
     def _translate(self, ev, state: dict, start: float) -> list[str]:
         """SSE events for one PydanticAI event. Empty for the ones the panel
