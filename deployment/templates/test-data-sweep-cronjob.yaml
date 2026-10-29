@@ -1,0 +1,100 @@
+{{- /*
+Weekly sweep of what the e2e suite leaves behind (src/jobs/sweep_test_data).
+
+Test environments only. Every gate run registers accounts, opens chats, writes
+stories and builds projects, and almost none of it is deleted: by 2026-10-29
+testing held three months of it, and the lists the suite opens walked through
+all of it. Weekly keeps about a week of that load, which is still some, rather
+than all of it.
+
+Off by default, like feedRefresh, and enabled per environment in gitops. The
+job refuses to run in any namespace but testing or staging whatever the values
+say; it reads its own namespace from the downward API.
+
+Monday 04:40 Paris, when gate runs are rare, between two feed refreshes
+(00:20, 06:20). --older-than keeps the last day, so a run still going is never
+touched, whenever it runs.
+*/}}
+{{- if .Values.testDataSweep.enabled }}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: fontem-test-data-sweep
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app: fontem-test-data-sweep
+  annotations:
+    # Same reason as the feed refresh: a failed sweep must not hold the
+    # promote and attest-staging gates, which wait on this Application's
+    # health. The CronJob keeps its own status and the run logs say why.
+    argocd.argoproj.io/ignore-healthcheck: "true"
+spec:
+  schedule: {{ .Values.testDataSweep.schedule | quote }}
+  timeZone: "Europe/Paris"
+  concurrencyPolicy: Forbid
+  # A missed week is caught up by the next one; nothing is gained by
+  # starting late into a morning of gate runs.
+  startingDeadlineSeconds: 600
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: {{ .Values.testDataSweep.timeoutSeconds }}
+      template:
+        metadata:
+          labels:
+            app: fontem-test-data-sweep
+          annotations:
+            # The sidecar never exits, so a Job with Linkerd injected never
+            # reaches Completed.
+            linkerd.io/inject: disabled
+        spec:
+          restartPolicy: Never
+          imagePullSecrets:
+            - name: regcred
+          containers:
+            - name: sweep
+              image: contribute.void42.internal/fontem/fontem-community-api:{{ .Values.version }}
+              imagePullPolicy: Always
+              command:
+                - python
+                - -m
+                - src.jobs.sweep_test_data
+                - --older-than
+                - {{ .Values.testDataSweep.olderThanHours | quote }}
+              env:
+                - name: POD_NAMESPACE
+                  valueFrom:
+                    fieldRef:
+                      fieldPath: metadata.namespace
+                - name: POSTGRES_PASSWORD
+                  valueFrom:
+                    secretKeyRef:
+                      name: fontem-postgres-credentials
+                      key: POSTGRES_PASSWORD
+                - name: DATABASE_URL
+                  value: {{ .Values.databaseUrl | quote }}
+                # Discussion photos are deleted from storage too.
+                - name: MINIO_ENDPOINT
+                  value: {{ .Values.minioEndpoint | default "minio.gmr.svc.cluster.local:9000" | quote }}
+                - name: MINIO_BUCKET
+                  value: {{ .Values.minioBucket | default "fontem-uploads" | quote }}
+                - name: MINIO_ACCESS_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: minio-credentials
+                      key: MINIO_ROOT_USER
+                - name: MINIO_SECRET_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: minio-credentials
+                      key: MINIO_ROOT_PASSWORD
+              resources:
+                requests:
+                  cpu: "50m"
+                  memory: "256Mi"
+                limits:
+                  cpu: "500m"
+                  memory: "1Gi"
+{{- end }}

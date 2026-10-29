@@ -21,6 +21,15 @@ feedRefresh:
   schedule: "20 */6 * * *"
   timeoutSeconds: 1800
 
+# The weekly sweep of e2e leftovers (src/jobs/sweep_test_data). Off by
+# default for the same reason as feedRefresh; testing turns it on. The job
+# itself refuses any namespace but testing and staging.
+testDataSweep:
+  enabled: false
+  schedule: "40 4 * * 1"
+  olderThanHours: 24
+  timeoutSeconds: 1800
+
 # The discussion moderation worker. Off by default for the same reason as
 # feedRefresh: the chart and the image advance independently, so each
 # environment turns it on once its image contains src/jobs/moderation_worker.
