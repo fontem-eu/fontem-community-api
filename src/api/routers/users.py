@@ -5,7 +5,6 @@ from typing import Annotated
 from dishka.integrations.fastapi import FromDishka, inject
 from fastapi import APIRouter, Depends, File, UploadFile
 from pydantic import BaseModel, Field
-from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.api.auth import get_current_user, get_optional_user
@@ -14,6 +13,7 @@ from src.assistant.repository import AssistRepository
 from src.domain.user import User
 from src.repositories.user_repository import UserRepository
 from src.services import audit_context
+from src.services.account_erasure import erase_account
 from src.services.live_service import LiveService
 from src.services.profile_service import ProfileService
 from src.infra.minio_client import MinioStorage
@@ -99,46 +99,7 @@ async def delete_me(
     uid = user.id
     principal = await authz.principal(uid)
     await authz.require(principal, Action.USERS_DELETE_SELF, _user_ref(uid))
-
-    # Assist conversations (and their messages via FK cascade)
-    await assist_repo.delete_user_conversations(uid)
-    # The live change log names actors and audiences by id with no foreign
-    # key (it is pruned, not cascaded). Seen marks, notifications,
-    # achievements and tours cascade with the user row below.
-    await live.forget_user(uid)
-
-    # Tables referencing users.id, ordered to satisfy FK constraints.
-    # Most have no cascade so we delete them explicitly. Reports cascade
-    # to sections / section_versions / report_access / conversations via
-    # ON DELETE CASCADE on the report_id FK in each child table.
-    cleanup = [
-        "DELETE FROM conversations WHERE user_id = :uid",
-        "DELETE FROM flags WHERE flagged_by = :uid",
-        "DELETE FROM sanctions WHERE user_id = :uid OR applied_by = :uid",
-        "DELETE FROM moderation_log WHERE actor_id = :uid",
-        "DELETE FROM issue_votes WHERE user_id = :uid",
-        "DELETE FROM comments WHERE author_id = :uid",
-        "DELETE FROM issues WHERE created_by = :uid",
-        "UPDATE sections SET lock_holder = NULL WHERE lock_holder = :uid",
-        # Versions on other people's reports — own-report versions
-        # cascade-delete with the report itself.
-        (
-            "DELETE FROM section_versions "
-            "WHERE saved_by = :uid AND section_id NOT IN ("
-            "  SELECT id FROM sections WHERE report_id IN ("
-            "    SELECT id FROM reports WHERE created_by = :uid"
-            "  )"
-            ")"
-        ),
-        "DELETE FROM report_access WHERE user_id = :uid",
-        "DELETE FROM reports WHERE created_by = :uid",
-        "DELETE FROM group_members WHERE user_id = :uid",
-        "DELETE FROM user_roles WHERE user_id = :uid",
-        "DELETE FROM activity_log WHERE actor_id = :uid",
-        "DELETE FROM users WHERE id = :uid",
-    ]
-    for stmt in cleanup:
-        await session.execute(text(stmt), {"uid": uid})
+    await erase_account(session, assist_repo, live, uid)
     await session.commit()
     audit_context.current().erased()
 
