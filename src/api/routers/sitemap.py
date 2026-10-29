@@ -6,9 +6,11 @@ sitemaps so we stay under the sitemaps.org limits (50k URLs or 50 MB
 per file) without the frontend having to know our content catalog.
 
 Shards:
-  - core        — static routes (landing, feed, privacy, data-quality/*)
+  - core        — the public routes that are not entities (landing,
+                  search, countries and each country, about, data-quality/*)
   - stories     — every public data story
-  - (future)    — companies, authorities, lobbyists
+  - entities    — companies, authorities, contracts and cohesion grants per
+                  country, and the lobbyists: served by fontem-api, named here
 
 Everything is rendered fresh on request. At current volume (thousands
 of reports, not millions) that's well under the response budget.  If
@@ -49,9 +51,20 @@ ENTITY_COUNTRIES: tuple[str, ...] = (
     "CHE", "GBR",
 )
 
+# Not /feed: it is a redirect to /, and a sitemap lists final URLs only.
 _CORE_ROUTES: list[tuple[str, str]] = [
     ("/", "daily"),
-    ("/feed", "hourly"),
+    ("/search", "monthly"),
+    ("/countries", "monthly"),
+    *((f"/country/{c}", "monthly") for c in ENTITY_COUNTRIES),
+    ("/map", "monthly"),
+    ("/spending", "weekly"),
+    ("/briefings", "daily"),
+    ("/discussions", "daily"),
+    ("/petitions", "weekly"),
+    ("/about", "monthly"),
+    ("/help", "monthly"),
+    ("/development", "monthly"),
     ("/privacy", "yearly"),
     ("/sparql", "monthly"),
     ("/data-quality", "daily"),
@@ -108,6 +121,12 @@ def sitemap_index() -> Response:
         # answered 200 with a not-found view for those URLs: advertising
         # ~16,000 of them would have advertised ~16,000 soft-404s.
         *(f"{_CANONICAL_URL}/sitemap-authorities-{c}.xml" for c in ENTITY_COUNTRIES),
+        # The largest contracts and cohesion grants per country, and every
+        # lobbyist: picked nightly by fontem-api's search-rank job, now that
+        # each has a server-rendered page.
+        *(f"{_CANONICAL_URL}/sitemap-contracts-{c}.xml" for c in ENTITY_COUNTRIES),
+        *(f"{_CANONICAL_URL}/sitemap-grants-{c}.xml" for c in ENTITY_COUNTRIES),
+        f"{_CANONICAL_URL}/sitemap-lobbyists.xml",
     ]
     items = "\n".join(
         f"  <sitemap><loc>{escape(u)}</loc><lastmod>{today}</lastmod></sitemap>"
