@@ -501,9 +501,16 @@ class ReportService:  # pylint: disable=too-many-public-methods
         # The loser now gets the same 409 it would have got had it read the
         # newer head in the first place, so the client's existing
         # stale-save path handles it and the buffer survives.
+        #
+        # What the pointer must still read is this editor's own draft head,
+        # or nothing when they have no draft yet: then the write is the
+        # INSERT that starts it. Not head_id, which for a first save is
+        # main's head. Passing that made every co-editor's first save an
+        # UPDATE of a branch that did not exist, a 409 every time, so nobody
+        # but a story's author could ever write in it.
         moved = await self._reports.set_branch_head(
             report_id, user_id, revision.id, base_revision_id=base_id,
-            expected_head=head_id, cas=True)
+            expected_head=draft.head_revision_id if draft else None, cas=True)
         if moved is None:
             current = await self.draft_head(user_id, report_id)
             raise Conflict(

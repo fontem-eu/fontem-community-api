@@ -128,3 +128,47 @@ class TestConcurrentSaves:
         # The first save published (nothing to review it against); the
         # second is a draft on top of it.
         assert body["head_revision"] == first["revision"]
+
+
+class TestCoEditors:
+    """DOC-I07: somebody the author shares a story with can write in it."""
+
+    def test_a_co_editors_first_save_starts_their_draft(self, client, user_id, user2_id):
+        # Every co-editor's first save used to be refused with 409 "the
+        # document changed while this save was in flight": the save expected
+        # their draft to point at main's head, when they had no draft yet.
+        author, editor = make_headers(user_id), make_headers(user2_id)
+        client.get("/users/me", headers=editor)
+        rid = client.post("/data-stories", json={"title": "Shared"}, headers=author).json()["id"]
+        first = client.put(f"/data-stories/{rid}/content", json={"tiptap": _doc("start")},
+                           headers=author).json()["revision"]
+        assert client.post(f"/reports/{rid}/access", json={"user_id": user2_id, "level": "editor"},
+                           headers=author).status_code in (200, 201)
+
+        saved = client.put(f"/data-stories/{rid}/content",
+                           json={"tiptap": _doc("an editor's change"), "base_revision": first},
+                           headers=editor)
+        assert saved.status_code == 200, saved.text
+        again = client.put(f"/data-stories/{rid}/content",
+                           json={"tiptap": _doc("and another"),
+                                 "base_revision": saved.json()["revision"]}, headers=editor)
+        assert again.status_code == 200, again.text
+
+        review = client.post(f"/data-stories/{rid}/reviews", json={}, headers=editor)
+        assert review.status_code == 201, review.text
+        published = client.post(f"/data-stories/{rid}/reviews/{review.json()['id']}/publish",
+                                headers=author)
+        assert published.status_code == 200, published.text
+        assert "and another" in str(client.get(f"/data-stories/{rid}", headers=author).json())
+
+    def test_a_co_editor_writing_on_stale_text_is_still_refused(self, client, user_id, user2_id):
+        author, editor = make_headers(user_id), make_headers(user2_id)
+        client.get("/users/me", headers=editor)
+        rid = client.post("/data-stories", json={"title": "Shared"}, headers=author).json()["id"]
+        client.put(f"/data-stories/{rid}/content", json={"tiptap": _doc("start")}, headers=author)
+        client.post(f"/reports/{rid}/access", json={"user_id": user2_id, "level": "editor"},
+                    headers=author)
+        stale = client.put(f"/data-stories/{rid}/content",
+                           json={"tiptap": _doc("on nothing"), "base_revision": None},
+                           headers=editor)
+        assert stale.status_code == 409
