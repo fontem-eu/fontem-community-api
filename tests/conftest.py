@@ -18,13 +18,6 @@ import pytest
 from dishka.integrations.fastapi import setup_dishka
 from starlette.testclient import TestClient
 
-# Starlette's TestClient speaks plain http; a Secure cookie wouldn't
-# round-trip. Set BEFORE the app + handlers see their first request.
-os.environ.setdefault("FONTEM_COOKIE_INSECURE", "1")
-
-# The first-party imports stay below the environment set-up above, so the
-# app is never imported before the test environment exists.
-# pylint: disable=wrong-import-position
 from src.api.app import app
 from src.api.auth import JWT_ALGORITHM, JWT_SECRET
 from src.api.rate_limit import limiter
@@ -88,7 +81,11 @@ from src.services.password_reset_service import PasswordResetService
 from src.services.tag_service import TagService
 from tests.dishka_fixtures import make_test_container
 from tests.fake_query_executor import FakeQueryExecutor
-# pylint: enable=wrong-import-position
+
+# Starlette's TestClient speaks plain http; a Secure cookie wouldn't round-trip.
+# Read on every request (src/api/routers/auth.py), so this only has to precede
+# the first one, not the imports.
+os.environ.setdefault("FONTEM_COOKIE_INSECURE", "1")
 
 # Disable per-endpoint rate limiting in tests so bursts don't trip auth limits.
 limiter.enabled = False
