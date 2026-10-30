@@ -184,8 +184,8 @@ class ReportTranslationModel(Base):
     abstract: Mapped[str | None] = mapped_column(Text, nullable=True)
     content_json: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
     source_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
-    created_by: Mapped[str] = mapped_column(
-        UUID(as_uuid=False), ForeignKey("users.id"), nullable=False
+    created_by: Mapped[str | None] = mapped_column(
+        UUID(as_uuid=False), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
     created_at: Mapped[datetime] = mapped_column(
         TIMESTAMP(timezone=True), nullable=False, default=_utcnow
@@ -219,7 +219,7 @@ class DocRevisionModel(Base):
     content_hash: Mapped[str] = mapped_column(Text, nullable=False)
     # Nullable because backfilled history predates knowing who wrote it.
     author_id: Mapped[str | None] = mapped_column(
-        UUID(as_uuid=False), ForeignKey("users.id"), nullable=True
+        UUID(as_uuid=False), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
     author_kind: Mapped[str] = mapped_column(Text, nullable=False, default="human")
     created_at: Mapped[datetime] = mapped_column(
@@ -286,7 +286,7 @@ class ReviewModel(Base):
     )
     kind: Mapped[str] = mapped_column(Text, nullable=False, default="change")
     author_id: Mapped[str] = mapped_column(
-        UUID(as_uuid=False), ForeignKey("users.id"), nullable=False
+        UUID(as_uuid=False), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
     )
     title: Mapped[str] = mapped_column(Text, nullable=False, default="")
     body: Mapped[str] = mapped_column(Text, nullable=False, default="")
@@ -311,7 +311,7 @@ class ReviewModel(Base):
         TIMESTAMP(timezone=True), nullable=True
     )
     merged_by: Mapped[str | None] = mapped_column(
-        UUID(as_uuid=False), ForeignKey("users.id"), nullable=True
+        UUID(as_uuid=False), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
     merged_revision_id: Mapped[str | None] = mapped_column(
         UUID(as_uuid=False), ForeignKey("doc_revisions.id"), nullable=True
@@ -344,8 +344,8 @@ class ReviewReviewerModel(Base):
         UUID(as_uuid=False), ForeignKey("users.id", ondelete="CASCADE"),
         primary_key=True,
     )
-    invited_by: Mapped[str] = mapped_column(
-        UUID(as_uuid=False), ForeignKey("users.id"), nullable=False
+    invited_by: Mapped[str | None] = mapped_column(
+        UUID(as_uuid=False), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
     invited_at: Mapped[datetime] = mapped_column(
         TIMESTAMP(timezone=True), nullable=False, default=_utcnow
@@ -366,7 +366,7 @@ class ReviewCommentModel(Base):
         nullable=False,
     )
     author_id: Mapped[str] = mapped_column(
-        UUID(as_uuid=False), ForeignKey("users.id"), nullable=False
+        UUID(as_uuid=False), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
     )
     anchor: Mapped[str | None] = mapped_column(Text, nullable=True)
     body: Mapped[str] = mapped_column(Text, nullable=False)

@@ -210,18 +210,15 @@ def test_an_account_the_erasure_cannot_remove_is_reported_and_the_rest_still_go(
     blocked = _Account(client, f"inv-{_run_stamp()}@example.com")
     erasable = _Account(client, f"inv-{_run_stamp()}@example.com")
     story = _create(client, erasable, "/reports", {"title": "Untitled Analysis"})
-    # A translation they made of someone else's story: report_translations
-    # .created_by has no ON DELETE rule and the erasure does not clear it.
-    owner = _Account(client, f"owner-{uuid.uuid4().hex[:6]}@fontem.internal")
-    theirs = _create(client, owner, "/reports", {"title": "Someone else's"})
-    translation = str(_sql(
-        "INSERT INTO report_translations (id, report_id, lang, title, content_json, "
-        "source_version, created_by, created_at, updated_at) VALUES (gen_random_uuid(), "
-        "CAST(:r AS uuid), 'pt', 't', '{}', 1, CAST(:u AS uuid), now(), now()) RETURNING id",
-        r=theirs, u=blocked.id)[0].id)
-    for account in (blocked, erasable):
-        _age("users", account.id)
+    # A reference to users the erasure knows nothing about, as a table added
+    # without an ON DELETE rule would be (tests/unit/test_account_erasure.py
+    # keeps the real schema free of them).
+    _sql("CREATE TABLE sweep_unknown_reference (user_id uuid REFERENCES users(id))")
     try:
+        _sql("INSERT INTO sweep_unknown_reference VALUES (CAST(:u AS uuid))", u=blocked.id)
+        for account in (blocked, erasable):
+            _age("users", account.id)
+
         assert _sweep() == 1
 
         assert _exists("users", blocked.id)
@@ -229,6 +226,6 @@ def test_an_account_the_erasure_cannot_remove_is_reported_and_the_rest_still_go(
         assert not _exists("reports", story)
     finally:
         # Leave nothing that would fail the next test's sweep.
-        _sql("DELETE FROM report_translations WHERE id = CAST(:t AS uuid)", t=translation)
+        _sql("DROP TABLE sweep_unknown_reference")
     assert _sweep() == 0
     assert not _exists("users", blocked.id)

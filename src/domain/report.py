@@ -35,7 +35,8 @@ class ReportTranslation:
     abstract: str | None = None
     content_json: dict = field(default_factory=dict)  # same v2 tiptap shape as sections
     source_version: int = 1  # report.content_version this translation tracked
-    created_by: str = ""
+    #: None once the translator's account is erased: the translation stays.
+    created_by: str | None = ""
     created_at: datetime | None = None
     updated_at: datetime | None = None
 
@@ -110,7 +111,8 @@ class ReviewReviewer:
 
     review_id: str = ""
     user_id: str = ""
-    invited_by: str = ""
+    #: None once the inviter's account is erased: the invitation stays.
+    invited_by: str | None = ""
     invited_at: datetime | None = None
 
 
