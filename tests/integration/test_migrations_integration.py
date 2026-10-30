@@ -535,3 +535,60 @@ def test_the_033_downgrade_is_real(migrated_url):
     finally:
         engine.dispose()
     _alembic(migrated_url, "upgrade", "head")
+
+
+#: What migration 035 sets: (table, column) -> ON DELETE.
+ERASURE_RULES = {
+    ("reviews", "author_id"): "CASCADE",
+    ("review_comments", "author_id"): "CASCADE",
+    ("reviews", "merged_by"): "SET NULL",
+    ("review_reviewers", "invited_by"): "SET NULL",
+    ("doc_revisions", "author_id"): "SET NULL",
+    ("report_translations", "created_by"): "SET NULL",
+}
+
+
+def _rules_to_users(inspector) -> dict:
+    """(table, column) -> [ON DELETE of each key to users on it]."""
+    found: dict = {}
+    for table, column in ERASURE_RULES:
+        for fk in inspector.get_foreign_keys(table):
+            if fk["referred_table"] == "users" and fk["constrained_columns"] == [column]:
+                found.setdefault((table, column), []).append(
+                    (fk.get("options") or {}).get("ondelete"))
+    return found
+
+
+def test_035_gives_the_erasure_its_rules(inspector):
+    assert _rules_to_users(inspector) == {k: [v] for k, v in ERASURE_RULES.items()}
+    nullable = {c["name"]: c["nullable"] for c in inspector.get_columns("report_translations")}
+    assert nullable["created_by"] is True
+    nullable = {c["name"]: c["nullable"] for c in inspector.get_columns("review_reviewers")}
+    assert nullable["invited_by"] is True
+
+
+def test_035_finds_the_keys_under_their_merge_requests_names():
+    """reviews began as merge_requests (022): an environment that went
+    through 021 holds its keys under those names, and each must be replaced,
+    not doubled."""
+    with PostgresContainer(POSTGRES_IMAGE) as pg:
+        url = pg.get_connection_url().replace("postgresql+psycopg2://", "postgresql://")
+        _alembic(url, "upgrade", "021")
+        _alembic(url, "upgrade", "head")
+        engine = sa.create_engine(url)
+        try:
+            rules = _rules_to_users(sa.inspect(engine))
+        finally:
+            engine.dispose()
+    assert rules == {k: [v] for k, v in ERASURE_RULES.items()}
+
+
+def test_the_035_downgrade_is_real(migrated_url):
+    _alembic(migrated_url, "downgrade", "034")
+    engine = sa.create_engine(migrated_url)
+    try:
+        rules = _rules_to_users(sa.inspect(engine))
+    finally:
+        engine.dispose()
+    assert rules == {k: [None] for k in ERASURE_RULES}
+    _alembic(migrated_url, "upgrade", "head")

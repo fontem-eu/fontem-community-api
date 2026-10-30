@@ -22,8 +22,8 @@ touched):
   log keeps its own 14 days (src/infra/postgres/pg_live_source.py).
 
 Everything else stays, the seeded accounts (briefings, feed catalogue) and any
-account that matches neither list included. Discussion photos are also
-removed from object storage, as deleting one in the app does.
+account that matches neither list included. Discussion photos, and the
+avatars and story uploads of erased accounts, also leave object storage.
 
 Runs only in a namespace on ALLOWED_NAMESPACES. Exit codes:
   0  swept, or nothing to sweep
@@ -163,8 +163,9 @@ class SweepReport:
     removed: dict[str, int] = field(default_factory=dict)
     #: Accounts that could not be erased, with the reason.
     failed: list[str] = field(default_factory=list)
-    #: Storage keys of the photos whose rows were deleted.
-    photo_keys: list[str] = field(default_factory=list)
+    #: Object-storage prefixes of what was deleted: photos, and the
+    #: avatars and story uploads of the erased accounts.
+    stored: list[str] = field(default_factory=list)
 
 
 def is_ephemeral(email: str) -> bool:
@@ -175,6 +176,25 @@ def is_ephemeral(email: str) -> bool:
 async def _count(session: AsyncSession, sql: str, params: dict) -> int:
     result = await session.execute(text(sql), params)
     return result.scalar_one() if result.returns_rows else result.rowcount
+
+
+async def _erase(
+    session: AsyncSession, assist: AssistRepository, live: LiveService,
+    accounts: list, report: SweepReport,
+) -> int:
+    """Erase each account; return how many went."""
+    erased = 0
+    for uid, email in accounts:
+        # One savepoint each: an account the erasure cannot remove (a
+        # reference it does not know about) is reported, not fatal.
+        try:
+            async with session.begin_nested():
+                stored = await erase_account(session, assist, live, str(uid))
+            report.stored += stored
+            erased += 1
+        except DBAPIError as exc:
+            report.failed.append(f"{email}: {exc.orig}")
+    return erased
 
 
 async def sweep(
@@ -194,45 +214,35 @@ async def sweep(
         report.removed[label] = await _count(session, sql, params)
 
     keys = await session.execute(text(_PHOTOS), params)
-    report.photo_keys = [row.storage_key for row in keys]
-    report.removed["discussion photos"] = len(report.photo_keys)
+    report.stored = [row.storage_key for row in keys]
+    report.removed["discussion photos"] = len(report.stored)
 
     accounts = await session.execute(
         text(f"SELECT id, email FROM users WHERE id IN ({_DOOMED_ACCOUNTS}) ORDER BY created_at"),
         params)
-    erased = 0
-    for uid, email in accounts.all():
-        # One savepoint each: an account the erasure cannot remove (a
-        # reference it does not know about) is reported, not fatal.
-        try:
-            async with session.begin_nested():
-                await erase_account(session, assist, live, str(uid))
-            erased += 1
-        except DBAPIError as exc:
-            report.failed.append(f"{email}: {exc.orig}")
-    report.removed["test accounts"] = erased
+    report.removed["test accounts"] = await _erase(session, assist, live, accounts.all(), report)
 
     for label, sql in FIXTURE_CONTENT:
         report.removed[label] = await _count(session, sql, params)
     return report
 
 
-def _remove_photos(keys: list[str]) -> list[str]:
-    """Delete the stored photos; return the keys that could not be removed."""
-    if not keys:
+def _remove_stored(prefixes: list[str]) -> list[str]:
+    """Delete the stored files; return the prefixes that could not be removed."""
+    if not prefixes:
         return []
     try:
         storage = MinioStorage()
     except KeyError as exc:
-        logger.error("{} stored photos left behind: {} is not set", len(keys), exc)
-        return keys
+        logger.error("{} stored files left behind: {} is not set", len(prefixes), exc)
+        return prefixes
     left = []
-    for key in keys:
+    for prefix in prefixes:
         try:
-            storage.delete_prefix(key)
+            storage.delete_prefix(prefix)
         except (MinioException, HTTPError) as exc:
-            logger.error("stored photo {} not removed: {}", key, exc)
-            left.append(key)
+            logger.error("stored files under {} not removed: {}", prefix, exc)
+            left.append(prefix)
     return left
 
 
@@ -262,7 +272,7 @@ async def run(
         logger.info("{} {} {}", verb, count, label)
     for failure in report.failed:
         logger.error("could not erase {}", failure)
-    left = [] if dry_run else await asyncio.to_thread(_remove_photos, report.photo_keys)
+    left = [] if dry_run else await asyncio.to_thread(_remove_stored, report.stored)
     logger.info("{} test data older than {:%Y-%m-%d %H:%M} UTC: {} rows in {:.0f} s{}",
                 "dry run over" if dry_run else "swept", cutoff, sum(report.removed.values()),
                 time.monotonic() - started, "; rolled back" if dry_run else "")

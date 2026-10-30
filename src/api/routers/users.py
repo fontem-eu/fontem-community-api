@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+import logging
 from typing import Annotated
 
 from dishka.integrations.fastapi import FromDishka, inject
 from fastapi import APIRouter, Depends, File, UploadFile
+from minio.error import MinioException
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
+from urllib3.exceptions import HTTPError
 
 from src.api.auth import get_current_user, get_optional_user
 from src.api.openapi_responses import RESOURCE_RESPONSES, UuidPath
@@ -22,6 +25,8 @@ from src.services.upload_urls import presign_uploads
 from src.services.authz import Action, AuthorizationService
 from src.services.authz.policy import ResourceRef
 from src.services.exceptions import NotFound
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/users", tags=["users"], responses=RESOURCE_RESPONSES)
 
@@ -78,30 +83,36 @@ async def get_me(
     return presign_uploads(_safe_self_view(user), storage.presigned_get_url)
 
 
-# pylint: disable-next=too-many-arguments,too-many-positional-arguments
 @router.delete("/me", status_code=204)
 @inject
-async def delete_me(
+async def delete_me(  # pylint: disable=too-many-arguments
     *,
     session: FromDishka[AsyncSession],
     assist_repo: FromDishka[AssistRepository],
     authz: FromDishka[AuthorizationService],
     live: FromDishka[LiveService],
+    storage: FromDishka[MinioStorage],
     user: Annotated[User, Depends(get_current_user)],
 ) -> None:
     """Delete the current user's account and all associated data (GDPR Art. 17).
 
-    Deletes data in FK-safe order across all 14 user-referencing tables.
-    Conversations, reports, sections, comments, issues, votes, flags,
-    sanctions, moderation log entries, group memberships, and the user
-    record itself are all removed.
+    What was only theirs goes, files in object storage included; their mark
+    on other people's stories is cleared (src/services/account_erasure.py).
     """
     uid = user.id
     principal = await authz.principal(uid)
     await authz.require(principal, Action.USERS_DELETE_SELF, _user_ref(uid))
-    await erase_account(session, assist_repo, live, uid)
+    prefixes = await erase_account(session, assist_repo, live, uid)
     await session.commit()
     audit_context.current().erased()
+    # After the commit: a rollback must not leave rows naming files that are
+    # gone. A failure here leaves files nothing names, so it is logged for
+    # an operator to finish, and the erasure still stands.
+    for prefix in prefixes:
+        try:
+            storage.delete_prefix(prefix)
+        except (MinioException, HTTPError):
+            logger.exception("erased account %s: stored files under %s not removed", uid, prefix)
 
 
 @router.get("/{user_id}")
