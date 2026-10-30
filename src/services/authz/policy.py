@@ -431,6 +431,8 @@ def _grant_at_least(grant: str | None, min_level: str) -> bool:
     return _GRANT_RANK.get(grant, -1) >= _GRANT_RANK.get(min_level, 0)
 
 
+# One return per rule in the docstring, in the same order.
+# pylint: disable-next=too-many-return-statements
 def _story_read(p: Principal, r: ResourceRef | None) -> Decision:
     """Read a story.
 

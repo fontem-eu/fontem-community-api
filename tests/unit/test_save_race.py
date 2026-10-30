@@ -17,7 +17,9 @@ check's own docstring promises against.
 The check was doing the comparison in Python, between two statements.
 These tests pin it as a compare-and-swap instead.
 """
-# pylint: disable=protected-access
+# pylint: disable=protected-access,redefined-outer-name
+# ── the `service` fixture shadows its own name in every test that
+#    consumes it; that's the canonical pytest pattern.
 from __future__ import annotations
 
 import asyncio
@@ -95,8 +97,8 @@ class TestConcurrentSaves:
         assert head.id == ok[0].id
 
     def test_the_refusal_hands_back_what_is_current(self, service):
-        service, uid = service
         """So the client can show the real document rather than guess."""
+        service, uid = service
         async def go():
             report = await service.create(uid, title="t")
             first = await service.save_document(uid, report.id, _doc("start"))
@@ -112,8 +114,8 @@ class TestConcurrentSaves:
         assert err.payload["current_doc"] is not None
 
     def test_four_racing_saves_leave_exactly_one_winner(self, service):
-        service, uid = service
         """The shape of the real turn: one card per plot, applied at once."""
+        service, uid = service
         async def go():
             report = await service.create(uid, title="t")
             first = await service.save_document(uid, report.id, _doc("start"))
@@ -132,8 +134,8 @@ class TestConcurrentSaves:
         assert head.id == winners[0].id
 
     def test_sequential_saves_are_untouched(self, service):
-        service, uid = service
         """The ordinary path must still just work."""
+        service, uid = service
         async def go():
             report = await service.create(uid, title="t")
             r1 = await service.save_document(uid, report.id, _doc("one"))

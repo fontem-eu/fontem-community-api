@@ -1,9 +1,11 @@
 """Parity — 'who has access & why' for articles (owner / inherited / direct)."""
 from __future__ import annotations
 
+import asyncio
+
 import pytest
 
-from tests.conftest import _stable_uuid, seed_user
+from tests.conftest import _stable_uuid, make_headers, seed_user
 
 
 async def _users(services, *names):
@@ -37,8 +39,6 @@ class TestReportEffectiveAccessAPI:
             await seed_user(services["user_repo"], n)
 
     def test_endpoint_returns_owner(self, client, services):
-        import asyncio
-        from tests.conftest import make_headers
         asyncio.get_event_loop().run_until_complete(self._s(services, "user-1"))
         h = make_headers("user-1")
         sid = client.post("/data-stories", json={"title": "A", "abstract": ""}, headers=h).json()["id"]

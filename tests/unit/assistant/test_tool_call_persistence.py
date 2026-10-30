@@ -13,6 +13,7 @@ make the conversation store mostly tool output.
 import asyncio
 import json
 
+from src.assistant import tool_budget
 from src.assistant.repository import InMemoryAssistRepository
 from src.assistant.service import AssistantService, ChatRequest
 from src.assistant.context import TurnLimits
@@ -113,8 +114,6 @@ def test_the_row_keeps_the_result():
 
 def test_a_stored_result_is_capped():
     # One row can never be unbounded, whatever the tool returned.
-    from src.assistant import tool_budget
-
     big = dict(TOOL_EVENT, result="x" * (tool_budget.MAX_TOOL_RESULT_CEILING + 5_000))
     repo = InMemoryAssistRepository()
     svc = _service([_sse("tool_result", big), _sse("done", {})], repo)

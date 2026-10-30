@@ -253,6 +253,8 @@ QUERY_GRAPH = "mcp__gmr__query_graph"
 CALCULATE = "mcp__gmr__calculate"
 
 
+# A script: one return per step of the chain, read top to bottom.
+# pylint: disable-next=too-many-return-statements
 def _marathon_step(messages: list[dict]) -> dict:
     """Six tool calls, then an answer — the open-ended-investigation twin.
 

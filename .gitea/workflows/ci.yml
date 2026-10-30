@@ -13,11 +13,19 @@ jobs:
         env:
           PIP_INDEX_URL: https://nexus.void42.internal/repository/pypi-proxy/simple/
           PIP_TRUSTED_HOST: nexus.void42.internal
-        run: pip install --no-cache-dir -r requirements.txt pytest pylint pytest-cov
+        # pylint is pinned so CI and a local run report the same messages: a
+        # new pylint release brings new checks, and with the gate below an
+        # unpinned install could fail a build that changed nothing.
+        run: pip install --no-cache-dir -r requirements.txt pytest pylint==4.0.5 pytest-cov
       - name: Test with coverage
         run: python3 -m pytest tests/unit/ -q --cov=src --cov-report=xml:coverage.xml
       - name: Lint
-        run: python3 -m pylint src tests --output-format=parseable --reports=no 2>&1 | tail -1 || true
+        # Pylint is a hard gate, as in fontem-api: `pylint src tests` exits 0
+        # on a clean tree (see chore/pylint-clean), so any message fails CI
+        # here instead of being swallowed by `| tail -1 || true`. Intentional
+        # patterns carry a scoped `# pylint: disable` with a reason, never a
+        # global one in pyproject.toml.
+        run: python3 -m pylint src tests --output-format=parseable --reports=no
 
   # Bi-directional contract verification, no deployment: the OpenAPI
   # spec is generated from code (scripts/generate_openapi.py) and the

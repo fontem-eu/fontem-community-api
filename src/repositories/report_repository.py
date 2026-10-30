@@ -35,6 +35,8 @@ class ReportRepository(ABC):  # pylint: disable=too-many-public-methods
     async def list_for_user(self, user_id: str, limit: int, offset: int) -> list[Report]: ...
 
     @abstractmethod
+    # Keyword defaults after the paging pair; routers pass limit/offset positionally.
+    # pylint: disable-next=too-many-arguments,too-many-positional-arguments
     async def list_public(
         self, limit: int, offset: int, authenticated: bool = False,
         tag: str | None = None, author_id: str | None = None,
@@ -108,6 +110,8 @@ class ReportRepository(ABC):  # pylint: disable=too-many-public-methods
     ) -> DocBranch | None: ...
 
     @abstractmethod
+    # Positional pointer + keyword-only CAS flags; every implementation shares it.
+    # pylint: disable-next=too-many-arguments
     async def set_branch_head(
         self, report_id: str, owner_id: str | None,
         head_revision_id: str, base_revision_id: str | None = None,

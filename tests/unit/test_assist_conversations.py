@@ -24,6 +24,8 @@ from src.assistant.router import STANDALONE_PREFIX, _auto_title
 BASE = datetime(2026, 8, 25, 10, 0, tzinfo=timezone.utc)
 
 
+# One argument per message field the tests vary, plus the clock.
+# pylint: disable-next=too-many-arguments,too-many-positional-arguments
 async def _say(repo, conv_id, user_id, role, content, when):
     repo._now = lambda: when          # pylint: disable=protected-access
     return await repo.append_message(

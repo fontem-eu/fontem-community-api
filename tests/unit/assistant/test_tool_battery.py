@@ -20,10 +20,8 @@ import asyncio
 import json
 import time
 
-import pytest
-
 from src.assistant import calc_tools, tool_runtime
-from src.assistant.tool_runtime import ToolRuntime, ToolTurnContext
+from src.assistant.tool_runtime import ToolRuntime
 
 
 def _run(coro_fn, *args):
@@ -37,6 +35,8 @@ def _run(coro_fn, *args):
     return asyncio.run(coro_fn(*args))
 
 
+# Keyword-only pass-throughs to ToolRuntime.dispatch, each defaulted.
+# pylint: disable-next=too-many-arguments
 def _dispatch(rt, name, args, *, studio=None, doc=None, allowed=None,
               budget=None, traced=None, client=None):
     return rt.dispatch(
@@ -206,7 +206,7 @@ def test_dispatch_overhead_stays_negligible():
     rt = ToolRuntime()
 
     async def battery():
-        for i in range(1000):
+        for _ in range(1000):
             await _dispatch(rt, calc_tools.CALC_TOOL_NAME,
                             {"expression": "1 + 1"})
 

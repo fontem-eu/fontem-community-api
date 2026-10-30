@@ -18,7 +18,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 from src.assistant import pydantic_ai_client as pai
 from src.assistant.doc_ops import DocOps
-from src.assistant.tool_runtime import ToolRuntime
+from src.assistant.tool_runtime import ToolRuntime, ToolTurnContext
 
 
 def _run(coro):
@@ -248,10 +248,9 @@ def test_the_pydantic_engine_threads_doc_into_dispatch():
     specs = [{"function": {"name": "mcp__gmr__read_document",
                            "description": "d", "parameters": {}}}]
     marker = object()
-    from src.assistant import tool_runtime
     tools = client._build_tools(
         None, _FakeTool, specs, [], [10_000], None, [], {}, [],
-        ctx=tool_runtime.ToolTurnContext(doc=marker),
+        ctx=ToolTurnContext(doc=marker),
     )
     _run(tools[0].function())
     assert seen.get("doc") is marker, \

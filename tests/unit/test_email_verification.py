@@ -9,11 +9,15 @@ Covers:
 """
 from __future__ import annotations
 
+import re
+
+import bcrypt
 import pytest
 
-from src.services.authz.actions import Action
+from src.domain.user import User
 from src.services.exceptions import PermissionDenied
-from tests.conftest import seed_user
+from src.services.refresh_token_service import InvalidRefreshToken
+from tests.conftest import _stable_uuid, seed_user
 
 
 @pytest.mark.asyncio
@@ -53,7 +57,6 @@ class TestEmailVerificationService:
 
         async def _capture(msg):
             # The verification link carries ?token=<plaintext>.
-            import re
             m = re.search(r"token=([A-Za-z0-9_-]+)", msg.text)
             if m:
                 captured["token"] = m.group(1)
@@ -103,7 +106,6 @@ class TestVerificationGate:
         orig = s["mail_svc"].send
 
         async def _cap(msg):
-            import re
             m = re.search(r"token=([A-Za-z0-9_-]+)", msg.text)
             if m:
                 captured["token"] = m.group(1)
@@ -127,9 +129,6 @@ class TestPasswordReset:
 
     async def test_full_reset_roundtrip_revokes_sessions(self, services, monkeypatch):
         s = services
-        import bcrypt
-        from src.domain.user import User
-        from tests.conftest import _stable_uuid
         uid = _stable_uuid("resetme")
         await s["user_repo"].upsert(User(
             id=uid, email="resetme@test.com", name="R",
@@ -142,7 +141,6 @@ class TestPasswordReset:
         orig = s["mail_svc"].send
 
         async def _cap(msg):
-            import re
             m = re.search(r"token=([A-Za-z0-9_-]+)", msg.text)
             if m:
                 captured["token"] = m.group(1)
@@ -160,7 +158,6 @@ class TestPasswordReset:
         assert bcrypt.checkpw(b"brandnewpass", fresh.password_hash.encode())
 
         # The pre-reset session is dead (all families revoked).
-        from src.services.refresh_token_service import InvalidRefreshToken
         with pytest.raises(InvalidRefreshToken):
             await s["refresh_token_svc"].rotate(issued.plaintext)
 

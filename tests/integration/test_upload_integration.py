@@ -67,8 +67,7 @@ class TestImageUpload:
             obj.release_conn()
         assert stored.startswith(b"\x89PNG\r\n\x1a\n")
         from PIL import Image as _Image  # pylint: disable=import-outside-toplevel
-        import io as _io  # pylint: disable=import-outside-toplevel
-        with _Image.open(_io.BytesIO(stored)) as _stored_img:
+        with _Image.open(io.BytesIO(stored)) as _stored_img:
             assert _stored_img.size == (1, 1)
 
     def test_disallowed_content_type_rejected(self, client, user_id):

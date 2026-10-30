@@ -193,6 +193,55 @@ def _accept_lang(
     return accept_lang
 
 
+def _include_routers(application: FastAPI) -> None:
+    """Mount every router. Order is behaviour: Starlette serves the first
+    route that matches, so a later mount never shadows an earlier one."""
+    application.include_router(assistant_router.router)
+    _mount_mocks(application)
+    application.include_router(auth.router)
+    # Data stories — canonical path. The /reports alias below keeps
+    # existing API clients working through the rename window; remove
+    # one release after the frontend cuts over.
+    application.include_router(reports.router, prefix=_DATA_STORIES_PREFIX)
+    application.include_router(reports.router, prefix=_REPORTS_ALIAS_PREFIX, deprecated=True)
+    application.include_router(sharing.router, prefix=_DATA_STORIES_PREFIX)
+    application.include_router(sharing.router, prefix=_REPORTS_ALIAS_PREFIX, deprecated=True)
+    # Flowers — Medium-style clap on a story. Dual-mounted like reports
+    # / sharing during the rename window so /capi/data-stories/{id}/
+    # flowers is canonical and /capi/reports/{id}/flowers still works.
+    application.include_router(flowers.router, prefix=_DATA_STORIES_PREFIX)
+    application.include_router(flowers.router, prefix=_REPORTS_ALIAS_PREFIX, deprecated=True)
+    application.include_router(issues.router)
+    application.include_router(discussions.router)
+    application.include_router(live.router)
+    application.include_router(notifications.router)
+    application.include_router(activity.router)
+    application.include_router(users.router)
+    # Badges and guided tours: /users/me/onboarding, /users/me/tours/*,
+    # /users/{id}/achievements.
+    application.include_router(achievements.router)
+    application.include_router(groups.router)
+    application.include_router(investigations.router)
+    application.include_router(dossiers.router)
+    application.include_router(visualizations.router)
+    application.include_router(data_projects.router)
+    application.include_router(moderation.router)
+    application.include_router(sitemap.router)
+    # Tags — story-tag write (PUT /data-stories/{id}/tags), public
+    # browse (GET /tags), per-user follow (GET/POST/DELETE
+    # /me/followed-tags). No prefix; tag paths are namespaced by their
+    # own routes.
+    application.include_router(tags.router)
+    # Feed-query catalogue — admin CRUD under /admin/*, plus the anonymous
+    # GET /query-groups the feed picker reads. No prefix: the admin paths are
+    # already namespaced by their own routes.
+    application.include_router(feed_catalogue.router)
+    application.include_router(admin_users.router)
+    # Briefings — the public face of the catalogue: browse anonymously,
+    # watch with a session, and poll the Atom feed with a token.
+    application.include_router(briefings.router)
+
+
 def build_app(database_url: str | None = None) -> FastAPI:
     """Create a fully-wired FastAPI application.
 
@@ -377,50 +426,7 @@ def build_app(database_url: str | None = None) -> FastAPI:
 
     # pylint: enable=unused-argument
 
-    application.include_router(assistant_router.router)
-    _mount_mocks(application)
-    application.include_router(auth.router)
-    # Data stories — canonical path. The /reports alias below keeps
-    # existing API clients working through the rename window; remove
-    # one release after the frontend cuts over.
-    application.include_router(reports.router, prefix=_DATA_STORIES_PREFIX)
-    application.include_router(reports.router, prefix=_REPORTS_ALIAS_PREFIX, deprecated=True)
-    application.include_router(sharing.router, prefix=_DATA_STORIES_PREFIX)
-    application.include_router(sharing.router, prefix=_REPORTS_ALIAS_PREFIX, deprecated=True)
-    # Flowers — Medium-style clap on a story. Dual-mounted like reports
-    # / sharing during the rename window so /capi/data-stories/{id}/
-    # flowers is canonical and /capi/reports/{id}/flowers still works.
-    application.include_router(flowers.router, prefix=_DATA_STORIES_PREFIX)
-    application.include_router(flowers.router, prefix=_REPORTS_ALIAS_PREFIX, deprecated=True)
-    application.include_router(issues.router)
-    application.include_router(discussions.router)
-    application.include_router(live.router)
-    application.include_router(notifications.router)
-    application.include_router(activity.router)
-    application.include_router(users.router)
-    # Badges and guided tours: /users/me/onboarding, /users/me/tours/*,
-    # /users/{id}/achievements.
-    application.include_router(achievements.router)
-    application.include_router(groups.router)
-    application.include_router(investigations.router)
-    application.include_router(dossiers.router)
-    application.include_router(visualizations.router)
-    application.include_router(data_projects.router)
-    application.include_router(moderation.router)
-    application.include_router(sitemap.router)
-    # Tags — story-tag write (PUT /data-stories/{id}/tags), public
-    # browse (GET /tags), per-user follow (GET/POST/DELETE
-    # /me/followed-tags). No prefix; tag paths are namespaced by their
-    # own routes.
-    application.include_router(tags.router)
-    # Feed-query catalogue — admin CRUD under /admin/*, plus the anonymous
-    # GET /query-groups the feed picker reads. No prefix: the admin paths are
-    # already namespaced by their own routes.
-    application.include_router(feed_catalogue.router)
-    application.include_router(admin_users.router)
-    # Briefings — the public face of the catalogue: browse anonymously,
-    # watch with a session, and poll the Atom feed with a token.
-    application.include_router(briefings.router)
+    _include_routers(application)
 
     @application.get("/health", tags=["Health"])
     async def health() -> dict:

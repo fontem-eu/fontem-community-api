@@ -58,7 +58,8 @@ class PgFlowerRepository(FlowerRepository):
                 index_elements=["user_id", "report_id"],
                 set_={
                     "count": FlowerGivenModel.__table__.c.count + 1,
-                    "updated_at": func.now(),
+                    # sqlalchemy.func is a dynamic factory pylint cannot introspect.
+                    "updated_at": func.now(),  # pylint: disable=not-callable
                 },
                 where=FlowerGivenModel.__table__.c.count < cap,
             )

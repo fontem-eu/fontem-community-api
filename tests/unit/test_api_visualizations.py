@@ -26,7 +26,8 @@ class TestVisualizationsAPI:
         assert any(x["id"] == vid for x in client.get("/visualizations", headers=h).json())
         # attach to an investigation the user owns
         iid = client.post("/investigations", json={"name": "Inv"}, headers=h).json()["id"]
-        assert client.post(f"/visualizations/{vid}/attach", json={"investigation_id": iid}, headers=h).status_code == 201
+        attached = client.post(f"/visualizations/{vid}/attach", json={"investigation_id": iid}, headers=h)
+        assert attached.status_code == 201
         listed = client.get(f"/visualizations?investigation_id={iid}", headers=h).json()
         assert [x["id"] for x in listed] == [vid]
         assert client.delete(f"/visualizations/{vid}", headers=h).status_code == 204
@@ -39,7 +40,8 @@ class TestVisualizationsAPI:
             "widget_type": "map", "config": {}, "investigation_id": iid,
         }, headers=h)
         assert v.status_code == 201
-        assert [x["id"] for x in client.get(f"/visualizations?investigation_id={iid}", headers=h).json()] == [v.json()["id"]]
+        listed = client.get(f"/visualizations?investigation_id={iid}", headers=h).json()
+        assert [x["id"] for x in listed] == [v.json()["id"]]
 
     def test_nonowner_cannot_read(self, client, services):
         asyncio.get_event_loop().run_until_complete(self._s(services, "user-1", "user-2"))

@@ -16,7 +16,6 @@ from __future__ import annotations
 import logging
 from abc import ABC, abstractmethod
 from datetime import datetime, timezone
-from uuid import uuid4
 
 from src.services.authz.actions import Action
 from src.services.authz.policy import Decision, Principal, ResourceRef
@@ -34,6 +33,8 @@ class AuthzAuditRepository(ABC):
     """
 
     @abstractmethod
+    # Keyword-only: one argument per audit column.
+    # pylint: disable-next=too-many-arguments
     async def record(
         self,
         *,

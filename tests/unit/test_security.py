@@ -156,4 +156,3 @@ class TestDataSecurity:
             # Title should be stored as-is (sanitization on render, not store)
             # But must not cause server error
             assert "title" in body
-

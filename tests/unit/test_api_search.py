@@ -95,7 +95,7 @@ class TestDataStorySearch:
         assert client.get("/data-stories/search?q=").status_code == 422
 
     def test_impossible_date_is_rejected_not_a_500(self, client, services):
-        """A digit-shaped non-date must be a 422, never a server error.
+        r"""A digit-shaped non-date must be a 422, never a server error.
 
         The query params were validated with r"^\d{4}-\d{2}-\d{2}$", which
         checks the shape and not the value, so "0000-00-00" passed, reached

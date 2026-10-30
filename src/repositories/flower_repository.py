@@ -17,14 +17,12 @@ class FlowerRepository(ABC):
         Returns 0 when no row exists; never raises on the not-found
         path because "I have not clapped" is a normal state.
         """
-        ...
 
     @abstractmethod
     async def get_total(self, report_id: str) -> int:
         """Return SUM(count) across every user for the report. Anonymous
         callers consume this; signed-in callers use it alongside
         ``get_mine`` to render "you've given X of Y total"."""
-        ...
 
     @abstractmethod
     async def increment(
@@ -39,4 +37,3 @@ class FlowerRepository(ABC):
         cap``) so two concurrent POSTs from the same user cannot both
         slip past ``cap-1`` and produce ``cap+1``.
         """
-        ...

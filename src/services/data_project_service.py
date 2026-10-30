@@ -108,7 +108,8 @@ def _check_spec(spec: dict | None) -> None:
         )
 
 
-class DataProjectService:
+# One collaborator per attribute, one public method per Studio verb.
+class DataProjectService:  # pylint: disable=too-many-instance-attributes,too-many-public-methods
     def __init__(  # pylint: disable=too-many-arguments,too-many-positional-arguments
         self,
         repo: DataProjectRepository,
@@ -398,6 +399,8 @@ class DataProjectService:
             return
         await self._achievements.award(user_id, code, project_id)
 
+    # Private helper: the five fields of the activity line it writes.
+    # pylint: disable-next=too-many-arguments,too-many-positional-arguments
     async def _record_child(self, user_id: str, kind: str, action: str,
                             project_id: str, name: str) -> None:
         """Queries and plots are logged against their project.

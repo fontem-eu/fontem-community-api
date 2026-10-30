@@ -92,6 +92,8 @@ def test_pydantic_ai_drains_the_queue_as_sse():
 
 
 class _FakeStructuredTool:
+    # The keywords langchain's StructuredTool is built with.
+    # pylint: disable-next=too-many-arguments,too-many-positional-arguments
     def __init__(self, name="", description="", args_schema=None,
                  func=None, coroutine=None):
         self.name = name

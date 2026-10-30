@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import json
 
+from src.assistant import summariser
 from src.assistant.context import TurnLimits
 from src.assistant.repository import InMemoryAssistRepository
 from src.assistant.service import AssistantService, ChatRequest
@@ -67,7 +68,6 @@ async def _say(svc, message="hello"):
 
 
 def _summary_calls(proxy):
-    from src.assistant import summariser
     return [p for p in proxy.payloads if p.get("system") == summariser.SYSTEM_PROMPT]
 
 
@@ -140,7 +140,6 @@ def test_a_failing_summariser_does_not_take_down_the_turn():
     class _Exploding(_RecordingProxy):
         async def stream(self, payload):
             self.payloads.append(payload)
-            from src.assistant import summariser
             if payload.get("system") == summariser.SYSTEM_PROMPT:
                 raise RuntimeError("summariser is down")
             yield _sse("chunk", {"text": "y" * 400})
@@ -166,7 +165,6 @@ def test_a_stored_summary_reaches_the_model():
     for _ in range(6):
         _run(_say(svc, "x" * 400))
 
-    from src.assistant import summariser
     turn_calls = [p for p in proxy.payloads if p.get("system") != summariser.SYSTEM_PROMPT]
     assert any(summariser.SUMMARY_PREFIX in p["system"] for p in turn_calls), \
         "the summary is useless if it never reaches the prompt"
@@ -176,7 +174,6 @@ def test_the_summariser_asks_for_no_more_than_its_cap():
     """The cap applied after generation did not stop generation: handed the
     1.7B's 8,000-token ceiling, a summary ran 4,487 tokens (200 s) before the
     user's turn began, and ASSIST-22 timed out behind it (attest 23306)."""
-    from src.assistant import summariser  # pylint: disable=import-outside-toplevel
     repo = InMemoryAssistRepository()
     proxy = _RecordingProxy(reply="y" * 400)
     svc = _service(proxy, repo, max_chars=500)

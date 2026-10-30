@@ -456,7 +456,7 @@ class TestChangeReviews:
         discard whatever moved it."""
         asyncio.get_event_loop().run_until_complete(self._seed(services))
         h = make_headers("user-1")
-        rid, first, drafted = self._article_with_a_draft(client, h)
+        rid, _, drafted = self._article_with_a_draft(client, h)
         mr = client.post(f"/reports/{rid}/reviews", json={},
                          headers=h).json()
 

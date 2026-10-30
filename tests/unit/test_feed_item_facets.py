@@ -9,9 +9,11 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
+from src.api.routers.briefings import _item_json
 from src.domain.feed import FeedItem
+from src.domain.named_query import NamedQuery
 from src.services import feed_contract
-from src.services.feed_runner import _as_facets
+from src.services.feed_runner import FeedRunner, _as_facets
 
 
 class _Result:
@@ -60,10 +62,9 @@ class TestReadingTheColumn:
 class TestTheRunner:
     @staticmethod
     def _items(columns, rows):
-        from src.services.feed_runner import FeedRunner
-        from src.domain.named_query import NamedQuery
         q = NamedQuery(id="q1", slug="s", name="n", lang="cypher", query="")
-        return list(FeedRunner._to_items(q, _Result(columns, rows)))
+        # The row-to-item step on its own, without a query executor.
+        return list(FeedRunner._to_items(q, _Result(columns, rows)))  # pylint: disable=protected-access
 
     def test_facets_reach_the_item(self):
         items = self._items(COLS, [_row({"buyer": "IP", "value_eur": 34769555})])
@@ -77,10 +78,8 @@ class TestTheRunner:
 
 class TestTheApiPayload:
     def test_facets_are_serialised_for_the_card(self):
-        from src.api.routers.briefings import _item_json
         item = FeedItem(item_id="i", title="t", facets={"red_flags": 2})
         assert _item_json(item)["facets"] == {"red_flags": 2}
 
     def test_an_item_without_facets_still_serialises(self):
-        from src.api.routers.briefings import _item_json
         assert _item_json(FeedItem(item_id="i", title="t"))["facets"] == {}

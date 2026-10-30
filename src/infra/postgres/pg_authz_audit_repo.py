@@ -20,6 +20,8 @@ class PgAuthzAuditRepository(AuthzAuditRepository):
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
 
+    # Keyword-only: one argument per audit column.
+    # pylint: disable-next=too-many-arguments
     async def record(
         self,
         *,

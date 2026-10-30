@@ -13,8 +13,6 @@ disclosure.
 # pylint: disable=protected-access
 import asyncio
 
-import pytest
-
 from src.assistant.context import TurnLimits
 from src.assistant.repository import InMemoryAssistRepository
 from src.assistant.service import AssistantService
@@ -39,9 +37,12 @@ def _service(repo):
 def _seed(repo, user="u-1"):
     """One conversation with two turns, the first of which used two tools."""
     conv = _run(repo.find_or_create_conversation(user, "global"))
-    add = lambda role, content, **kw: _run(repo.append_message(  # noqa: E731
-        conversation_id=conv.id, user_id=user, role=role, content=content,
-        tokens_in=None, tokens_out=None, model=kw.pop("model", None), **kw))
+
+    def add(role, content, **kw):
+        return _run(repo.append_message(
+            conversation_id=conv.id, user_id=user, role=role, content=content,
+            tokens_in=None, tokens_out=None, model=kw.pop("model", None), **kw))
+
     add("user", "who supplies Russia?")
     first = add("tool", "mcp__gmr__search_entities",
                 extras={"args": {"query": "Russia"}, "bytes": 1557,

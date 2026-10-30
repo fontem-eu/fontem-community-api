@@ -180,7 +180,6 @@ class AssistRepository(ABC):
         self, conversation_id: str, summary: str, through_message_id: str,
     ) -> None:
         """Store the rolling summary and the message it reaches through."""
-        ...
 
     @abstractmethod
     async def history_turns(self, conversation_id: str) -> list[Turn]:

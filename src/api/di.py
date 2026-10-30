@@ -206,7 +206,8 @@ class DatabaseProvider(Provider):
 # ── Repository layer ──────────────────────────────────────────
 
 
-class RepositoryProvider(Provider):
+# A dishka provider: one @provide method per dependency it serves.
+class RepositoryProvider(Provider):  # pylint: disable=too-many-public-methods
     """All Postgres repository implementations, one per request session."""
 
     @provide(scope=Scope.REQUEST)
@@ -320,7 +321,8 @@ class RepositoryProvider(Provider):
 # ── Service layer ─────────────────────────────────────────────
 
 
-class ServiceProvider(Provider):
+# A dishka provider: one @provide method per dependency it serves.
+class ServiceProvider(Provider):  # pylint: disable=too-many-public-methods
     """Domain services wired from repos."""
 
     @provide(scope=Scope.REQUEST)
@@ -843,6 +845,8 @@ class AssistantProvider(Provider):
         return ModelPreferenceRepository(session)
 
     @provide(scope=Scope.REQUEST)
+    # dishka injects each argument by its type annotation.
+    # pylint: disable-next=too-many-arguments,too-many-positional-arguments
     def assistant_service(
         self, repo: AssistRepository, proxy: ProxyClient,
         projects: DataProjectService, schema: schema_context.SchemaContext,

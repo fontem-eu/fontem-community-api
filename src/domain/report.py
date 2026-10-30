@@ -26,8 +26,9 @@ class Report:  # pylint: disable=too-many-instance-attributes
     updated_at: datetime | None = None
 
 
+# ── domain dataclass: each attribute is a column on the report_translations table.
 @dataclass
-class ReportTranslation:
+class ReportTranslation:  # pylint: disable=too-many-instance-attributes
     id: str | None = None
     report_id: str = ""
     lang: str = ""  # ISO 639-1 of the translation
@@ -41,8 +42,9 @@ class ReportTranslation:
     updated_at: datetime | None = None
 
 
+# ── domain dataclass: each attribute is a column on the doc_revisions table.
 @dataclass
-class DocRevision:
+class DocRevision:  # pylint: disable=too-many-instance-attributes
     """One immutable state of an article's document.
 
     Content-addressed: two saves that produce the same document produce
@@ -79,8 +81,9 @@ class DocBranch:
     updated_at: datetime | None = None
 
 
+# ── domain dataclass: each attribute is a column on the reviews table.
 @dataclass
-class Review:
+class Review:  # pylint: disable=too-many-instance-attributes
     """A review of an article: a proposed change, or a read of one version.
 
     ``kind`` is "change" (a draft proposed as the published text, read as

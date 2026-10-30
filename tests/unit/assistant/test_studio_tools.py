@@ -219,6 +219,8 @@ class _Recorder:
     the kind of thing that fails silently — a dropped `lang` becomes a
     Cypher query run against Postgres.
     """
+    # Mirrors DataProjectService's signatures, argument for argument.
+    # pylint: disable=too-many-arguments,too-many-positional-arguments
 
     def __init__(self):
         self.calls = []

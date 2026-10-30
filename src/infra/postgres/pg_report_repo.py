@@ -162,6 +162,8 @@ class PgReportRepository(ReportRepository):  # pylint: disable=too-many-public-m
         result = await self._session.execute(stmt)
         return [self._report_to_domain(r) for r in result.scalars().all()]
 
+    # Signature fixed by the ReportRepository contract.
+    # pylint: disable-next=too-many-arguments,too-many-positional-arguments
     async def list_public(
         self, limit: int, offset: int, authenticated: bool = False,
         tag: str | None = None, author_id: str | None = None,

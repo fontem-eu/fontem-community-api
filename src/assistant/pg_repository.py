@@ -202,7 +202,8 @@ class PgAssistRepository(AssistRepository):
 
         ids = [c.id for c in convs]
         counts = dict((await self._session.execute(
-            select(AssistMessageModel.conversation_id, func.count())
+            # sqlalchemy.func is a dynamic factory pylint cannot introspect.
+            select(AssistMessageModel.conversation_id, func.count())  # pylint: disable=not-callable
             .where(AssistMessageModel.conversation_id.in_(ids))
             .group_by(AssistMessageModel.conversation_id)
         )).all())

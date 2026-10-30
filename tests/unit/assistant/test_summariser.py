@@ -31,7 +31,7 @@ class TestUnsummarised:
 
     def test_a_marker_at_the_end_leaves_nothing(self):
         history = [_turn("user", "a", "1"), _turn("assistant", "b", "2")]
-        assert summariser.unsummarised(history, "2") == []
+        assert not summariser.unsummarised(history, "2")
 
     def test_an_unknown_marker_is_treated_as_covering_nothing(self):
         # The row it named is gone. Re-summarising material already

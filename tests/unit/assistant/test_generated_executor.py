@@ -7,6 +7,7 @@ import json
 
 import pytest
 
+from src.assistant import generated_tools
 from src.assistant.tool_runtime import ToolRuntime
 
 
@@ -93,7 +94,6 @@ async def test_execute_tool_fetches_the_generated_list_itself(monkeypatch):
     # runtime's cache; execute_tool reading the bare cache made every
     # generated tool "Unknown tool" at dispatch — the e2e's persisted rows
     # showed get_doc erroring while being served to the model.
-    from src.assistant import generated_tools
 
     async def fake_fetch(client, api_url):  # pylint: disable=unused-argument
         return [{"function": {"name": "get_doc"},

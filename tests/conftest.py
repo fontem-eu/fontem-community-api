@@ -11,35 +11,11 @@ from __future__ import annotations
 import asyncio
 import os
 import uuid
+from datetime import datetime, timezone
 
-# Starlette's TestClient speaks plain http; a Secure cookie wouldn't
-# round-trip. Set BEFORE the app + handlers see their first request.
-os.environ.setdefault("FONTEM_COOKIE_INSECURE", "1")
-
-import pytest
-
-
-@pytest.fixture(autouse=True)
-def _ensure_current_event_loop():
-    """Guarantee a current asyncio event loop for every test.
-
-    pytest-asyncio 1.x runs each async test on a function-scoped loop and
-    leaves *no current loop* set afterwards. The many sync tests here that use
-    ``asyncio.get_event_loop().run_until_complete(...)`` then fail with
-    "There is no current event loop" — order-dependently, which CI's randomised
-    ordering reliably surfaces. Restore a usable current loop before each test;
-    only creates one when none is set, so it never fights pytest-asyncio's own
-    loop for async tests.
-    """
-    try:
-        loop = asyncio.get_event_loop()
-        if loop.is_closed():
-            raise RuntimeError("closed")
-    except RuntimeError:
-        asyncio.set_event_loop(asyncio.new_event_loop())
-    yield
-from dishka.integrations.fastapi import setup_dishka
 import jwt
+import pytest
+from dishka.integrations.fastapi import setup_dishka
 from starlette.testclient import TestClient
 
 from src.api.app import app
@@ -84,7 +60,6 @@ from src.services.data_project_service import DataProjectService
 from src.services.named_query_service import NamedQueryService
 from src.services.briefing_service import BriefingService
 from src.services.feed_runner import FeedRunner
-from tests.fake_query_executor import FakeQueryExecutor
 from src.services.report_service import ReportService
 from src.services.profile_service import ProfileService
 from src.services.flower_service import FlowerService
@@ -105,9 +80,36 @@ from src.services.email_verification_service import EmailVerificationService
 from src.services.password_reset_service import PasswordResetService
 from src.services.tag_service import TagService
 from tests.dishka_fixtures import make_test_container
+from tests.fake_query_executor import FakeQueryExecutor
+
+# Starlette's TestClient speaks plain http; a Secure cookie wouldn't round-trip.
+# Read on every request (src/api/routers/auth.py), so this only has to precede
+# the first one, not the imports.
+os.environ.setdefault("FONTEM_COOKIE_INSECURE", "1")
 
 # Disable per-endpoint rate limiting in tests so bursts don't trip auth limits.
 limiter.enabled = False
+
+
+@pytest.fixture(autouse=True)
+def _ensure_current_event_loop():
+    """Guarantee a current asyncio event loop for every test.
+
+    pytest-asyncio 1.x runs each async test on a function-scoped loop and
+    leaves *no current loop* set afterwards. The many sync tests here that use
+    ``asyncio.get_event_loop().run_until_complete(...)`` then fail with
+    "There is no current event loop" — order-dependently, which CI's randomised
+    ordering reliably surfaces. Restore a usable current loop before each test;
+    only creates one when none is set, so it never fights pytest-asyncio's own
+    loop for async tests.
+    """
+    try:
+        loop = asyncio.get_event_loop()
+        if loop.is_closed():
+            raise RuntimeError("closed")
+    except RuntimeError:
+        asyncio.set_event_loop(asyncio.new_event_loop())
+    yield
 
 
 def _stable_uuid(raw_id: str) -> str:
@@ -175,6 +177,9 @@ class FakePhotoStorage:
 
 
 @pytest.fixture()
+# Wires the whole in-memory object graph in one place, so every test sees
+# the same wiring as the app: one local per repo or service.
+# pylint: disable-next=too-many-locals,too-many-statements
 def services():
     """Create a fresh set of InMemory services for each test."""
     user_repo = InMemoryUserRepository()
@@ -213,8 +218,11 @@ def services():
     investigation_svc = InvestigationService(
         investigation_repo, user_repo, authz_svc, report_repo, dossier_repo, visualization_repo,
         activity_svc)
-    dossier_svc = DossierService(dossier_repo, report_repo, authz_svc, investigation_repo, resource_grant_repo, user_repo, activity_svc)
-    visualization_svc = VisualizationService(visualization_repo, investigation_repo, authz_svc, resource_grant_repo, user_repo)
+    dossier_svc = DossierService(
+        dossier_repo, report_repo, authz_svc, investigation_repo, resource_grant_repo, user_repo,
+        activity_svc)
+    visualization_svc = VisualizationService(
+        visualization_repo, investigation_repo, authz_svc, resource_grant_repo, user_repo)
     data_project_svc = DataProjectService(
         data_project_repo, investigation_repo, authz_svc,
         resource_grant_repo, user_repo, activity_svc, live=live_svc,
@@ -348,7 +356,6 @@ async def seed_user(user_repo: InMemoryUserRepository, user_id: str,
     # Default to verified — most tests model established accounts. The
     # "Required" email-verification gate is exercised explicitly in
     # test_email_verification.py with email_verified=False.
-    from datetime import datetime, timezone
     user = User(id=derived, email=f"{user_id}@test.com", name=user_id,
                 trust_level=trust_level,
                 email_verified_at=(datetime.now(timezone.utc) if email_verified else None))
