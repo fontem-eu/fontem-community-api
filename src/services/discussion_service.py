@@ -120,7 +120,7 @@ def _thread_view(thread: Discussion, *, viewer_id: str | None) -> dict:
     }
 
 
-class DiscussionService:  # pylint: disable=too-many-public-methods
+class DiscussionService:  # pylint: disable=too-many-public-methods,too-many-instance-attributes
     # pylint: disable-next=too-many-arguments,too-many-positional-arguments
     def __init__(
         self,
