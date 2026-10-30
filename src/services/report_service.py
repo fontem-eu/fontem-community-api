@@ -20,6 +20,7 @@ import re
 from datetime import datetime, time, timezone
 
 from src.domain.report import (
+    DocBranch,
     DocRevision,
     Review,
     ReviewComment,
@@ -404,8 +405,9 @@ class ReportService:  # pylint: disable=too-many-public-methods
     # pylint: disable-next=too-many-arguments,too-many-positional-arguments
     async def _require_baseline(
         self, report_id: str, user_id: str, base_revision: str | None,
-    ) -> tuple[str | None, DocRevision | None]:
-        """The revision this editor is writing on top of.
+    ) -> tuple[str | None, DocRevision | None, DocBranch | None]:
+        """The revision this editor is writing on top of, main's head, and
+        their draft as read, or None while they have none.
 
         Refuses a save that names a different one: that save was written
         against text which is no longer there, and applying it would
@@ -433,7 +435,7 @@ class ReportService:  # pylint: disable=too-many-public-methods
                     "current_doc": current.content_json if current else None,
                 },
             )
-        return head_id, main_head
+        return head_id, main_head, draft
 
     async def _publish_first_save(
         self, user_id: str, report_id: str, revision: DocRevision,
@@ -467,7 +469,7 @@ class ReportService:  # pylint: disable=too-many-public-methods
         first time an editor saves.
         """
         await self._load_for(user_id, report_id, Action.STORIES_EDIT)
-        head_id, main_head = await self._require_baseline(
+        head_id, main_head, draft = await self._require_baseline(
             report_id, user_id, base_revision)
 
         content_hash = self._hash(content)
@@ -482,7 +484,6 @@ class ReportService:  # pylint: disable=too-many-public-methods
             content_hash=content_hash, author_id=user_id,
             author_kind=author_kind,
         ))
-        draft = await self._reports.get_branch(report_id, user_id)
         base_id = draft.base_revision_id if draft else None
         if base_id is None:
             base_id = main_head.id if main_head else revision.id
@@ -501,9 +502,18 @@ class ReportService:  # pylint: disable=too-many-public-methods
         # The loser now gets the same 409 it would have got had it read the
         # newer head in the first place, so the client's existing
         # stale-save path handles it and the buffer survives.
+        #
+        # What the pointer must still read is what the baseline check read
+        # of this editor's own draft: its head, or nothing when they had no
+        # draft yet, in which case the write is the INSERT that starts it.
+        # Not head_id, which for a first save is main's head: that made
+        # every co-editor's first save an UPDATE of a branch that did not
+        # exist, a 409 every time, so nobody but a story's author could
+        # write in it. And not a fresh read, which a racing save would
+        # already have moved.
         moved = await self._reports.set_branch_head(
             report_id, user_id, revision.id, base_revision_id=base_id,
-            expected_head=head_id, cas=True)
+            expected_head=draft.head_revision_id if draft else None, cas=True)
         if moved is None:
             current = await self.draft_head(user_id, report_id)
             raise Conflict(
