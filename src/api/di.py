@@ -104,8 +104,10 @@ from src.services.email_verification_service import EmailVerificationService
 from src.services.password_reset_service import PasswordResetService
 from src.services.report_service import ReportService
 from src.services.flower_service import FlowerService
-from src.services.discussion_service import DiscussionService
+from src.services.discussion_service import MAX_POSTS_PER_HOUR, DiscussionService
 from src.services.discussion_photo_service import DiscussionPhotoService
+from src.domain.discussion import MAX_PHOTOS_PER_DAY
+from src.api.rate_limit import scaled_count
 from src.services.file_security import make_clamd_client
 from src.services.entity_directory import EntityDirectory
 from src.services.tag_service import TagService
@@ -613,7 +615,8 @@ class ServiceProvider(Provider):
         achievements: AchievementService,
     ) -> DiscussionService:
         return DiscussionService(repo=repo, reports=reports, authz=authz, entities=entities,
-                                 notifications=notifications, achievements=achievements)
+                                 notifications=notifications, achievements=achievements,
+                                 max_posts_per_hour=scaled_count(MAX_POSTS_PER_HOUR))
 
     @provide(scope=Scope.REQUEST)
     def discussion_photo_service(
@@ -625,7 +628,8 @@ class ServiceProvider(Provider):
         # The clamd client is built per request: it is a host/port holder
         # that connects when it scans, so there is nothing to share.
         return DiscussionPhotoService(repo=repo, authz=authz, storage=storage,
-                                      clamd_client=make_clamd_client())
+                                      clamd_client=make_clamd_client(),
+                                      max_per_day=scaled_count(MAX_PHOTOS_PER_DAY))
 
 
 # ── Assistant module ──────────────────────────────────────────

@@ -131,9 +131,12 @@ class DiscussionService:  # pylint: disable=too-many-public-methods
         clock: Callable[[], datetime] | None = None,
         notifications=None,
         achievements=None,
+        *,
+        max_posts_per_hour: int = MAX_POSTS_PER_HOUR,
     ) -> None:
         self._repo = repo
         self._reports = reports
+        self._max_posts_per_hour = max_posts_per_hour
         self._authz = authz
         self._entities = entities
         self._clock = clock or (lambda: datetime.now(timezone.utc))
@@ -181,7 +184,7 @@ class DiscussionService:  # pylint: disable=too-many-public-methods
             reason = "cooldown"
         elif pending >= MAX_PENDING:
             reason = "pending"
-        elif recent >= MAX_POSTS_PER_HOUR:
+        elif recent >= self._max_posts_per_hour:
             reason = "hourly"
         return {"can_post": reason is None, "reason": reason, "cooldown_until": _iso(until),
                 "pending": pending, "max_pending": MAX_PENDING, "strikes": len(blocks)}

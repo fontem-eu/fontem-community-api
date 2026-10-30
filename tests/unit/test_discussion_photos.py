@@ -11,6 +11,8 @@ import pytest
 from PIL import Image
 
 from src.domain.discussion import MAX_PHOTOS_PER_DAY, MAX_PHOTOS_PER_POST, Photo
+from src.services.discussion_photo_service import DiscussionPhotoService
+from src.services.exceptions import TooSoon
 from src.services.discussion_moderation import ModerationResult
 from src.services.moderation_worker import run_once
 from tests.conftest import make_headers, seed_user
@@ -127,6 +129,23 @@ def test_a_daily_cap(client, services, thread):
     r = _upload(client, opening)
     assert r.status_code == 429
     assert r.json()["reason"] == "photos_daily"
+
+
+def test_the_daily_cap_is_the_one_the_service_was_given(services, thread):
+    # The container gives it MAX_PHOTOS_PER_DAY times the rate-limit
+    # multiplier (tests/integration/test_discussions_integration.py).
+    service = DiscussionPhotoService(services["discussion_repo"], services["authz_svc"],
+                                     services["photo_storage"],
+                                     max_per_day=MAX_PHOTOS_PER_DAY + 1)
+    opening = thread["posts"][0]["id"]
+    author = thread["author"]["id"]
+    for i in range(MAX_PHOTOS_PER_DAY):
+        asyncio.run(services["discussion_repo"].add_photo(Photo(
+            post_id=opening, author_id=author, storage_key=f"k{i}",
+            content_type="image/jpeg", status="removed")))
+    assert asyncio.run(service.upload(author, opening, _jpeg()))["status"] == "pending"
+    with pytest.raises(TooSoon):
+        asyncio.run(service.upload(author, opening, _jpeg()))
 
 
 def test_only_the_author_adds_photos_and_not_to_a_blocked_post(client, services, thread):

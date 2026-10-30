@@ -217,3 +217,40 @@ def test_following_counts_what_others_posted_since_the_last_visit(client, user_i
     [item] = [i for i in client.get("/discussions/following", headers=make_headers(user_id)).json()["items"]
               if i["id"] == thread["id"]]
     assert item["new_posts"] == 0
+
+
+def test_the_photo_cap_scales_with_the_rate_limit_multiplier(client, user_id, _minio, monkeypatch):
+    # The container sizes the per-account caps with RATE_LIMIT_MULTIPLIER:
+    # testing and staging sign every gate run in as one account, and a day of
+    # more than twenty runs met the twenty-photos-a-day cap (DISC-06, 429).
+    # pylint: disable-next=import-outside-toplevel
+    import io
+
+    # pylint: disable-next=import-outside-toplevel
+    from PIL import Image
+
+    # pylint: disable-next=import-outside-toplevel
+    from src.api import rate_limit
+    # pylint: disable-next=import-outside-toplevel
+    from src.domain.discussion import MAX_PHOTOS_PER_DAY
+
+    _drain()
+    thread = _start(client, user_id, title="Many photos").json()
+    _check("ok")
+    post = thread["posts"][0]["id"]
+    for i in range(MAX_PHOTOS_PER_DAY):
+        _sql("INSERT INTO discussion_photos (id, post_id, author_id, storage_key, content_type, "
+             "bytes, caption, status, reason, created_at) VALUES (gen_random_uuid(), "
+             "CAST(:p AS uuid), CAST(:u AS uuid), :k, 'image/jpeg', 1, '', 'removed', '', now())",
+             p=post, u=user_id, k=f"cap/{post}/{i}")
+    raw = io.BytesIO()
+    Image.new("RGB", (8, 8), (10, 120, 30)).save(raw, "JPEG")
+
+    def upload():
+        return client.post(f"/discussions/posts/{post}/photos",
+                           files={"file": ("site.jpg", raw.getvalue(), "image/jpeg")},
+                           headers=make_headers(user_id)).status_code
+
+    assert upload() == 429
+    monkeypatch.setattr(rate_limit, "RATE_LIMIT_MULTIPLIER", 2)
+    assert upload() == 201
