@@ -1,3 +1,6 @@
+# Every table's ORM model in one module: tests/integration builds the schema
+# from this metadata, and the foreign keys between tables read best together.
+# pylint: disable=too-many-lines
 from __future__ import annotations
 
 from datetime import datetime, timezone
