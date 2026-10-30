@@ -61,7 +61,18 @@ RATE_LIMIT_MULTIPLIER = max(1, int(os.environ.get("RATE_LIMIT_MULTIPLIER", "1") 
 def scaled(limit: str) -> str:
     """``"10/minute"`` times RATE_LIMIT_MULTIPLIER, in slowapi's syntax."""
     count, _, period = limit.partition("/")
-    return f"{int(count) * RATE_LIMIT_MULTIPLIER}/{period}"
+    return f"{scaled_count(int(count))}/{period}"
+
+
+def scaled_count(count: int) -> int:
+    """A volume cap times RATE_LIMIT_MULTIPLIER.
+
+    For the per-account caps too (photos a day, posts an hour): in those
+    environments every gate run signs in as the same account, and on
+    2026-10-29, a day of more than twenty runs, DISC-06's one photo a run
+    met the twenty-a-day cap and failed the gate on 429 photos_daily.
+    """
+    return count * RATE_LIMIT_MULTIPLIER
 
 #: What one IP may spend on the signed-out assistant per hour.
 #:

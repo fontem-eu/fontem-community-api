@@ -514,3 +514,16 @@ def test_follow_is_a_toggle_for_any_reader(client, services, people):  # pylint:
     assert client.get("/discussions/following", headers=_h("caio")).json()["items"] == []
     assert client.get(f"/discussions/{thread['id']}").json()["following"] is False
     assert client.post(f"/discussions/{thread['id']}/follow").status_code in (401, 403)
+
+
+def test_the_hourly_cap_is_the_one_the_service_was_given(client, services, people):
+    # The container gives it MAX_POSTS_PER_HOUR times the rate-limit
+    # multiplier, which testing and staging set high: every gate run posts as
+    # the same account.
+    assert _start(client, title="Only one").status_code == 201
+    service = ds.DiscussionService(services["discussion_repo"], services["report_repo"],
+                                   services["authz_svc"], services["entity_directory"],
+                                   max_posts_per_hour=1)
+    ana = people["ana"].id
+    assert asyncio.run(service.posting_status(ana))["reason"] == "hourly"
+    assert asyncio.run(services["discussion_svc"].posting_status(ana))["can_post"] is True

@@ -50,11 +50,14 @@ class DiscussionPhotoService:
         storage: MinioStorage,
         clamd_client=None,
         clock: Callable[[], datetime] | None = None,
+        *,
+        max_per_day: int = MAX_PHOTOS_PER_DAY,
     ) -> None:
         self._repo = repo
         self._authz = authz
         self._storage = storage
         self._clamd = clamd_client
+        self._max_per_day = max_per_day
         self._clock = clock or (lambda: datetime.now(timezone.utc))
 
     def view(self, photo: Photo, *, moderator: bool = False) -> dict:
@@ -108,7 +111,7 @@ class DiscussionPhotoService:
         if await self._repo.photo_count(post.id) >= MAX_PHOTOS_PER_POST:
             raise InvalidInput(f"a post can carry at most {MAX_PHOTOS_PER_POST} photos")
         since = self._clock() - timedelta(days=1)
-        if await self._repo.photos_since(user_id, since) >= MAX_PHOTOS_PER_DAY:
+        if await self._repo.photos_since(user_id, since) >= self._max_per_day:
             raise TooSoon("you have added many photos today; try again tomorrow",
                           payload={"reason": "photos_daily"}, retry_after=3600)
         cleaned = scan_and_sanitise(raw, clamd_client=self._clamd)
