@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import pytest
 from tests.conftest import seed_user
-from src.services.exceptions import Conflict, NotFound, PermissionDenied
+from src.services.exceptions import PermissionDenied
 
 
 @pytest.mark.asyncio

@@ -44,8 +44,6 @@ import httpx
 import jwt
 from jwt.algorithms import RSAAlgorithm
 from dishka.integrations.fastapi import FromDishka, inject
-from src.infra.minio_client import MinioStorage
-from src.services.upload_urls import presign_uploads
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, EmailStr, Field
 
@@ -53,11 +51,13 @@ from src.api.auth import JWT_ALGORITHM, JWT_SECRET, get_current_user
 from src.api.openapi_responses import AUTH_RESPONSES
 from src.api.rate_limit import limiter, scaled
 from src.domain.user import User
+from src.infra.minio_client import MinioStorage
 from src.repositories.user_repository import UserRepository
 from src.services.refresh_token_service import (
     InvalidRefreshToken,
     RefreshTokenService,
 )
+from src.services.upload_urls import presign_uploads
 from src.services.email_verification_service import EmailVerificationService
 from src.services.password_reset_service import PasswordResetService
 from src.services import passwords

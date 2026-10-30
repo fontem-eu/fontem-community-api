@@ -5,12 +5,11 @@ key stored in the clear, a key handed back out through the API, and one
 user's key being spent on another user's turn.
 """
 import os
+from datetime import datetime, timezone
 
 import pytest
 
-os.environ.setdefault("LLM_CREDENTIAL_KEY", "test-master-key-for-unit-tests")
-
-from src.assistant.credentials import (  # noqa: E402
+from src.assistant.credentials import (
     SUPPORTED_PROVIDERS,
     CredentialEncryptionUnavailable,
     CredentialSummary,
@@ -19,6 +18,10 @@ from src.assistant.credentials import (  # noqa: E402
     fingerprint,
     validate_provider,
 )
+
+# credentials reads the master key on every call (_fernet), so setting it
+# after the import is enough.
+os.environ.setdefault("LLM_CREDENTIAL_KEY", "test-master-key-for-unit-tests")
 
 
 def test_ciphertext_does_not_contain_the_secret():
@@ -78,7 +81,6 @@ def test_unsupported_providers_are_refused(bad):
 
 
 def test_summary_never_carries_the_secret():
-    from datetime import datetime, timezone
     s = CredentialSummary(
         provider="anthropic", model=None, fingerprint="abcd1234",
         created_at=datetime.now(timezone.utc), last_used_at=None,

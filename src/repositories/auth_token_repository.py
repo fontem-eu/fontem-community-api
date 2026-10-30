@@ -27,7 +27,6 @@ class AuthTokenRepository(ABC):
     @abstractmethod
     async def create(self, token: AuthToken) -> AuthToken:
         """Persist a new token row."""
-        ...
 
     @abstractmethod
     async def consume(self, token_hash: str, purpose: str, now: datetime) -> AuthToken | None:
@@ -38,7 +37,6 @@ class AuthTokenRepository(ABC):
         mark-consumed happen in one statement so two concurrent
         redeems produce exactly one winner.
         """
-        ...
 
     @abstractmethod
     async def invalidate_outstanding(self, user_id: str, purpose: str) -> int:
@@ -49,7 +47,6 @@ class AuthTokenRepository(ABC):
         emailed link after requesting a new one should fail). Returns
         the count invalidated.
         """
-        ...
 
     @abstractmethod
     async def issued_since(self, user_id: str, purpose: str, since: datetime) -> list[datetime]:
@@ -59,4 +56,3 @@ class AuthTokenRepository(ABC):
         Backs the password-reset quota: rows are never deleted, so the
         table is the record of how many links an account was sent.
         """
-        ...

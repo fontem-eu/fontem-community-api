@@ -1,6 +1,7 @@
 """Endpoint-level tests for the email-verification + reset surface."""
 from __future__ import annotations
 
+import logging
 import re
 
 
@@ -36,8 +37,7 @@ class TestVerifyEmailEndpoint:
         r = client.post("/auth/verify-email", json={"token": "garbage"})
         assert r.status_code == 400
 
-    def test_full_register_verify_then_participate(self, client, services, caplog):
-        import logging
+    def test_full_register_verify_then_participate(self, client, caplog):
         caplog.set_level(logging.WARNING, logger="fontem.mail")
         client.post("/auth/register", json={
             "email": "verifyme@test.com", "password": "password123", "name": "V",
@@ -78,7 +78,6 @@ class TestForgotResetEndpoints:
         assert r.status_code == 400
 
     def test_full_forgot_reset_cycle(self, client, caplog):
-        import logging
         # Register + verify so it's a real local account.
         client.post("/auth/register", json={
             "email": "cycle@test.com", "password": "originalpass1", "name": "C",

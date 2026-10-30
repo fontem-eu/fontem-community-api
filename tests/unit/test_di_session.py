@@ -1,3 +1,6 @@
+import asyncio
+
+from src.api.di import DatabaseProvider
 
 
 class TestTheRequestSessionOnFailure:
@@ -28,8 +31,6 @@ class TestTheRequestSessionOnFailure:
     @staticmethod
     def _run(gen_factory, exception):
         """Drive a provider generator the way dishka does."""
-        import asyncio
-
         async def go():
             agen = gen_factory()
             await agen.asend(None)          # advance to the yield
@@ -40,17 +41,20 @@ class TestTheRequestSessionOnFailure:
         asyncio.new_event_loop().run_until_complete(go())
 
     def test_a_failed_request_rolls_back_and_does_not_commit(self):
-        from src.api.di import DatabaseProvider
-
         calls = []
 
         class _Session:
-            async def commit(self): calls.append("commit")
-            async def rollback(self): calls.append("rollback")
-            async def close(self): calls.append("close")
+            async def commit(self):
+                calls.append("commit")
+
+            async def rollback(self):
+                calls.append("rollback")
+
+            async def close(self):
+                calls.append("close")
 
         provider = DatabaseProvider("postgresql+asyncpg://unused/unused")
-        self._run(lambda: provider.session(lambda: _Session()),
+        self._run(lambda: provider.session(_Session),
                   RuntimeError("the turn blew up"))
         assert "rollback" in calls, (
             "a failed request must roll back; dishka sends the exception "
@@ -60,15 +64,18 @@ class TestTheRequestSessionOnFailure:
         assert calls[-1] == "close"
 
     def test_a_successful_request_still_commits(self):
-        from src.api.di import DatabaseProvider
-
         calls = []
 
         class _Session:
-            async def commit(self): calls.append("commit")
-            async def rollback(self): calls.append("rollback")
-            async def close(self): calls.append("close")
+            async def commit(self):
+                calls.append("commit")
+
+            async def rollback(self):
+                calls.append("rollback")
+
+            async def close(self):
+                calls.append("close")
 
         provider = DatabaseProvider("postgresql+asyncpg://unused/unused")
-        self._run(lambda: provider.session(lambda: _Session()), None)
+        self._run(lambda: provider.session(_Session), None)
         assert calls == ["commit", "close"], calls

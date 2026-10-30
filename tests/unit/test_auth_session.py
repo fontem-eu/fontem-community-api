@@ -20,7 +20,6 @@ import asyncio
 import uuid as _uuid
 
 import bcrypt
-import pytest
 
 from src.domain.user import User
 
@@ -65,7 +64,7 @@ class TestSessionCookieContract:
         _register(services["user_repo"], "r@test.com", "password123")
         first = _login(client, "r@test.com", "password123")
         first_cookie = first.cookies.get("fontem_refresh")
-        first_access = first.json()["access_token"]
+        assert first.json()["access_token"]
         # The TestClient sends the cookie automatically on the next call.
         r2 = client.post("/auth/refresh")
         assert r2.status_code == 200

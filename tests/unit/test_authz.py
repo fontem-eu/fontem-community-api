@@ -18,15 +18,17 @@ so the tests run in microseconds without a database. Nothing here
 mocks; everything is real wiring with the in-memory backends the
 production code already provides.
 """
-# pylint: disable=protected-access
+# pylint: disable=protected-access,redefined-outer-name
+# ── pytest fixtures shadow the fixture-name parameter on every test
+#    that consumes them; that's the canonical pytest pattern.
 from __future__ import annotations
+
+from datetime import datetime, timezone
 
 import pytest
 
 from src.domain.group import Group
 from src.domain.report import Report
-from datetime import datetime, timezone
-
 from src.domain.user import User
 from src.infra.memory.mem_authz_audit_repo import InMemoryAuthzAuditRepository
 from src.infra.memory.mem_user_repo import InMemoryUserRepository

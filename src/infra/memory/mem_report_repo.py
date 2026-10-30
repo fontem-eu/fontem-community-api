@@ -70,6 +70,8 @@ class InMemoryReportRepository(ReportRepository):  # pylint: disable=too-many-pu
         results.sort(key=lambda r: r.updated_at or r.created_at or datetime.min, reverse=True)
         return results[offset : offset + limit]
 
+    # Signature fixed by the ReportRepository contract.
+    # pylint: disable-next=too-many-arguments,too-many-positional-arguments
     async def list_public(
         self, limit: int, offset: int, authenticated: bool = False,
         tag: str | None = None, author_id: str | None = None,

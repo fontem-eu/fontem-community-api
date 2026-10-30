@@ -5,6 +5,8 @@ from src.domain.investigation_roles import ROLE_TO_LEVEL
 from src.services.permission_service import LEVEL_HIERARCHY
 
 
+# Shared by three services, each passing its own repos and resource row.
+# pylint: disable-next=too-many-arguments,too-many-positional-arguments
 async def _effective_access(inv_repo, grant_repo, users_repo, resource_type, resource_id, created_by, investigation_id):
     rows: dict[str, dict] = {}
 

@@ -87,7 +87,8 @@ class _PresignFake:
         return f"https://test-presigned/{key}?sig=stub"
 
     @staticmethod
-    def upload(prefix: str, data: bytes, content_type: str) -> str:  # noqa: ARG004
+    # Same signature as MinioStorage.upload; the fake ignores the payload.
+    def upload(prefix: str, data: bytes, content_type: str) -> str:  # noqa: ARG004  # pylint: disable=unused-argument
         return f"{prefix}/00000000000000000000000000000000.png"
 
     @staticmethod
@@ -95,7 +96,8 @@ class _PresignFake:
         return f"/uploads/{key}"
 
 
-class InMemoryProvider(Provider):
+# A dishka provider: one @provide method per dependency it serves.
+class InMemoryProvider(Provider):  # pylint: disable=too-many-public-methods
     """Wraps the ``services`` dict from conftest.py into dishka providers.
 
     Usage::
@@ -369,6 +371,8 @@ def make_test_container(services: dict):
 
 class _NullCredentialRepo:
     """No provider configured — the turn falls back to the platform key."""
+    # A null object: the real repository's signatures, every argument ignored.
+    # pylint: disable=unused-argument
 
     async def get_secret_for_turn(self, user_id, provider=None):  # noqa: ARG002
         return None
@@ -391,6 +395,8 @@ class _NullModelPrefRepo:
 
 class _NullMcpTokenRepo:
     """No external clients connected."""
+    # A null object: the real repository's signatures, every argument ignored.
+    # pylint: disable=unused-argument
 
     async def list_for_user(self, user_id):  # noqa: ARG002
         return []

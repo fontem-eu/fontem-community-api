@@ -37,7 +37,8 @@ class TestDataProjectsIntegration:
     def test_delete_cascades_and_ownership(self, client, user_id, user2_id):
         h, h2 = make_headers(user_id), make_headers(user2_id)
         pid = client.post("/studio/projects", json={"name": "Secret"}, headers=h).json()["id"]
-        qid = client.post(f"/studio/projects/{pid}/queries", json={"query": "MATCH (n) RETURN n"}, headers=h).json()["id"]
+        qid = client.post(f"/studio/projects/{pid}/queries", json={"query": "MATCH (n) RETURN n"},
+                          headers=h).json()["id"]
         # other user can't touch it (403 — resource exists but access denied)
         assert client.get(f"/studio/projects/{pid}", headers=h2).status_code == 403
         assert client.delete(f"/studio/projects/{pid}/queries/{qid}", headers=h2).status_code == 403

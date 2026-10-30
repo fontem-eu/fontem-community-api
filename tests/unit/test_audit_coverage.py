@@ -225,7 +225,7 @@ def test_a_stream_gets_no_fallback_entry_written_under_it():
     with TestClient(app) as c:
         r = c.post("/stream", headers={"authorization": f"Bearer {_token(_UID)}"})
         assert r.status_code == 200
-    assert calls == [], f"wrote {calls} while the body was still streaming"
+    assert not calls, f"wrote {calls} while the body was still streaming"
 
 
 def test_an_ordinary_mutating_route_still_gets_one():
@@ -243,4 +243,4 @@ def test_an_anonymous_mutating_request_is_not_attributed_to_anyone():
     app, calls = _mini_app()
     with TestClient(app) as c:
         assert c.post("/plain").status_code == 200
-    assert calls == []
+    assert not calls

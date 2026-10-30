@@ -11,6 +11,9 @@ Each method pre-loads the report (so a missing id returns 404, not
 :class:`PermissionService`, and bundles both into a ``ResourceRef``
 that the policy can decide on without touching the database.
 """
+# One service per aggregate (see ReportService): splitting the module would
+# scatter the shared authz + activity plumbing across files.
+# pylint: disable=too-many-lines
 from __future__ import annotations
 
 import hashlib
@@ -99,7 +102,7 @@ def _review_stub(review) -> dict | None:
     }
 
 
-class ReportService:  # pylint: disable=too-many-public-methods
+class ReportService:  # pylint: disable=too-many-public-methods,too-many-instance-attributes
     # One service per aggregate: report + sections + versions + locks +
     # tags + translations share authz + activity plumbing here.
     def __init__(  # pylint: disable=too-many-arguments,too-many-positional-arguments

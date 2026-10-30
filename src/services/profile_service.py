@@ -143,6 +143,8 @@ class ProfileService:
     """Assembles a user's public profile: identity + editable extras
     (summary/links) + the public articles they authored + recent activity."""
 
+    # Constructor injection: one argument per collaborator.
+    # pylint: disable-next=too-many-arguments,too-many-positional-arguments
     def __init__(
         self,
         users: UserRepository,

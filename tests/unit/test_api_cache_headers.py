@@ -10,7 +10,6 @@ The objection that matters is not the count: these are somebody's private
 records, and a response that does not say "no-store" is a response that may
 be stored.
 """
-import pytest
 
 
 def test_an_api_response_refuses_every_kind_of_cache(client):

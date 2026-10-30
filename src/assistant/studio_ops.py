@@ -257,6 +257,8 @@ class StudioOps:
             f"query_id={result['id']!r})")
         return self._with_notes(result, verdict)
 
+    # Mirrors the studio_update_query tool's parameters; the model calls it by keyword.
+    # pylint: disable-next=too-many-arguments,too-many-positional-arguments
     async def update_query(self, project_id: str = "", query_id: str = "",
                            name: str | None = None, lang: str | None = None,
                            query: str | None = None, **_) -> dict:

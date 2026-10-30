@@ -45,14 +45,14 @@ from src.assistant.context import (
     fit_history,
 )
 from src.assistant.doc_ops import DocOps
-
-logger = logging.getLogger(__name__)
 from src.assistant.repository import AssistRepository, DailyUsage
 from src.assistant.tokens import (
     TokenUsage,
     estimate_tokens,
     parse_sse_usage,
 )
+
+logger = logging.getLogger(__name__)
 
 
 # ── Public data types ──────────────────────────────────────────

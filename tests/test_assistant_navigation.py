@@ -9,9 +9,11 @@ import json
 import pytest
 
 from src.assistant.navigation import (
+    EDITOR_ONLY_TOOLS,
     NAVIGATE_TOOL_NAME,
     navigate_result,
     navigate_tool_schema,
+    scope_tools,
     system_context,
     validate_path,
 )
@@ -91,8 +93,6 @@ def test_tool_schema_shape():
 
 
 # ── Tool scoping ──────────────────────────────────────────────
-
-from src.assistant.navigation import EDITOR_ONLY_TOOLS, scope_tools  # noqa: E402
 
 TOOLS = [
     {"type": "function", "function": {"name": "mcp__gmr__search_entities"}},

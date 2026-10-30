@@ -61,6 +61,8 @@ class ContextBudget:
         return self.history_chars > 0
 
 
+# Keyword-only: each argument is a named budget input.
+# pylint: disable-next=too-many-arguments
 def derive(
     *,
     context_tokens: int,

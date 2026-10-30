@@ -27,6 +27,8 @@ class InMemoryAuthzAuditRepository(AuthzAuditRepository):
     def __init__(self) -> None:
         self.rows: list[_Row] = []
 
+    # Keyword-only: one argument per audit column.
+    # pylint: disable-next=too-many-arguments
     async def record(
         self,
         *,

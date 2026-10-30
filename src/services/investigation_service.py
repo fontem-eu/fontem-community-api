@@ -217,6 +217,8 @@ class InvestigationService:
         )
         return await self._inv.list_members(investigation_id)
 
+    # Member by id or (keyword-only) email; the role defaults to viewer.
+    # pylint: disable-next=too-many-arguments
     async def set_member(
         self, user_id: str, investigation_id: str,
         target_user_id: str | None = None, *, target_email: str | None = None,

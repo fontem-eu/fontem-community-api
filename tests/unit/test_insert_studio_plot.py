@@ -15,11 +15,9 @@ from __future__ import annotations
 
 import asyncio
 import json
-import types
-
-import pytest
 
 from src.assistant import doc_tools, engine_tools, navigation
+from src.assistant.studio_ops import StudioOps
 from src.assistant.tool_runtime import ToolRuntime
 
 
@@ -58,7 +56,6 @@ GOOD_SPEC = {
 
 
 def _studio(svc):
-    from src.assistant.studio_ops import StudioOps
     return StudioOps(svc, "user-1")
 
 
@@ -77,14 +74,16 @@ class TestTheRecipeAStudioPlotBecomes:
         assert "rows" not in json.dumps(out)
 
     def test_a_plot_with_no_chart_is_refused_with_a_reason(self):
-        spec = dict(GOOD_SPEC); spec.pop("chart")
+        spec = dict(GOOD_SPEC)
+        spec.pop("chart")
         studio = _studio(_Svc(_Project([_Plot("p1", "half-built", spec)])))
         out = _run(studio.plot_recipe("proj", "p1"))
         assert "error" in out and "chart" in out["error"]
         assert out["hint"]
 
     def test_a_plot_with_no_sources_cannot_re_run_so_is_refused(self):
-        spec = dict(GOOD_SPEC); spec["sources"] = []
+        spec = dict(GOOD_SPEC)
+        spec["sources"] = []
         studio = _studio(_Svc(_Project([_Plot("p1", "sourceless", spec)])))
         out = _run(studio.plot_recipe("proj", "p1"))
         assert "error" in out and "source" in out["error"]

@@ -15,6 +15,8 @@ delete all — because a leak in any one of them is the whole leak.
 # pylint: disable=missing-class-docstring,missing-function-docstring
 from __future__ import annotations
 
+import concurrent.futures as cf
+
 import pytest
 
 from tests.integration.conftest import make_headers
@@ -176,8 +178,6 @@ class TestConcurrentFirstTouch:
     """
 
     def test_racing_reads_on_a_fresh_key_all_succeed(self, client, user2_id):
-        import concurrent.futures as cf
-
         h = make_headers(user2_id)
         key = "chat:11111111-2222-3333-4444-555555555555"
         paths = [

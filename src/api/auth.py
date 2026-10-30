@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import time
 import uuid as _uuid
+from datetime import datetime, timezone
 
 from dishka.integrations.fastapi import FromDishka, inject
 from fastapi import Depends, HTTPException, Request
@@ -72,7 +73,6 @@ async def _resolve_user(
     # registrants and shouldn't be re-gated.
     user = await user_repo.get_by_id(user_id)
     if user is None:
-        from datetime import datetime, timezone  # local: cycle-free
         email = payload.get("email", f"{user_id}@unknown")
         name = payload.get("name", user_id)
         user = User(

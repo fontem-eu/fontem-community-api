@@ -12,6 +12,7 @@ import json
 
 import pytest
 
+from src.assistant.mock_llm import _contract_count
 from src.assistant.tool_budget import attach_pacing, pacing_note, new_turn_budget
 
 
@@ -47,7 +48,6 @@ class TestTheOriginalFailure:
 
     @staticmethod
     def _contract_count(raw):
-        from src.assistant.mock_llm import _contract_count
         return _contract_count(raw)
 
     def test_the_scripted_agent_can_read_the_count_again(self):

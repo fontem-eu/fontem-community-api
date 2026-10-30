@@ -1,5 +1,7 @@
 # pylint: disable=too-many-arguments,too-many-positional-arguments
 # pylint: disable=too-many-locals,too-few-public-methods
+# One module per tool surface: schemas, execution and shaping stay together.
+# pylint: disable=too-many-lines
 """The assistant's tool surface: schemas, execution, and result shaping.
 
 No model lives here and no loop runs here. Both executors — PydanticAI and

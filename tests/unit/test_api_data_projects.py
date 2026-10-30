@@ -156,7 +156,7 @@ class TestDataProjectsAPI:
         sources = {r["level"] for r in eff}
         assert "editor" in sources
         # PRIVILEGE ESCALATION: an editor grant must NOT let the grantee re-share
-        gid = client.post("/studio/projects", json={"name": "tmp"}, headers=gh).json()["id"]  # noqa: F841
+        _ = client.post("/studio/projects", json={"name": "tmp"}, headers=gh).json()["id"]
         assert client.post(f"/studio/projects/{pid}/access",
                            json={"email": "outsider@test.com", "level": "editor"},
                            headers=gh).status_code == 403

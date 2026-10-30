@@ -16,8 +16,9 @@ import json
 
 import pytest
 
+from src.api.di import _DEFAULT_SYSTEM_PROMPT
 from src.api.rate_limit import ANONYMOUS_ASSIST_LIMIT, limiter
-from src.assistant import local_models, navigation
+from src.assistant import local_models, navigation, schema_context, tool_budget
 from src.assistant.context import TurnLimits
 from src.assistant.engine_tools import ANONYMOUS_TOOLS, turn_tool_specs
 from src.assistant.repository import InMemoryAssistRepository
@@ -736,7 +737,6 @@ class TestSilentDowngradeIsGone:
 
 class TestContinuationRule:
     def test_the_prompt_tells_the_model_what_continue_means(self):
-        from src.api.di import _DEFAULT_SYSTEM_PROMPT
         assert '"continue"' in _DEFAULT_SYSTEM_PROMPT
         assert "resume" in _DEFAULT_SYSTEM_PROMPT
         # And the anti-early-convergence rule that came from the same
@@ -767,7 +767,6 @@ class TestToolBudgetScalesWithTheModel:
                                                recording):
         self._post(client, services)
         proxy, _ = recording
-        from src.assistant import tool_budget
         assert proxy.payloads[0]["tool_chars"] >= \
             tool_budget.MAX_TOOL_RESULT_CHARS_PER_TURN
 
@@ -780,7 +779,6 @@ class TestToolBudgetScalesWithTheModel:
         # right answer.
         self._post(client, services)
         proxy, _ = recording
-        from src.assistant import local_models, schema_context, tool_budget
         default = local_models.resolve(None)
         if default.context_tokens < schema_context.SCHEMA_MIN_CONTEXT_TOKENS:
             assert proxy.payloads[0]["tool_chars"] == \
@@ -791,12 +789,8 @@ class TestToolBudgetScalesWithTheModel:
         # scorer's predicate tests): the payload plumbing is pinned by the
         # test above; this pins that the number actually scales with the
         # window instead of being the floor wearing a new name.
-        # pylint: disable=protected-access
-        from src.assistant import local_models, tool_budget
         service = services["assistant_service"]
         big = max(local_models.LOCAL_MODELS, key=lambda m: m.context_tokens)
-        small = min(local_models.LOCAL_MODELS,
-                    key=lambda m: m.context_tokens)
         big_chars = service._tool_chars_for(big.id)
         assert big_chars > tool_budget.MAX_TOOL_RESULT_CHARS_PER_TURN * 4, \
             "131k+ of context must buy materially more tool output than 16k"

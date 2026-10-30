@@ -14,8 +14,6 @@ from __future__ import annotations
 import asyncio
 import json
 
-import pytest
-
 from src.assistant import pydantic_ai_client, tool_runtime
 
 

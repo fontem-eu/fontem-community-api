@@ -50,7 +50,6 @@ class RefreshTokenRepository(ABC):
     @abstractmethod
     async def create_family(self, family: RefreshTokenFamily) -> RefreshTokenFamily:
         """Persist a new family. Returns the persisted row."""
-        ...
 
     @abstractmethod
     async def find_by_previous_hash(
@@ -61,15 +60,14 @@ class RefreshTokenRepository(ABC):
         Used to tell a concurrent refresh from a replayed token: the same
         lookup answers both questions, and `rotated_at` decides which.
         """
-        ...
 
+    @abstractmethod
     async def find_by_current_hash(self, token_hash: str) -> RefreshTokenFamily | None:
         """Return the family whose **current** token hash matches.
 
         Returns ``None`` if no family has this as its live token. The
         caller distinguishes the two reuse-signal cases (stale vs
         attack) at the service layer."""
-        ...
 
     @abstractmethod
     async def rotate(
@@ -90,21 +88,17 @@ class RefreshTokenRepository(ABC):
         old hash + ``revoked_at IS NULL``; the loser's UPDATE finds
         0 rows because the hash already moved.
         """
-        ...
 
     @abstractmethod
     async def revoke_family(self, family_id: str, reason: str) -> None:
         """Mark a family revoked. Idempotent — re-revoking a revoked
         family is fine."""
-        ...
 
     @abstractmethod
     async def revoke_all_for_user(self, user_id: str, reason: str) -> int:
         """Revoke every non-revoked family for a user. Returns count
         affected. Used by "sign out everywhere"."""
-        ...
 
     @abstractmethod
     async def get_by_id(self, family_id: str) -> RefreshTokenFamily | None:
         """Direct lookup, mostly for tests + audit queries."""
-        ...

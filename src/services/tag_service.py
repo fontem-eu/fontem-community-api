@@ -61,6 +61,8 @@ def normalise_tags(raw: list[str]) -> list[str]:
 
 
 class TagService:
+    # Constructor injection: one argument per collaborator.
+    # pylint: disable-next=too-many-arguments,too-many-positional-arguments
     def __init__(
         self,
         reports: ReportRepository,

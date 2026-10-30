@@ -1,5 +1,4 @@
 """Tests for image upload validation logic."""
-import json
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -53,9 +52,9 @@ def storage_with_mock_client(monkeypatch):
     monkeypatch.setenv("MINIO_ACCESS_KEY", "test-key")
     monkeypatch.setenv("MINIO_SECRET_KEY", "test-secret")
     monkeypatch.setenv("MINIO_BUCKET", "test-bucket")
-    with patch("src.infra.minio_client.Minio") as MinioCls:
+    with patch("src.infra.minio_client.Minio") as minio_cls:
         client = MagicMock()
-        MinioCls.return_value = client
+        minio_cls.return_value = client
         storage = MinioStorage()
         # Pre-existing bucket scenario for most tests; flip on demand.
         client.bucket_exists.return_value = True

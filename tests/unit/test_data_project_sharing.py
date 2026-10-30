@@ -264,7 +264,8 @@ async def test_access_flags_reflect_role(services):
     await dsvc.share(o, proj.id, x, level="editor")
 
     async def flags(uid):
-        return await dsvc.access_flags(uid, await dsvc._load(proj.id))  # noqa: SLF001
+        # access_flags takes a loaded project; _load is how the service gets one.
+        return await dsvc.access_flags(uid, await dsvc._load(proj.id))  # noqa: SLF001  # pylint: disable=protected-access
 
     owner = await flags(o)
     assert owner == {"level": "owner", "can_edit": True, "can_delete": True, "can_share": True}
