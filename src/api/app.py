@@ -44,6 +44,23 @@ _REPORTS_ALIAS_PREFIX = "/reports"
 logger = logging.getLogger(__name__)
 
 
+def route_service_logs() -> None:
+    """Send the service's own INFO lines (the ``src.*`` loggers) to stderr.
+
+    uvicorn configures its own loggers and nothing else, so everything the
+    service logged below WARNING fell to Python's last-resort handler and was
+    dropped: the assistant's per-turn lines (src/assistant/pydantic_ai_client)
+    had never appeared in any environment's log. Idempotent: build_app runs
+    once per test app.
+    """
+    service = logging.getLogger("src")
+    if not service.handlers:
+        handler = logging.StreamHandler()
+        handler.setFormatter(logging.Formatter("%(levelname)s:     %(name)s: %(message)s"))
+        service.addHandler(handler)
+    service.setLevel(logging.INFO)
+
+
 def _find_value_error(exc: BaseException) -> ValueError | None:
     """Walk an exception's cause chain + `.orig` pointer, returning the
     first ValueError found (or None).
@@ -248,6 +265,7 @@ def build_app(database_url: str | None = None) -> FastAPI:
     Used by production (module-level ``app``) and by integration tests
     (which pass a testcontainers Postgres URL).
     """
+    route_service_logs()
     application = FastAPI(
         title="GMR Community API",
         version="0.1.0",
