@@ -32,6 +32,9 @@ from src.assistant.repository import AssistRepository
 from src.assistant.credential_repository import CredentialRepository, McpTokenRepository
 from src.assistant.model_prefs import ModelPreferenceRepository
 from src.assistant.service import AssistantService, ProxyClient
+from src.ask.repository import AskRepository
+from src.ask.routing import AskRouter
+from src.ask.service import AskService
 from src.infra.minio_client import MinioStorage
 from src.infra.postgres.engine import make_engine
 from src.infra.postgres.pg_authz_audit_repo import PgAuthzAuditRepository
@@ -880,6 +883,23 @@ class AssistantProvider(Provider):
             # as the asking user, with the service checking access per call.
             report_service=reports,
         )
+
+    @provide(scope=Scope.APP)
+    def ask_router(self) -> AskRouter:
+        # APP-scoped: it holds the labelled examples' embeddings, computed
+        # once per process on the first query rather than once per request.
+        return AskRouter.from_env()
+
+    @provide(scope=Scope.REQUEST)
+    def ask_repository(self, session: AsyncSession) -> AskRepository:
+        return AskRepository(session)
+
+    @provide(scope=Scope.REQUEST)
+    def ask_service(
+        self, assistant: AssistantService, reports: ReportService,
+        repo: AskRepository, router: AskRouter,
+    ) -> AskService:
+        return AskService(assistant, reports, repo, router)
 
 
 # ── Container factory ────────────────────────────────────────

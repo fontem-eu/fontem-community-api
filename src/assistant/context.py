@@ -194,6 +194,7 @@ def build_system_prompt(
     schema_block: str = "",
     catalogue_block: str = "",
     studio_block: str = "",
+    mode_block: str = "",
 ) -> str:
     """Stitch the base system prompt, caller context, and history.
 
@@ -203,6 +204,7 @@ def build_system_prompt(
         <site_map>            <- stable across the whole conversation
         <catalogue_block>     <- what the platform holds
         <schema_block>        <- how that data is shaped
+        <mode_block>          <- what this turn is for (src/ask/harness.py)
         <studio_block>        <- the open Studio query; changes as they type
 
         Current context:
@@ -239,6 +241,12 @@ def build_system_prompt(
         # Stable for at least the schema cache's TTL, so it sits with the
         # other stable sections, ahead of everything that changes per turn.
         parts.append(schema_block.strip())
+
+    if mode_block:
+        # A search-bar answer's harness: how to shape the answer and which
+        # tools to reach for. Fixed for the conversation, so it sits with the
+        # stable sections, after what the platform holds, which it refers to.
+        parts.append(mode_block.strip())
 
     if studio_block:
         # Volatile: it carries the editor's current draft, which changes

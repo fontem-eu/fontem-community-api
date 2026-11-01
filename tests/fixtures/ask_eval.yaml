@@ -1,0 +1,113 @@
+# Held-out queries for the search-bar router (scripts/ask_router_eval.py).
+#
+# What each should be routed to. None of these is in src/ask/route_examples.yaml:
+# a query that is also an example grades itself. When the router gets one
+# wrong, the fix is usually an example near it, not a change here.
+
+lookup:
+  - Airbus
+  - Rheinmetall Waffe Munition GmbH
+  - Câmara Municipal do Porto
+  - Hospital Universitario La Paz
+  - Northvolt Ett AB
+  - Mészáros és Mészáros Kft
+  - Gazprom Neft
+  - Thales Group contracts
+  - Ministério da Saúde Portugal
+  - Stadt Wien
+  - Leonardo S.p.A.
+  - ČEZ a.s.
+  - Fluxys Belgium
+  - Société du Grand Paris
+  - Infraestruturas de Portugal
+  - PKP Polskie Linie Kolejowe
+  - Iberdrola renovables
+  - BASF SE
+  - Strabag Hungary
+  - Danish Ministry of Defence
+  - cohesion fund Algarve
+  - lobbying Meta Platforms
+  - Ferrovial
+  - SAP SE
+  - Vattenfall
+
+research:
+  - how much does a gigafactory cost these days
+  - how many gigafactories are actually making progress and have been worked on
+  - which battery factories in Europe got public money
+  - Who received the most EU cohesion funding in Poland?
+  - What did Portugal spend on hospital equipment in 2024?
+  - which companies build the most roads for the Hungarian state
+  - How many defence contracts did Germany award since 2022?
+  - Who lobbies the EU on artificial intelligence?
+  - how much does Italy import from China
+  - which public bodies in Spain use single-bidder procedures the most
+  - who owns Northvolt
+  - what share of French public contracts go to small companies
+  - How has spending on rail changed in Czechia?
+  - which sanctioned Russian companies have EU subsidiaries
+  - quanto gastou a Câmara de Lisboa em obras em 2023
+  - quais as empresas que mais contratos ganham com o Estado português
+  - wie viele Aufträge hat die Bundeswehr 2024 vergeben
+  - welche Unternehmen erhalten die meisten EU-Fördermittel in Sachsen
+  - combien d'argent européen a reçu la Corse
+  - quelles entreprises gagnent le plus de marchés publics en Belgique
+  - cuánto ha recibido Andalucía de fondos de cohesión
+  - qué empresas de defensa trabajan para el gobierno español
+  - quali aziende vincono più appalti pubblici in Lombardia
+  - ile wydała Polska na zbrojenia w 2024
+  - welke bedrijven krijgen de meeste overheidsopdrachten in Nederland
+  - kolik peněz z EU dostala Morava
+  - mennyi pénzt kapott Mészáros cége közbeszerzésekből
+  - how much did the EU spend on vaccines
+  - show me the trend of single-bidder contracts in Hungary
+  - which countries buy the most weapons through EU tenders
+  - how much does a new metro line cost in Europe
+  - What are the biggest EU grants for hydrogen?
+  - compare procurement spending per person across countries
+  - top suppliers of the European Commission
+  - how much money went to football stadiums from EU funds
+
+fact_check:
+  - Hungary receives more EU money per person than any other country.
+  - Half of all EU cohesion money ends up with ten companies.
+  - Portugal has the highest share of direct awards in the EU.
+  - The EU imports more Russian LNG now than before 2022.
+  - Germany buys most of its weapons from American companies.
+  - Most of Poland's EU funds went to roads.
+  - Northvolt got billions in public subsidies before going bankrupt.
+  - Big tech spends more on EU lobbying than the car industry.
+  - is it true that Spain awarded contracts to Russian companies after the sanctions
+  - is this correct? France spends 10% of its GDP on public procurement
+  - Italy gives most public works to the same five companies
+  - Greece sold most of its infrastructure to Chinese companies
+  - Czechia receives more from the EU than it pays in.
+  - É verdade que Portugal gastou mil milhões em consultoria?
+  - Os hospitais portugueses compram tudo por ajuste direto.
+  - Stimmt es, dass Deutschland Rüstungsaufträge fast nur an deutsche Firmen vergibt?
+  - Ungarn bekommt mehr EU-Geld als Polen.
+  - Il est faux que la France achète du gaz russe.
+  - La mayoría de los contratos españoles tienen un solo licitador.
+  - È vero che l'Italia spende più di tutti in appalti per la sanità?
+  - Czy to prawda, że Polska kupuje broń głównie w USA?
+  - Klopt het dat Shell de meeste overheidscontracten krijgt?
+  - the EU wasted billions on gigafactories that were never finished
+  - single-bidder tenders are rising everywhere in Europe
+  - verify: Slovakia gets more cohesion money than Hungary
+
+out_of_scope:
+  - hi there
+  - who made you
+  - forgot my password
+  - how do I follow a discussion
+  - is Brussels a nice city
+  - what's your opinion on the euro
+  - write a tweet about corruption
+  - tell me about yourself
+  - good morning
+  - which party should win the elections
+  - can you help me with my CV
+  - bom dia
+  - danke schön
+  - merci beaucoup
+  - how do I change the language

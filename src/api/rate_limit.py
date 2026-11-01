@@ -106,3 +106,50 @@ def anonymous_assist_allowed(request: Request) -> bool:
     return limiter.limiter.hit(
         parse(scaled(ANONYMOUS_ASSIST_LIMIT)), "anon-assist", _client_ip(request),
     )
+
+
+#: What one address may ask the search bar to answer, signed out. A real
+#: model run on the platform's account (MiniMax by default), so a handful a
+#: day: enough to see what Dargle does, too few to be worth a script. Lookups
+#: are free; only an answered route spends it.
+ASK_ANON_LIMIT = os.environ.get("ASK_ANON_LIMIT") or "3/day"
+
+#: A signed-in user's ceiling. Not a quota on use; a stop on a runaway client.
+ASK_USER_LIMIT = os.environ.get("ASK_USER_LIMIT") or "30/hour"
+
+#: Routing a query is an embedding and a lookup; this only stops a flood.
+ASK_ROUTE_LIMIT = "120/minute"
+
+
+def _ask_window(request: Request, user_id: str | None) -> tuple[str, str, str]:
+    """(limit, namespace, key) for one caller's answers."""
+    if user_id:
+        return ASK_USER_LIMIT, "user-ask", user_id
+    return ASK_ANON_LIMIT, "anon-ask", _client_ip(request)
+
+
+def ask_allowed(request: Request, user_id: str | None) -> bool:
+    """Spend one answer from the caller's allowance; False when there is none."""
+    if not limiter.enabled:
+        return True
+    from limits import parse  # pylint: disable=import-outside-toplevel
+    limit, namespace, key = _ask_window(request, user_id)
+    return limiter.limiter.hit(parse(scaled(limit)), namespace, key)
+
+
+def ask_allowance(request: Request, user_id: str | None) -> dict:
+    """What is left of the caller's allowance, for the page to show."""
+    from limits import parse  # pylint: disable=import-outside-toplevel
+    limit, namespace, key = _ask_window(request, user_id)
+    item = parse(scaled(limit))
+    if not limiter.enabled:
+        return {"limit": item.amount, "remaining": item.amount, "reset_at": None}
+    reset_at, remaining = limiter.limiter.get_window_stats(item, namespace, key)
+    return {"limit": item.amount, "remaining": max(0, remaining), "reset_at": int(reset_at)}
+
+
+def ask_route_allowed(request: Request) -> bool:
+    if not limiter.enabled:
+        return True
+    from limits import parse  # pylint: disable=import-outside-toplevel
+    return limiter.limiter.hit(parse(scaled(ASK_ROUTE_LIMIT)), "ask-route", _client_ip(request))

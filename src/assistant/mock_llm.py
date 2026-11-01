@@ -251,6 +251,8 @@ def _toolchain_after_search(results: list[tuple[str, str]],
 
 QUERY_GRAPH = "mcp__gmr__query_graph"
 CALCULATE = "mcp__gmr__calculate"
+#: How a tool result says it failed.
+_FAILED = '"error"'
 
 
 # A script: one return per step of the chain, read top to bottom.
@@ -410,7 +412,7 @@ def _studio_step(messages: list[dict], samples: dict[str, str],
             "query": text,
             "explanation": "MOCK-PROPOSAL: a count for the e2e",
         }}
-    refused = '"error"' in proposed
+    refused = _FAILED in proposed
     if refused_is_success:
         if refused:
             return {"text": "MOCK-OK: the bad proposal was refused as expected."}
@@ -450,7 +452,7 @@ def _studio_write_step(messages: list[dict]) -> dict:
             "project_id": project.group(1), "name": STUDIO_WRITE_NAME,
             "lang": "cypher", "query": STUDIO_WRITE_QUERY,
         }}
-    if '"error"' in added:
+    if _FAILED in added:
         return {"text": "MOCK-FAIL: studio_add_query errored. " + added[:200]}
     return {"text": "MOCK-OK: added a query to the project."}
 
@@ -459,7 +461,93 @@ def _studio_bad_step(messages: list[dict]) -> dict:
     return _studio_step(messages, STUDIO_BAD, refused_is_success=True)
 
 
+# ── Ask Dargle (src/ask) ──────────────────────────────────────
+
+CREATE_PROJECT = "mcp__gmr__studio_create_project"
+ADD_PLOT = "mcp__gmr__studio_add_plot"
+RECORD_VERDICTS = "mcp__gmr__ask_record_verdicts"
+LOG_GAP = "mcp__gmr__ask_log_gap"
+ASK_PLOT_NAME = "Mock answer chart"
+#: Checked by the plot validator against fontem-api like any query, so it
+#: must run and return the columns the spec names; this one costs nothing.
+ASK_PLOT_QUERY = "RETURN 'e2e' AS label, 1234 AS value"
+#: A figure the answer states and a calculate result carries, so the
+#: grounding check has one figure to trace.
+ASK_FIGURE = "1,234"
+
+
+def _results_by_tool(messages: list[dict]) -> dict[str, str]:
+    """The latest result of each tool, by name."""
+    return dict(_tool_results(messages))
+
+
+def _created_id(raw: str) -> str:
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        return ""
+    return str(data.get("id") or "") if isinstance(data, dict) else ""
+
+
+def _ask_text(gap: bool) -> str:
+    text = (f"MOCK-OK: the answer is {ASK_FIGURE}.\n\n## Evidence\n\n"
+            f"- One figure, worked out with calculate: **{ASK_FIGURE}**.\n")
+    if gap:
+        text += ("\n## What the data can't tell you\n\n"
+                 "Mock: construction progress is not in Dargle's data.\n")
+    return text
+
+
+def _ask_research_step(messages: list[dict]) -> dict:
+    """A signed-in search-bar answer: its chart, a worked-out figure, a gap.
+
+    The ask service's whole post-turn path in one script: the plot becomes
+    the story's chart, the calculated figure is the one the grounding check
+    traces, and the gap is logged.
+    """
+    done = _results_by_tool(messages)
+    project = _created_id(done.get(CREATE_PROJECT, ""))
+    plan = (
+        (CREATE_PROJECT, {"name": "Mock answer"}),
+        (ADD_PLOT, {"project_id": project, "name": ASK_PLOT_NAME, "spec": {
+            "sources": [{"name": "s1", "lang": "cypher", "query": ASK_PLOT_QUERY}],
+            "chart": "bar_h", "x": "label", "y": "value"}}),
+        (CALCULATE, {"expression": "1200 + 34"}),
+        (LOG_GAP, {"missing": "Mock: construction progress of the plants",
+                   "dataset": "company announcements"}),
+    )
+    for tool, args in plan:
+        if tool not in done:
+            return {"tool": tool, "args": args}
+        if _FAILED in done[tool] or (tool == CREATE_PROJECT and not project):
+            return {"text": f"MOCK-FAIL: {tool} failed. " + done[tool][:200]}
+    return {"text": _ask_text(gap=True) + f"\n[[chart: {ASK_PLOT_NAME}]]\n"}
+
+
+def _ask_anonymous_step(messages: list[dict]) -> dict:
+    """A signed-out visitor's answer: no Studio for them, a figure still."""
+    done = _results_by_tool(messages)
+    if CALCULATE not in done:
+        return {"tool": CALCULATE, "args": {"expression": "1200 + 34"}}
+    return {"text": _ask_text(gap=False)}
+
+
+def _ask_check_step(messages: list[dict]) -> dict:
+    """A fact check: the verdicts recorded, then the answer."""
+    done = _results_by_tool(messages)
+    if RECORD_VERDICTS not in done:
+        return {"tool": RECORD_VERDICTS, "args": {"claims": [{
+            "claim": "Mock claim", "verdict": "cant_check",
+            "summary": "Mock: Dargle does not hold this data."}]}}
+    if _FAILED in done[RECORD_VERDICTS]:
+        return {"text": "MOCK-FAIL: ask_record_verdicts errored. " + done[RECORD_VERDICTS][:200]}
+    return {"text": "MOCK-OK: can't check.\n\n## Mock claim\n\nDargle does not hold this data.\n"}
+
+
 SCRIPTS = {
+    "ask-research": _ask_research_step,
+    "ask-anonymous": _ask_anonymous_step,
+    "ask-check": _ask_check_step,
     "toolchain": _toolchain_step,
     "marathon": _marathon_step,
     "echo": _echo_step,
