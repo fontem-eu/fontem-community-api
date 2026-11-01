@@ -251,6 +251,8 @@ def _toolchain_after_search(results: list[tuple[str, str]],
 
 QUERY_GRAPH = "mcp__gmr__query_graph"
 CALCULATE = "mcp__gmr__calculate"
+#: How a tool result says it failed.
+_FAILED = '"error"'
 
 
 # A script: one return per step of the chain, read top to bottom.
@@ -410,7 +412,7 @@ def _studio_step(messages: list[dict], samples: dict[str, str],
             "query": text,
             "explanation": "MOCK-PROPOSAL: a count for the e2e",
         }}
-    refused = '"error"' in proposed
+    refused = _FAILED in proposed
     if refused_is_success:
         if refused:
             return {"text": "MOCK-OK: the bad proposal was refused as expected."}
@@ -450,7 +452,7 @@ def _studio_write_step(messages: list[dict]) -> dict:
             "project_id": project.group(1), "name": STUDIO_WRITE_NAME,
             "lang": "cypher", "query": STUDIO_WRITE_QUERY,
         }}
-    if '"error"' in added:
+    if _FAILED in added:
         return {"text": "MOCK-FAIL: studio_add_query errored. " + added[:200]}
     return {"text": "MOCK-OK: added a query to the project."}
 
@@ -472,8 +474,6 @@ ASK_PLOT_QUERY = "RETURN 'e2e' AS label, 1234 AS value"
 #: A figure the answer states and a calculate result carries, so the
 #: grounding check has one figure to trace.
 ASK_FIGURE = "1,234"
-#: How a tool result says it failed.
-_FAILED = '"error"'
 
 
 def _results_by_tool(messages: list[dict]) -> dict[str, str]:

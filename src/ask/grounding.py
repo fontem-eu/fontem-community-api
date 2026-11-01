@@ -60,42 +60,41 @@ class GroundingReport:
         return {"checked": self.checked, "traced": self.traced, "untraced": self.untraced[:10]}
 
 
-def _readings(digits: str) -> list[tuple[float, float]]:
-    """(value, tolerance) for each way the written number can be read."""
-    compact = re.sub(r"[   ]", "", digits)
-    out: list[tuple[float, float]] = []
+def _reading(text: str, decimal: str | None) -> tuple[float, float] | None:
+    """(value, tolerance) reading ``decimal`` as the decimal mark, None for
+    no decimal mark at all (every separator a thousands one)."""
+    if decimal:
+        whole, _, frac = text.rpartition(decimal)
+        number, tolerance = f"{re.sub(r'[.,]', '', whole)}.{frac}", 0.5 * 10 ** -len(frac)
+    else:
+        number, tolerance = re.sub(r"[.,]", "", text), 0.5
+    try:
+        return float(number), tolerance
+    except ValueError:
+        return None
 
-    def add(text: str, decimal: str | None) -> None:
-        if decimal:
-            whole, _, frac = text.rpartition(decimal)
-            whole = re.sub(r"[.,]", "", whole)
-            try:
-                out.append((float(f"{whole}.{frac}"), 0.5 * 10 ** -len(frac)))
-            except ValueError:
-                pass
-        else:
-            try:
-                out.append((float(re.sub(r"[.,]", "", text)), 0.5))
-            except ValueError:
-                pass
 
+def _decimal_marks(compact: str) -> list[str | None]:
+    """Which separator could be the decimal mark: None means none of them.
+
+    Both "." and "," present: the last is. One kind, used more than once:
+    thousands. Used once before exactly three digits ("1,234"): either.
+    """
     separators = set(re.findall(r"[.,]", compact))
     if not separators:
-        add(compact, None)
-    elif len(separators) == 2:
-        # Both present: the last one is the decimal point.
-        add(compact, compact[max(compact.rfind("."), compact.rfind(","))])
-    else:
-        sep = separators.pop()
-        tail = compact.rsplit(sep, 1)[1]
-        if compact.count(sep) > 1:
-            add(compact, None)              # 1.234.567 or 1,234,567
-        elif len(tail) == 3:
-            add(compact, None)              # 1,234 — a thousand separator...
-            add(compact, sep)               # ...or a decimal point
-        else:
-            add(compact, sep)               # 11.9 or 11,9
-    return out
+        return [None]
+    if len(separators) == 2:
+        return [compact[max(compact.rfind("."), compact.rfind(","))]]
+    sep = separators.pop()
+    if compact.count(sep) > 1:
+        return [None]
+    return [None, sep] if len(compact.rsplit(sep, 1)[1]) == 3 else [sep]
+
+
+def _readings(digits: str) -> list[tuple[float, float]]:
+    """(value, tolerance) for each way the written number can be read."""
+    compact = re.sub(r"[\u00a0\u202f ]", "", digits)
+    return [r for r in (_reading(compact, mark) for mark in _decimal_marks(compact)) if r]
 
 
 def _figure(match: re.Match) -> Figure | None:
