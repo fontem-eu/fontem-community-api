@@ -137,6 +137,30 @@ class TestDecision:
         assert decision.layer == "fallback"
 
 
+
+class TestWarm:
+    def test_warming_embeds_the_examples_before_the_first_query(self):
+        embed = FakeEmbedder()
+        router = AskRouter(ExampleRouter(embed, EXAMPLES))
+        assert run(router.warm()) is True
+        assert embed.calls == 4
+        run(router.decide("how many contracts did northvolt win"))
+        # Only the query itself is embedded now.
+        assert embed.calls == 5
+
+    def test_a_cold_service_is_retried_then_left_to_the_first_query(self):
+        embed = FakeEmbedder(fail=True)
+        router = AskRouter(ExampleRouter(embed, EXAMPLES))
+        assert run(router.warm(attempts=3, pause=0)) is False
+        assert embed.calls == 3
+        embed.fail = False
+        decision = run(router.decide("how many contracts did northvolt win"))
+        assert decision.layer == "examples"
+
+    def test_without_examples_there_is_nothing_to_warm(self):
+        assert run(AskRouter(None).warm()) is False
+
+
 @pytest.mark.parametrize("count", [3, 300])
 def test_the_embedder_batches_to_the_service_limit(count):
     seen = []

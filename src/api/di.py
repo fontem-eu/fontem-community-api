@@ -887,7 +887,8 @@ class AssistantProvider(Provider):
     @provide(scope=Scope.APP)
     def ask_router(self) -> AskRouter:
         # APP-scoped: it holds the labelled examples' embeddings, computed
-        # once per process on the first query rather than once per request.
+        # once per process (warmed at startup, see app.lifespan) rather than
+        # once per request.
         return AskRouter.from_env()
 
     @provide(scope=Scope.REQUEST)

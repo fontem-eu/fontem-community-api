@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 from contextlib import asynccontextmanager
 from typing import Annotated, AsyncGenerator
 
+from dishka.exceptions import NoFactoryError
 from dishka.integrations.fastapi import setup_dishka
 from fastapi import Depends, FastAPI, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
@@ -16,6 +18,7 @@ from sqlalchemy.exc import DBAPIError
 
 from src.api import audit_middleware
 from src.api.di import make_container
+from src.ask.routing import AskRouter
 from src.services.activity_service import ActivityService
 from src.api.rate_limit import limiter
 from src.api.routers import (
@@ -121,9 +124,26 @@ def _find_asyncpg_data_error(exc: BaseException) -> asyncpg_exc.DataError | None
     return None
 
 
+async def _warm_ask_router(application: FastAPI) -> None:
+    """Have Ask Dargle's router embed its examples before the first question."""
+    container = getattr(application.state, "dishka_container", None)
+    if container is None:
+        return
+    try:
+        router = await container.get(AskRouter)
+    except NoFactoryError:
+        return  # a test container without the router
+    if await router.warm():
+        logger.info("ask routing: examples embedded")
+
+
 @asynccontextmanager
-async def lifespan(_app: FastAPI) -> AsyncGenerator[None, None]:
+async def lifespan(application: FastAPI) -> AsyncGenerator[None, None]:
     """No schema work here. Alembic owns the schema.
+
+    The one thing started here: Ask Dargle's router embeds its labelled
+    examples in the background, so the first visitor's question after a
+    restart does not wait on (or time out against) a cold embedding service.
 
     This hook used to run ``Base.metadata.create_all`` and then eighteen
     hand-written ``ALTER TABLE ... ADD COLUMN IF NOT EXISTS`` statements,
@@ -150,7 +170,11 @@ async def lifespan(_app: FastAPI) -> AsyncGenerator[None, None]:
       the request fails, loudly, instead of being silently patched at the
       next restart. That is the point.
     """
-    yield
+    warm = asyncio.create_task(_warm_ask_router(application))
+    try:
+        yield
+    finally:
+        warm.cancel()
 
 
 async def _activity_for(request):
