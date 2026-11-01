@@ -640,6 +640,9 @@ POLICY: dict[Action, Callable[[Principal, ResourceRef | None], Decision]] = {
     Action.DISCUSSIONS_REPORT: _trust_at_least_factory("new_user"),
     Action.DISCUSSIONS_APPEAL: _trust_at_least_factory("new_user"),
     Action.DISCUSSIONS_MODERATE: _trust_at_least_factory("moderator"),
+    # Answers have no owner to appeal to when they are a visitor's, so the
+    # power over all of them stays with administrators.
+    Action.ANSWERS_MODERATE: _trust_at_least_factory("admin"),
 
     # Moderation. FLAGS_CREATE accepts any authenticated user — the
     # community needs a friction-free reporting button. Spam-tier abuse

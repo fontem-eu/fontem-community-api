@@ -1,23 +1,30 @@
-"""One query from the search bar, routed, answered and written down."""
+"""Structured answers: a query routed, answered, kept, revised, published."""
 from __future__ import annotations
 
 import asyncio
 import json
-from types import SimpleNamespace
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
 from src.ask import harness
+from src.ask.answers import Viewer
+from src.ask.question_check import CheckUnavailable
 from src.ask.routing import AskRouter, Route, RouteDecision
-from src.ask.service import AskRequest, AskService, ask_model_for
+from src.ask.service import (
+    AskRequest, AskService, Refused, RevisionRequest, ask_model_for, charts_for, placed_charts,
+)
 from src.assistant import local_models, mock_llm
 from src.assistant.tool_runtime import _sse as sse
-from src.services.exceptions import NotFound
-from tests.ask_fakes import InMemoryAskRepository
+from src.services.exceptions import Conflict, NotFound, PermissionDenied
+from tests.ask_fakes import FakeCheck, InMemoryAnswerRepository, InMemoryAskRepository
 
-PLOT = {"id": "plot-1", "name": "Contracts by year",
-        "spec": {"sources": [{"name": "s1", "lang": "cypher", "query": "RETURN 1 AS v"}],
-                 "chart": "bar_h", "x": "year", "y": "v"}}
+CHART = {"id": "chart-1", "name": "Contracts by year",
+         "spec": {"sources": [{"name": "s1", "lang": "cypher", "query": "RETURN 1 AS v"}],
+                  "chart": "bar_h", "x": "year", "y": "v"}}
+
+OWNER, OTHER, ADMIN = Viewer("u1"), Viewer("u2"), Viewer("a1", admin=True)
+VISITOR = Viewer()
 
 
 def run(coro):
@@ -40,27 +47,16 @@ def events(lines):
 
 
 class FakeAssistant:
-    def __init__(self, lines):
-        self.lines = lines
+    """Plays one scripted turn per call, in order."""
+
+    def __init__(self, *turns):
+        self.turns = list(turns)
         self.requests = []
 
-    async def turn(self, req):
+    async def answer_turn(self, req):
         self.requests.append(req)
-        for line in self.lines:
+        for line in self.turns.pop(0) if self.turns else []:
             yield line
-
-
-class FakeReports:
-    def __init__(self):
-        self.created, self.saved = [], []
-
-    async def create(self, user_id, title, abstract=None):
-        self.created.append((user_id, title, abstract))
-        return SimpleNamespace(id=f"story-{len(self.created)}")
-
-    async def save_document(self, user_id, report_id, content, _base_revision=None, *,
-                            author_kind="human"):
-        self.saved.append((user_id, report_id, content, author_kind))
 
 
 def tool_result(tool, args, result):
@@ -71,7 +67,7 @@ def tool_result(tool, args, result):
 RESEARCH_TURN = [
     sse("status", {"phase": "tool_use", "tool": "mcp__gmr__query_graph"}),
     tool_result("mcp__gmr__query_graph", {}, {"rows": [{"contracts": 1234}]}),
-    tool_result("mcp__gmr__studio_add_plot", {"project_id": "p"}, PLOT),
+    tool_result(harness.ADD_CHART, {"name": CHART["name"], "spec": CHART["spec"]}, CHART),
     tool_result(harness.LOG_GAP, {"missing": "plant progress"}, {"logged": True}),
     sse("chunk", {"text": "There were **1,234** contracts.\n\n"}),
     sse("chunk", {"text": "[[chart: Contracts by year]]\n"}),
@@ -81,85 +77,315 @@ RESEARCH_TURN = [
 RESEARCH = RouteDecision(Route.RESEARCH, 0.2, "examples", "test")
 
 
-def service(lines, repo=None):
-    assistant, reports = FakeAssistant(lines), FakeReports()
-    repo = repo or InMemoryAskRepository()
-    return AskService(assistant, reports, repo, AskRouter(None, None)), assistant, reports, repo
+class Setup:
+    def __init__(self, *turns, check=None):
+        self.assistant = FakeAssistant(*turns)
+        self.queries = InMemoryAskRepository()
+        self.answers = InMemoryAnswerRepository()
+        self.check = check or FakeCheck()
+        self.svc = AskService(self.assistant, self.queries, self.answers,
+                              AskRouter(None, None), self.check)
+
+    def ask(self, question="How many contracts?", user_id=None, decision=RESEARCH, quote=""):
+        return events(collect(self.svc.answer(
+            AskRequest(question, quote=quote, user_id=user_id), decision)))
+
+    @property
+    def answer(self):
+        return next(iter(self.answers.answers.values()), None)
+
+    def revise(self, viewer, feedback="Add the 2023 figures."):
+        req = RevisionRequest(feedback=feedback, viewer=viewer)
+        answer = run(self.svc.start_revision(self.answer.id, req))
+        return events(collect(self.svc.revise(answer, req)))
 
 
 class TestAnswer:
-    def test_a_signed_in_answer_with_a_chart_becomes_a_story(self):
-        svc, assistant, reports, repo = service(RESEARCH_TURN)
-        lines = collect(svc.answer(AskRequest("How many contracts?", user_id="u1"), RESEARCH))
-        names = [n for n, _ in events(lines)]
-        assert names[:2] == ["ask_route", "ask_started"]
-        assert names[-3:] == ["ask_grounding", "ask_story", "ask_done"]
+    def test_a_signed_in_answer_is_kept_private_with_its_chart(self):
+        s = Setup(RESEARCH_TURN)
+        got = s.ask(user_id="u1")
+        names = [n for n, _ in got]
+        assert names[:3] == ["ask_route", "ask_answer", "ask_started"]
+        assert names[-2:] == ["ask_grounding", "ask_done"]
         assert "done" not in names  # the assistant's own; the router closes the stream
 
-        req = assistant.requests[0]
-        assert req.ask_route == "research"
-        assert req.conversation_key.startswith("ask:")
-        assert not req.has_editor
+        answer = s.answer
+        assert (answer.owner_id, answer.visibility, answer.status, answer.revision) == (
+            "u1", "private", "ready", 1)
+        assert answer.summary == "There were 1,234 contracts."
+        rev = run(s.answers.revision(answer.id, 1))
+        assert rev.charts == [CHART]
+        assert rev.gaps == [{"missing": "plant progress", "dataset": ""}]
+        assert rev.grounding == {"checked": 1, "traced": 1, "untraced": []}
+        assert rev.requested_as == "asker"
+        done = dict(got)["ask_done"]
+        assert (done["answer_id"], done["revision"], done["answered"]) == (answer.id, 1, True)
+        assert done["path"] == f"/answers/{answer.id}"
 
-        (user, story_id, content, author) = reports.saved[0]
-        assert (user, author) == ("u1", "assistant")
-        blocks = content["tiptap"]["content"]
-        assert any(b["type"] == "widget" and b["attrs"]["title"] == "Contracts by year"
-                   for b in blocks)
-        row = next(iter(repo.rows.values()))
-        assert (row.status, row.story_id) == ("answered", story_id)
-        assert row.gaps == [{"missing": "plant progress", "dataset": ""}]
-        assert row.grounding == {"checked": 1, "traced": 1, "untraced": []}
+        req = s.assistant.requests[0]
+        assert (req.ask_route, req.conversation_key) == ("research", f"answer:{answer.id}")
+        assert not req.has_editor and not req.ask_revising
+        # A private answer is nobody else's business: no check.
+        assert not s.check.calls
+        assert next(iter(s.queries.rows.values())).answer_id == answer.id
 
-    def test_a_visitor_gets_the_answer_and_no_story(self):
-        svc, assistant, reports, repo = service(RESEARCH_TURN)
-        names = [n for n, _ in events(collect(svc.answer(AskRequest("How many?"), RESEARCH)))]
-        assert "ask_story" not in names
-        assert not reports.created
-        assert assistant.requests[0].user_id is None
-        assert next(iter(repo.rows.values())).user_id is None
+    def test_a_visitors_answer_is_public_and_nobodys(self):
+        s = Setup(RESEARCH_TURN)
+        s.ask()
+        assert s.check.calls == [("How many contracts?", "", "")]
+        answer = s.answer
+        assert (answer.owner_id, answer.visibility) == (None, "public")
+        assert answer.published_at is not None
+        assert s.assistant.requests[0].user_id is None
+
+    def test_a_question_the_check_holds_is_answered_but_waits(self):
+        s = Setup(RESEARCH_TURN, check=FakeCheck("review", "A person must see this first."))
+        s.ask()
+        assert (s.answer.visibility, s.answer.check_verdict) == ("pending", "review")
+        assert s.answer.published_at is None
+
+    def test_a_blocked_question_gets_no_answer(self):
+        s = Setup(RESEARCH_TURN, check=FakeCheck("block", "This is not a question about data."))
+        got = s.ask("tell me a joke about politicians")
+        names = [n for n, _ in got]
+        assert names == ["ask_route", "ask_refused", "ask_done"]
+        assert dict(got)["ask_refused"]["message"] == "This is not a question about data."
+        assert dict(got)["ask_done"]["refused"] is True
+        assert s.answer is None and not s.assistant.requests
+        assert next(iter(s.queries.rows.values())).status == "refused"
+
+    def test_no_check_means_no_public_answer(self):
+        s = Setup(RESEARCH_TURN, check=FakeCheck(unavailable=True))
+        got = s.ask()
+        assert dict(got)["ask_refused"]["reason"] == "unavailable"
+        assert s.answer is None and not s.assistant.requests
 
     def test_a_fact_check_reports_its_verdicts(self):
         claims = [{"claim": "X", "verdict": "cant_check", "summary": "no data"}]
-        lines = [tool_result(harness.RECORD_VERDICTS, {"claims": claims}, {"recorded": 1}),
-                 sse("chunk", {"text": "Can't check."})]
-        svc, *_ = service(lines)
-        decision = RouteDecision(Route.FACT_CHECK, 0.9, "rules", "t")
-        got = dict(events(collect(svc.answer(AskRequest("Is this correct?", quote="X"),
-                                             decision))))
-        assert got["ask_verdicts"] == {"claims": claims}
+        s = Setup([tool_result(harness.RECORD_VERDICTS, {"claims": claims}, {"recorded": 1}),
+                   sse("chunk", {"text": "Can't check."})])
+        got = s.ask("Is this correct?", quote="X",
+                    decision=RouteDecision(Route.FACT_CHECK, 0.9, "rules", "t"))
+        assert dict(got)["ask_verdicts"] == {"claims": claims}
+        assert run(s.answers.revision(s.answer.id, 1)).verdicts == claims
 
     def test_a_lookup_runs_no_turn(self):
-        svc, assistant, _, repo = service(RESEARCH_TURN)
-        decision = RouteDecision(Route.LOOKUP, 0.95, "rules", "a short name")
-        names = [n for n, _ in events(collect(svc.answer(AskRequest("Siemens AG"), decision)))]
+        s = Setup(RESEARCH_TURN)
+        names = [n for n, _ in s.ask("Siemens AG",
+                                     decision=RouteDecision(Route.LOOKUP, 0.95, "rules", "n"))]
         assert names == ["ask_route", "ask_done"]
-        assert not assistant.requests
-        assert next(iter(repo.rows.values())).status == "routed"
+        assert not s.assistant.requests and s.answer is None
+        assert next(iter(s.queries.rows.values())).status == "routed"
 
-    def test_a_failed_verdict_record_is_not_a_verdict(self):
-        lines = [tool_result(harness.RECORD_VERDICTS, {"claims": []},
-                             {"error": "claims must be a non-empty list"})]
-        svc, *_ = service(lines)
-        names = [n for n, _ in events(collect(svc.answer(AskRequest("q?"), RESEARCH)))]
+    def test_a_failed_tool_records_nothing(self):
+        s = Setup([tool_result(harness.RECORD_VERDICTS, {"claims": []},
+                               {"error": "claims must be a non-empty list"}),
+                   tool_result(harness.ADD_CHART, {}, {"error": "the chart does not work"}),
+                   sse("chunk", {"text": "An answer."})])
+        names = [n for n, _ in s.ask(user_id="u1")]
         assert "ask_verdicts" not in names
+        assert run(s.answers.revision(s.answer.id, 1)).charts == []
+
+    def test_a_turn_that_writes_nothing_fails_the_answer(self):
+        s = Setup([sse("error", {"message": "model down"})])
+        got = s.ask(user_id="u1")
+        assert (s.answer.status, s.answer.revision) == ("failed", 0)
+        assert dict(got)["ask_done"]["answered"] is False
 
 
-class TestStoryLater:
-    def test_an_answer_without_a_chart_can_be_written_down_on_request(self):
-        lines = [sse("chunk", {"text": "Plain answer."})]
-        svc, _, reports, repo = service(lines)
-        collect(svc.answer(AskRequest("q?", user_id="u1"), RESEARCH))
-        ask_id = next(iter(repo.rows))
-        story_id = run(svc.story_for(ask_id, "u1"))
-        assert reports.created and story_id == "story-1"
-        assert run(svc.story_for(ask_id, "u1")) == story_id  # once
+class TestRevise:
+    REVISED = [sse("chunk", {"text": "Now 1,235 contracts.\n\n[[chart: Contracts by year]]\n"})]
 
-    def test_someone_elses_answer_is_not_found(self):
-        svc, _, _, repo = service([sse("chunk", {"text": "a"})])
-        collect(svc.answer(AskRequest("q?", user_id="u1"), RESEARCH))
+    def test_the_owner_gets_a_new_version_that_keeps_the_chart_it_still_places(self):
+        s = Setup(RESEARCH_TURN, self.REVISED)
+        s.ask(user_id="u1")
+        got = s.revise(OWNER, "Recount with the corrections.")
+        assert dict(got)["ask_done"]["revision"] == 2
+        assert s.answer.revision == 2 and s.answer.status == "ready"
+        rev = run(s.answers.revision(s.answer.id, 2))
+        assert rev.charts == [CHART]
+        assert (rev.instruction, rev.requested_as) == ("Recount with the corrections.", "owner")
+        # The first version is still there, unchanged.
+        assert run(s.answers.revision(s.answer.id, 1)).body_md.startswith("There were")
+
+        req = s.assistant.requests[1]
+        assert req.ask_revising and req.ask_route == "research"
+        assert "<<<ANSWER\nThere were **1,234** contracts." in req.message
+        assert "Charts of the earlier answer: Contracts by year" in req.message
+        assert req.message.rstrip().endswith("Recount with the corrections.")
+
+    def test_a_chart_the_new_text_drops_is_not_kept(self):
+        s = Setup(RESEARCH_TURN, [sse("chunk", {"text": "No chart this time."})])
+        s.ask(user_id="u1")
+        s.revise(OWNER)
+        assert run(s.answers.revision(s.answer.id, 2)).charts == []
+
+    def test_nobody_revises_a_visitors_answer_but_an_administrator(self):
+        s = Setup(RESEARCH_TURN, self.REVISED)
+        s.ask()
+        with pytest.raises(PermissionDenied):
+            run(s.svc.start_revision(s.answer.id, RevisionRequest("Fix it.", OWNER)))
+        s.revise(ADMIN)
+        rev = run(s.answers.revision(s.answer.id, 2))
+        assert rev.requested_as == "admin"
+        # An administrator's feedback is not run past the check.
+        assert len(s.check.calls) == 1
+
+    def test_feedback_on_a_public_answer_is_checked(self):
+        s = Setup(RESEARCH_TURN, self.REVISED)
+        s.ask(user_id="u1")
+        s.revise(OWNER)  # private: no check
+        assert not s.check.calls
+        s.answer.visibility = "public"
+        s.check.verdict, s.check.reason = "block", "Insults a person."
+        with pytest.raises(Refused) as refused:
+            run(s.svc.start_revision(s.answer.id, RevisionRequest("Call him a thief.", OWNER)))
+        assert refused.value.reason == "Insults a person."
+        assert s.check.calls[-1][2] == "Call him a thief."
+        assert s.answer.status == "ready"
+
+    def test_an_answer_being_written_cannot_be_revised_until_it_is_stale(self):
+        s = Setup(RESEARCH_TURN, self.REVISED)
+        s.ask(user_id="u1")
+        s.answer.status = "revising"
+        with pytest.raises(Conflict):
+            run(s.svc.start_revision(s.answer.id, RevisionRequest("Again.", OWNER)))
+        s.answer.updated_at = datetime.now(timezone.utc) - timedelta(minutes=20)
+        run(s.svc.start_revision(s.answer.id, RevisionRequest("Again.", OWNER)))
+
+    def test_someone_else_cannot_even_find_a_private_answer(self):
+        s = Setup(RESEARCH_TURN)
+        s.ask(user_id="u1")
         with pytest.raises(NotFound):
-            run(svc.story_for(next(iter(repo.rows)), "u2"))
+            run(s.svc.start_revision(s.answer.id, RevisionRequest("Mine now.", OTHER)))
+
+
+class TestPublish:
+    def test_publishing_checks_the_question(self):
+        s = Setup(RESEARCH_TURN)
+        s.ask(user_id="u1")
+        view = run(s.svc.publish(s.answer.id, OWNER))
+        assert view["visibility"] == "public" and view["listed"] is True
+        assert s.check.calls == [("How many contracts?", "", "")]
+        assert s.answer.published_at is not None
+
+    def test_a_held_question_waits_for_an_administrator(self):
+        s = Setup(RESEARCH_TURN)
+        s.ask(user_id="u1")
+        s.check.verdict = "review"
+        assert run(s.svc.publish(s.answer.id, OWNER))["visibility"] == "pending"
+        assert run(s.svc.held(ADMIN))[0]["id"] == s.answer.id
+        assert run(s.svc.restore(s.answer.id, ADMIN))["visibility"] == "public"
+
+    def test_a_blocked_question_stays_private(self):
+        s = Setup(RESEARCH_TURN)
+        s.ask(user_id="u1")
+        s.check.verdict, s.check.reason = "block", "Personal data."
+        with pytest.raises(Refused):
+            run(s.svc.publish(s.answer.id, OWNER))
+        assert s.answer.visibility == "private"
+        assert s.answer.check_reason == "Personal data."
+
+    def test_no_check_no_publishing(self):
+        s = Setup(RESEARCH_TURN)
+        s.ask(user_id="u1")
+        s.check.unavailable = True
+        with pytest.raises(CheckUnavailable):
+            run(s.svc.publish(s.answer.id, OWNER))
+        assert s.answer.visibility == "private"
+
+    def test_only_the_owner_publishes_and_unpublishes(self):
+        s = Setup(RESEARCH_TURN)
+        s.ask(user_id="u1")
+        with pytest.raises(PermissionDenied):
+            run(s.svc.publish(s.answer.id, ADMIN))
+        run(s.svc.publish(s.answer.id, OWNER))
+        with pytest.raises(PermissionDenied):
+            run(s.svc.unpublish(s.answer.id, OTHER))
+        assert run(s.svc.unpublish(s.answer.id, OWNER))["visibility"] == "private"
+        assert s.answer.published_at is None
+
+
+class TestModerate:
+    def test_an_administrator_removes_and_restores(self):
+        s = Setup(RESEARCH_TURN)
+        s.ask()
+        with pytest.raises(PermissionDenied):
+            run(s.svc.remove(s.answer.id, OWNER, "no"))
+        view = run(s.svc.remove(s.answer.id, ADMIN, "Spam."))
+        assert view["visibility"] == "removed" and view["removed_reason"] == "Spam."
+        with pytest.raises(NotFound):
+            run(s.svc.get(s.answer.id, VISITOR))
+        assert run(s.svc.restore(s.answer.id, ADMIN))["visibility"] == "public"
+        assert run(s.svc.get(s.answer.id, VISITOR))["visibility"] == "public"
+
+    def test_the_owner_and_administrators_delete(self):
+        s = Setup(RESEARCH_TURN, RESEARCH_TURN)
+        s.ask(user_id="u1")
+        first = s.answer.id
+        with pytest.raises(NotFound):
+            run(s.svc.delete(first, OTHER))
+        run(s.svc.delete(first, OWNER))
+        assert first not in s.answers.answers and not run(s.answers.revisions(first))
+        s.ask()  # a visitor's
+        with pytest.raises(PermissionDenied):
+            run(s.svc.delete(s.answer.id, OWNER))
+        run(s.svc.delete(s.answer.id, ADMIN))
+        assert not s.answers.answers
+
+
+class TestRead:
+    def test_a_private_answer_is_its_owners_and_the_administrators(self):
+        s = Setup(RESEARCH_TURN)
+        s.ask(user_id="u1")
+        for viewer in (VISITOR, OTHER):
+            with pytest.raises(NotFound):
+                run(s.svc.get(s.answer.id, viewer))
+        mine = run(s.svc.get(s.answer.id, OWNER))
+        assert mine["mine"] is True and mine["can"]["publish"] is True
+        assert mine["check"]["verdict"] is None
+        admin = run(s.svc.get(s.answer.id, ADMIN))
+        assert admin["mine"] is False and admin["can"]["remove"] is True
+
+    def test_a_held_visitor_answer_is_read_by_its_link_and_listed_nowhere(self):
+        s = Setup(RESEARCH_TURN, check=FakeCheck("review", "A person decides."))
+        s.ask()
+        view = run(s.svc.get(s.answer.id, VISITOR))
+        assert view["visibility"] == "pending" and view["listed"] is False
+        assert "check" not in view  # the reason is for the people who act on it
+        assert not run(s.svc.public())
+
+    def test_an_earlier_revision_stays_readable_at_its_number(self):
+        s = Setup(RESEARCH_TURN, [sse("chunk", {"text": "Second."})])
+        s.ask(user_id="u1")
+        s.revise(OWNER)
+        first = run(s.svc.get(s.answer.id, OWNER, revision=1))
+        assert first["shown_revision"] == 1 and first["revision"] == 2
+        assert first["current"]["body_md"].startswith("There were")
+        assert [r["n"] for r in first["revisions"]] == [1, 2]
+        with pytest.raises(NotFound):
+            run(s.svc.get(s.answer.id, OWNER, revision=3))
+
+    def test_lists(self):
+        s = Setup(RESEARCH_TURN, RESEARCH_TURN, RESEARCH_TURN)
+        s.ask("mine?", user_id="u1")
+        s.ask("theirs?", user_id="u2")
+        s.ask("a visitor's?")
+        assert [a["question"] for a in run(s.svc.mine("u1"))] == ["mine?"]
+        assert [a["question"] for a in run(s.svc.public())] == ["a visitor's?"]
+        with pytest.raises(PermissionDenied):
+            run(s.svc.held(OWNER))
+
+
+class TestCharts:
+    def test_placed_charts_reads_marker_lines(self):
+        body = "Text.\n[[chart: A]]\nMore [[chart: inline]] text.\n  [[chart: B]]  \n[[chart: A]]"
+        assert placed_charts(body) == ["A", "B"]
+
+    def test_a_new_chart_of_the_same_name_wins(self):
+        old, new = {"id": "1", "name": "A", "spec": {}}, {"id": "2", "name": "A", "spec": {}}
+        assert charts_for("[[chart: A]]", [new], [old]) == [new]
+        assert charts_for("[[chart: A]]", [], [old]) == [old]
 
 
 class TestModel:

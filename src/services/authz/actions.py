@@ -112,6 +112,12 @@ class Action(StrEnum):
     DISCUSSIONS_APPEAL = "discussions:appeal"     # appeal a blocked post
     DISCUSSIONS_MODERATE = "discussions:moderate"  # the held queue, decisions
 
+    # ── Structured answers (src/ask) ──────────────────────────
+    # Reading, asking and acting on one's own answers is decided in
+    # src/ask/answers.py; this is the administrators' power over all of
+    # them: revise, remove, restore, delete, see what the check held.
+    ANSWERS_MODERATE = "answers:moderate"
+
     # ── Moderation ────────────────────────────────────────────
     FLAGS_CREATE = "flags:create"
     FLAGS_READ_QUEUE = "flags:read_queue"

@@ -236,6 +236,7 @@ _TOOL_LABELS = {
     "mcp__gmr__calculate": "Calculating",
     "mcp__gmr__ask_record_verdicts": "Recording the verdicts",
     "mcp__gmr__ask_log_gap": "Noting missing data",
+    "mcp__gmr__ask_add_chart": "Drawing the chart",
     # Legacy tools — still implemented for old conversations, but no
     # longer advertised in _TOOLS.
     "mcp__gmr__get_company": "Looking up company",
@@ -1215,10 +1216,14 @@ class ToolRuntime:
             return await probe_tools.execute(client, self._gmr_api_url, args)
         if name == calc_tools.CALC_TOOL_NAME:
             return calc_tools.execute(args)
+        if name == harness.ADD_CHART:
+            # An answer's chart: checked against the data like a Studio plot,
+            # kept by the answer (src/ask/service.py reads it back).
+            return await harness.add_chart(client, self._gmr_api_url, args)
         if name in harness.ASK_TOOLS:
-            # A search-bar answer's record of its verdicts or of a data gap:
-            # validated and echoed. The ask service reads them back off the
-            # turn's tool results (src/ask/service.py).
+            # An answer's record of its verdicts or of a data gap: validated
+            # and echoed. The ask service reads them back off the turn's tool
+            # results (src/ask/service.py).
             return harness.answer(name, args)
         return await self._propose(client, name, args)
 

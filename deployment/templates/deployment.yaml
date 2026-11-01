@@ -171,6 +171,13 @@ spec:
               value: {{ .Values.ask.routerLlmUrl | default "" | quote }}
             - name: LINGUISTICS_URL
               value: {{ .Values.ask.linguisticsUrl | default "" | quote }}
+            # The question check (src/ask/question_check.py): the discussion
+            # moderator's model unless ask.checkLlmUrl says otherwise, so
+            # testing and staging get the scripted moderator with it.
+            - name: ASK_CHECK_LLM_URL
+              value: {{ .Values.ask.checkLlmUrl | default ((.Values.moderation | default dict).llmUrl) | default "" | quote }}
+            - name: ASK_CHECK_MODEL
+              value: {{ .Values.ask.checkModel | default ((.Values.moderation | default dict).model) | default "" | quote }}
             # The e2e mailbox (src/api/routers/mock_mail.py): testing and
             # staging send to a Brevo-shaped stand-in on their own
             # community-api so the suite can follow the links in the mail.

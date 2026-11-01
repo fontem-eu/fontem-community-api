@@ -1,10 +1,12 @@
-"""An in-memory AskRepository for unit tests (src/ask/repository.py)."""
+"""In-memory stand-ins for the ask service's stores and its question check."""
 from __future__ import annotations
 
 from datetime import datetime, timezone
 from uuid import uuid4
 
-from src.infra.postgres.models import AskQueryModel
+from src.ask.question_check import CheckUnavailable
+from src.infra.postgres.models import AnswerModel, AnswerRevisionModel, AskQueryModel
+from src.services.discussion_moderation import ModerationResult
 
 
 class InMemoryAskRepository:
@@ -40,3 +42,84 @@ class InMemoryAskRepository:
 
     async def commit(self) -> None:
         self.commits += 1
+
+
+class InMemoryAnswerRepository:
+    """src/ask/answers.py AnswerRepository, in memory."""
+
+    def __init__(self) -> None:
+        self.answers: dict[str, AnswerModel] = {}
+        self.revs: dict[tuple[str, int], AnswerRevisionModel] = {}
+        self.commits = 0
+
+    async def create(self, **fields) -> AnswerModel:
+        now = datetime.now(timezone.utc)
+        defaults = {"quote": "", "source_url": "", "visibility": "private",
+                    "status": "answering", "revision": 0, "summary": "", "check_reason": "",
+                    "check_categories": [], "removed_reason": "", "created_at": now,
+                    "updated_at": now}
+        row = AnswerModel(**{**defaults, **fields})
+        row.id = row.id or str(uuid4())
+        self.answers[row.id] = row
+        return row
+
+    async def get(self, answer_id: str) -> AnswerModel | None:
+        return self.answers.get(answer_id)
+
+    async def add_revision(self, answer: AnswerModel, **fields) -> AnswerRevisionModel:
+        rev = AnswerRevisionModel(answer_id=answer.id, n=answer.revision + 1,
+                                  created_at=datetime.now(timezone.utc), **fields)
+        self.revs[(answer.id, rev.n)] = rev
+        answer.revision = rev.n
+        answer.updated_at = datetime.now(timezone.utc)
+        return rev
+
+    async def revision(self, answer_id: str, n: int) -> AnswerRevisionModel | None:
+        return self.revs.get((answer_id, n))
+
+    async def revisions(self, answer_id: str) -> list[AnswerRevisionModel]:
+        return sorted((r for (a, _), r in self.revs.items() if a == answer_id),
+                      key=lambda r: r.n)
+
+    async def owned(self, owner_id: str, limit: int, before=None) -> list[AnswerModel]:
+        rows = [a for a in self.answers.values() if a.owner_id == owner_id
+                and (before is None or a.updated_at < before)]
+        return sorted(rows, key=lambda a: a.updated_at, reverse=True)[:limit]
+
+    async def with_visibility(self, visibility: str, limit: int, before=None) -> list[AnswerModel]:
+        rows = [a for a in self.answers.values()
+                if a.visibility == visibility and a.revision > 0
+                and (before is None or (a.published_at or a.created_at) < before)]
+        return sorted(rows, key=lambda a: a.published_at or a.created_at, reverse=True)[:limit]
+
+    async def public_index(self, limit: int = 10_000):
+        return [(a.id, a.updated_at) for a in await self.with_visibility("public", limit)]
+
+    async def delete(self, answer_id: str) -> None:
+        self.answers.pop(answer_id, None)
+        for key in [k for k in self.revs if k[0] == answer_id]:
+            del self.revs[key]
+
+    async def touch(self, answer: AnswerModel) -> None:
+        answer.updated_at = datetime.now(timezone.utc)
+
+    async def commit(self) -> None:
+        self.commits += 1
+
+
+class FakeCheck:
+    """The question check, scripted: a verdict per call (default ok), or an
+    outage."""
+
+    def __init__(self, verdict: str = "ok", reason: str = "", unavailable: bool = False) -> None:
+        self.verdict = verdict
+        self.reason = reason
+        self.unavailable = unavailable
+        self.calls: list[tuple[str, str, str]] = []
+
+    async def check(self, question: str, quote: str = "", feedback: str = "") -> ModerationResult:
+        self.calls.append((question, quote, feedback))
+        if self.unavailable:
+            raise CheckUnavailable("down")
+        return ModerationResult(self.verdict, ["bad_faith"] if self.verdict != "ok" else [],
+                                self.reason if self.verdict != "ok" else "", model="fake")

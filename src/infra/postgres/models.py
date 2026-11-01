@@ -1660,7 +1660,104 @@ class AskQueryModel(Base):
     story_id: Mapped[str | None] = mapped_column(
         UUID(as_uuid=False), ForeignKey("reports.id", ondelete="SET NULL"), nullable=True,
     )
+    #: The structured answer this query produced, when it produced one.
+    answer_id: Mapped[str | None] = mapped_column(
+        UUID(as_uuid=False), ForeignKey("answers.id", ondelete="SET NULL"), nullable=True,
+    )
     created_at: Mapped[datetime] = mapped_column(
         TIMESTAMP(timezone=True), nullable=False, default=_utcnow,
     )
     finished_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
+
+
+class AnswerModel(Base):
+    """A structured answer: a question answered by the assistant, and kept.
+
+    Written by the assistant alone. Its asker can publish it, unpublish it,
+    and ask for a revision with feedback; nobody edits its text. A visitor's
+    answer has no owner: it is public from the start (once its question has
+    passed the check), nobody can ask for a revision of it, and only an
+    administrator can take it down. See src/ask/answers.py for who may do
+    what, and AnswerRevisionModel for the text itself.
+
+    The id is a random UUID (version 4): the permanent address of the answer,
+    /answers/<id>, and unguessable, which is what keeps a private answer
+    private.
+    """
+
+    __tablename__ = "answers"
+    __table_args__ = (
+        Index("ix_answers_owner_updated", "owner_id", "updated_at"),
+        Index("ix_answers_visibility_published", "visibility", "published_at"),
+        CheckConstraint("visibility IN ('private', 'pending', 'public', 'removed')",
+                        name="ck_answers_visibility"),
+    )
+
+    id: Mapped[str] = mapped_column(UUID(as_uuid=False), primary_key=True, default=_new_uuid)
+    #: None for a visitor's answer: public, and nobody's.
+    owner_id: Mapped[str | None] = mapped_column(
+        UUID(as_uuid=False), ForeignKey("users.id", ondelete="CASCADE"), nullable=True,
+    )
+    question: Mapped[str] = mapped_column(Text, nullable=False)
+    quote: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    source_url: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    route: Mapped[str] = mapped_column(Text, nullable=False)
+    #: private (its owner only), pending (held for an administrator),
+    #: public, removed (taken down by an administrator).
+    visibility: Mapped[str] = mapped_column(Text, nullable=False, default="private")
+    #: answering, revising, ready, failed.
+    status: Mapped[str] = mapped_column(Text, nullable=False, default="answering")
+    #: The current revision's number; 0 until the first one is written.
+    revision: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    #: The current revision's opening, for lists and link previews.
+    summary: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    #: The question check's last verdict (src/ask/question_check.py).
+    check_verdict: Mapped[str | None] = mapped_column(Text, nullable=True)
+    check_reason: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    check_categories: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+    removed_reason: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    removed_by: Mapped[str | None] = mapped_column(
+        UUID(as_uuid=False), ForeignKey("users.id", ondelete="SET NULL"), nullable=True,
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True), nullable=False, default=_utcnow,
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True), nullable=False, default=_utcnow,
+    )
+    published_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
+
+
+class AnswerRevisionModel(Base):
+    """One version of an answer's text. Never changed once written.
+
+    Revision 1 answers the question; each later one answers the question
+    again with the feedback that asked for it (``instruction``). Because a
+    revision never changes, /answers/<id>?revision=<n> always shows what was
+    there when someone linked to it.
+    """
+
+    __tablename__ = "answer_revisions"
+    __table_args__ = (PrimaryKeyConstraint("answer_id", "n"),)
+
+    answer_id: Mapped[str] = mapped_column(
+        UUID(as_uuid=False), ForeignKey("answers.id", ondelete="CASCADE"), nullable=False,
+    )
+    n: Mapped[int] = mapped_column(Integer, nullable=False)
+    body_md: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    #: [{id, name, spec}]: each chart the text places with [[chart: name]].
+    charts: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+    verdicts: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+    gaps: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+    grounding: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    #: The feedback this revision answers; empty for the first.
+    instruction: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    requested_by: Mapped[str | None] = mapped_column(
+        UUID(as_uuid=False), ForeignKey("users.id", ondelete="SET NULL"), nullable=True,
+    )
+    #: asker, owner or admin.
+    requested_as: Mapped[str] = mapped_column(Text, nullable=False, default="asker")
+    model: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True), nullable=False, default=_utcnow,
+    )

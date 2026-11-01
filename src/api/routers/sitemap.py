@@ -9,6 +9,7 @@ Shards:
   - core        — the public routes that are not entities (landing,
                   search, countries and each country, about, data-quality/*)
   - stories     — every public data story
+  - answers     — every public structured answer (src/ask/answers.py)
   - entities    — companies, authorities, contracts and cohesion grants per
                   country, and the lobbyists: served by fontem-api, named here
 
@@ -27,6 +28,7 @@ from xml.sax.saxutils import escape
 from dishka.integrations.fastapi import FromDishka, inject
 from fastapi import APIRouter, Response
 
+from src.ask.answers import AnswerRepository
 from src.repositories.report_repository import ReportRepository
 
 router = APIRouter(tags=["sitemap"])
@@ -109,6 +111,7 @@ def sitemap_index() -> Response:
     shards = [
         f"{_CANONICAL_URL}/sitemap-core.xml",
         f"{_CANONICAL_URL}/sitemap-stories.xml",
+        f"{_CANONICAL_URL}/sitemap-answers.xml",
         # Listed companies, one shard per country. Served by fontem-api
         # (it owns the graph) and routed there by nginx; this index just
         # names them.
@@ -175,6 +178,28 @@ async def sitemap_stories(
         f"<lastmod>{_iso(r.updated_at or r.created_at)}</lastmod>"
         "<changefreq>weekly</changefreq></url>"
         for r in batch
+    )
+    xml = (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
+        f"{items}\n"
+        "</urlset>\n"
+    )
+    return _xml_response(xml)
+
+
+@router.get("/sitemap-answers.xml", include_in_schema=False)
+@inject
+async def sitemap_answers(
+    *, answers: FromDishka[AnswerRepository],
+) -> Response:
+    """Every public structured answer (src/ask/answers.py). Held, private and
+    removed ones are never listed: their pages also tell crawlers noindex."""
+    rows = await answers.public_index()
+    items = "\n".join(
+        f"  <url><loc>{escape(_CANONICAL_URL)}/answers/{escape(answer_id)}</loc>"
+        f"<lastmod>{_iso(updated)}</lastmod><changefreq>monthly</changefreq></url>"
+        for answer_id, updated in rows
     )
     xml = (
         '<?xml version="1.0" encoding="UTF-8"?>\n'

@@ -72,7 +72,9 @@ def scenario_of(messages: list[dict]) -> str:
     text = _last_user_text(messages)
     if SCENARIO_MARKER not in text:
         return ""
-    tail = text.split(SCENARIO_MARKER, 1)[1].strip()
+    # The last marker: a revision's message repeats the question (with its
+    # marker) before the feedback, and the feedback names the script.
+    tail = text.rsplit(SCENARIO_MARKER, 1)[1].strip()
     # The name is the first token; the rest of the prompt is prose for the
     # transcript's benefit.
     return tail.split()[0].strip(".,;:").lower() if tail else ""
@@ -463,10 +465,9 @@ def _studio_bad_step(messages: list[dict]) -> dict:
 
 # ── Ask Dargle (src/ask) ──────────────────────────────────────
 
-CREATE_PROJECT = "mcp__gmr__studio_create_project"
-ADD_PLOT = "mcp__gmr__studio_add_plot"
 RECORD_VERDICTS = "mcp__gmr__ask_record_verdicts"
 LOG_GAP = "mcp__gmr__ask_log_gap"
+ADD_CHART = "mcp__gmr__ask_add_chart"
 ASK_PLOT_NAME = "Mock answer chart"
 #: Checked by the plot validator against fontem-api like any query, so it
 #: must run and return the columns the spec names; this one costs nothing.
@@ -481,14 +482,6 @@ def _results_by_tool(messages: list[dict]) -> dict[str, str]:
     return dict(_tool_results(messages))
 
 
-def _created_id(raw: str) -> str:
-    try:
-        data = json.loads(raw)
-    except ValueError:
-        return ""
-    return str(data.get("id") or "") if isinstance(data, dict) else ""
-
-
 def _ask_text(gap: bool) -> str:
     text = (f"MOCK-OK: the answer is {ASK_FIGURE}.\n\n## Evidence\n\n"
             f"- One figure, worked out with calculate: **{ASK_FIGURE}**.\n")
@@ -499,17 +492,15 @@ def _ask_text(gap: bool) -> str:
 
 
 def _ask_research_step(messages: list[dict]) -> dict:
-    """A signed-in search-bar answer: its chart, a worked-out figure, a gap.
+    """A structured answer: its chart, a worked-out figure, a gap.
 
-    The ask service's whole post-turn path in one script: the plot becomes
-    the story's chart, the calculated figure is the one the grounding check
+    The ask service's whole post-turn path in one script: the chart is kept
+    with the answer, the calculated figure is the one the grounding check
     traces, and the gap is logged.
     """
     done = _results_by_tool(messages)
-    project = _created_id(done.get(CREATE_PROJECT, ""))
     plan = (
-        (CREATE_PROJECT, {"name": "Mock answer"}),
-        (ADD_PLOT, {"project_id": project, "name": ASK_PLOT_NAME, "spec": {
+        (ADD_CHART, {"name": ASK_PLOT_NAME, "spec": {
             "sources": [{"name": "s1", "lang": "cypher", "query": ASK_PLOT_QUERY}],
             "chart": "bar_h", "x": "label", "y": "value"}}),
         (CALCULATE, {"expression": "1200 + 34"}),
@@ -519,9 +510,19 @@ def _ask_research_step(messages: list[dict]) -> dict:
     for tool, args in plan:
         if tool not in done:
             return {"tool": tool, "args": args}
-        if _FAILED in done[tool] or (tool == CREATE_PROJECT and not project):
+        if _FAILED in done[tool]:
             return {"text": f"MOCK-FAIL: {tool} failed. " + done[tool][:200]}
     return {"text": _ask_text(gap=True) + f"\n[[chart: {ASK_PLOT_NAME}]]\n"}
+
+
+def _ask_revise_step(messages: list[dict]) -> dict:
+    """A revision: a new figure worked out, the earlier chart kept."""
+    done = _results_by_tool(messages)
+    if CALCULATE not in done:
+        return {"tool": CALCULATE, "args": {"expression": "1200 + 35"}}
+    return {"text": ("MOCK-OK: revised. The answer is now 1235.\n\n## Evidence\n\n"
+                     "- Worked out again with calculate: **1235**.\n"
+                     f"\n[[chart: {ASK_PLOT_NAME}]]\n")}
 
 
 def _ask_anonymous_step(messages: list[dict]) -> dict:
@@ -548,6 +549,7 @@ SCRIPTS = {
     "ask-research": _ask_research_step,
     "ask-anonymous": _ask_anonymous_step,
     "ask-check": _ask_check_step,
+    "ask-revise": _ask_revise_step,
     "toolchain": _toolchain_step,
     "marathon": _marathon_step,
     "echo": _echo_step,

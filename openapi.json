@@ -1558,6 +1558,18 @@
     "title": "RegisterRequest",
     "type": "object"
    },
+   "RemoveBody": {
+    "properties": {
+     "reason": {
+      "default": "",
+      "maxLength": 500,
+      "title": "Reason",
+      "type": "string"
+     }
+    },
+    "title": "RemoveBody",
+    "type": "object"
+   },
    "RenameProjectRequest": {
     "properties": {
      "name": {
@@ -1831,6 +1843,21 @@
      "body"
     ],
     "title": "ReviewCommentRequest",
+    "type": "object"
+   },
+   "ReviseBody": {
+    "properties": {
+     "feedback": {
+      "maxLength": 2000,
+      "minLength": 3,
+      "title": "Feedback",
+      "type": "string"
+     }
+    },
+    "required": [
+     "feedback"
+    ],
+    "title": "ReviseBody",
     "type": "object"
    },
    "Route": {
@@ -4293,6 +4320,841 @@
     ]
    }
   },
+  "/answers/held": {
+   "get": {
+    "description": "Answers the question check held for an administrator.",
+    "operationId": "held_answers_answers_held_get",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "limit",
+      "required": false,
+      "schema": {
+       "default": 50,
+       "maximum": 100,
+       "minimum": 1,
+       "title": "Limit",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "query",
+      "name": "lang",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "pattern": "^[a-z]{2}$",
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Lang"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "additionalProperties": true,
+         "title": "Response Held Answers Answers Held Get",
+         "type": "object"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "403": {
+      "description": "Administrators only."
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Held Answers",
+    "tags": [
+     "answers"
+    ]
+   }
+  },
+  "/answers/mine": {
+   "get": {
+    "description": "The caller's questions and answers, most recently changed first.",
+    "operationId": "my_answers_answers_mine_get",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "limit",
+      "required": false,
+      "schema": {
+       "default": 50,
+       "maximum": 100,
+       "minimum": 1,
+       "title": "Limit",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "query",
+      "name": "before",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "format": "date-time",
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Before"
+      }
+     },
+     {
+      "in": "query",
+      "name": "lang",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "pattern": "^[a-z]{2}$",
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Lang"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "additionalProperties": true,
+         "title": "Response My Answers Answers Mine Get",
+         "type": "object"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "My Answers",
+    "tags": [
+     "answers"
+    ]
+   }
+  },
+  "/answers/public": {
+   "get": {
+    "description": "Public answers, most recently published first.",
+    "operationId": "public_answers_answers_public_get",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "limit",
+      "required": false,
+      "schema": {
+       "default": 50,
+       "maximum": 100,
+       "minimum": 1,
+       "title": "Limit",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "query",
+      "name": "before",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "format": "date-time",
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Before"
+      }
+     },
+     {
+      "in": "query",
+      "name": "lang",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "pattern": "^[a-z]{2}$",
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Lang"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "additionalProperties": true,
+         "title": "Response Public Answers Answers Public Get",
+         "type": "object"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Public Answers",
+    "tags": [
+     "answers"
+    ]
+   }
+  },
+  "/answers/{answer_id}": {
+   "delete": {
+    "description": "Delete an answer and every version of it: its owner, or an administrator.",
+    "operationId": "delete_answer_answers__answer_id__delete",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "answer_id",
+      "required": true,
+      "schema": {
+       "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+       "title": "Answer Id",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "lang",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "pattern": "^[a-z]{2}$",
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Lang"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Successful Response"
+     },
+     "400": {
+      "description": "Invalid request. Either a path parameter failed to bind (non-UUID where a UUID was expected) or the request body violated a value-level constraint not expressible in the JSON schema (e.g. file too large, password too short)."
+     },
+     "401": {
+      "description": "Authentication required. The caller did not supply a valid Bearer token, or the token was expired/revoked/banned."
+     },
+     "403": {
+      "description": "The caller may not do this to this answer."
+     },
+     "404": {
+      "description": "Resource not found. The path parameter resolved to a row that doesn't exist, or the row exists but the caller has no visibility (private reports return 404 rather than 403 to avoid leaking existence)."
+     },
+     "409": {
+      "description": "The answer is being written, or has no text yet."
+     },
+     "422": {
+      "description": "The question check refused it: `detail.message` says why."
+     },
+     "429": {
+      "description": "Rate limited by the ingress. The request never reached the handler \u2014 retry after a short delay."
+     },
+     "503": {
+      "description": "The question check is unavailable."
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Delete Answer",
+    "tags": [
+     "answers"
+    ]
+   },
+   "get": {
+    "description": "One answer: its current revision, or the one asked for, and its history.\n404 for an answer the caller may not see, exactly as for none.",
+    "operationId": "get_answer_answers__answer_id__get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "answer_id",
+      "required": true,
+      "schema": {
+       "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+       "title": "Answer Id",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "revision",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "minimum": 1,
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Revision"
+      }
+     },
+     {
+      "in": "query",
+      "name": "lang",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "pattern": "^[a-z]{2}$",
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Lang"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "additionalProperties": true,
+         "title": "Response Get Answer Answers  Answer Id  Get",
+         "type": "object"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "400": {
+      "description": "Invalid request. Either a path parameter failed to bind (non-UUID where a UUID was expected) or the request body violated a value-level constraint not expressible in the JSON schema (e.g. file too large, password too short)."
+     },
+     "401": {
+      "description": "Authentication required. The caller did not supply a valid Bearer token, or the token was expired/revoked/banned."
+     },
+     "403": {
+      "description": "Permission denied. Caller is authenticated but the target resource is owned by someone else, or the caller's trust level / role is below the threshold for this operation."
+     },
+     "404": {
+      "description": "Resource not found. The path parameter resolved to a row that doesn't exist, or the row exists but the caller has no visibility (private reports return 404 rather than 403 to avoid leaking existence)."
+     },
+     "409": {
+      "description": "Conflict \u2014 the request can't proceed because the resource is in a state that conflicts with the requested operation. Common shapes: a user already flagged a target, an issue is closed and rejects new comments, a section is locked by another editor."
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     },
+     "429": {
+      "description": "Rate limited by the ingress. The request never reached the handler \u2014 retry after a short delay."
+     }
+    },
+    "summary": "Get Answer",
+    "tags": [
+     "answers"
+    ]
+   }
+  },
+  "/answers/{answer_id}/publish": {
+   "post": {
+    "description": "Make one's own answer public. The question is checked first; a question\nthe check holds waits for an administrator (\"pending\").",
+    "operationId": "publish_answer_answers__answer_id__publish_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "answer_id",
+      "required": true,
+      "schema": {
+       "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+       "title": "Answer Id",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "lang",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "pattern": "^[a-z]{2}$",
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Lang"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "additionalProperties": true,
+         "title": "Response Publish Answer Answers  Answer Id  Publish Post",
+         "type": "object"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "400": {
+      "description": "Invalid request. Either a path parameter failed to bind (non-UUID where a UUID was expected) or the request body violated a value-level constraint not expressible in the JSON schema (e.g. file too large, password too short)."
+     },
+     "401": {
+      "description": "Authentication required. The caller did not supply a valid Bearer token, or the token was expired/revoked/banned."
+     },
+     "403": {
+      "description": "The caller may not do this to this answer."
+     },
+     "404": {
+      "description": "Resource not found. The path parameter resolved to a row that doesn't exist, or the row exists but the caller has no visibility (private reports return 404 rather than 403 to avoid leaking existence)."
+     },
+     "409": {
+      "description": "The answer is being written, or has no text yet."
+     },
+     "422": {
+      "description": "The question check refused it: `detail.message` says why."
+     },
+     "429": {
+      "description": "Rate limited by the ingress. The request never reached the handler \u2014 retry after a short delay."
+     },
+     "503": {
+      "description": "The question check is unavailable."
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Publish Answer",
+    "tags": [
+     "answers"
+    ]
+   }
+  },
+  "/answers/{answer_id}/remove": {
+   "post": {
+    "description": "Take an answer out of public view (administrators).",
+    "operationId": "remove_answer_answers__answer_id__remove_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "answer_id",
+      "required": true,
+      "schema": {
+       "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+       "title": "Answer Id",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "lang",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "pattern": "^[a-z]{2}$",
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Lang"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/RemoveBody"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "additionalProperties": true,
+         "title": "Response Remove Answer Answers  Answer Id  Remove Post",
+         "type": "object"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "400": {
+      "description": "Invalid request. Either a path parameter failed to bind (non-UUID where a UUID was expected) or the request body violated a value-level constraint not expressible in the JSON schema (e.g. file too large, password too short)."
+     },
+     "401": {
+      "description": "Authentication required. The caller did not supply a valid Bearer token, or the token was expired/revoked/banned."
+     },
+     "403": {
+      "description": "The caller may not do this to this answer."
+     },
+     "404": {
+      "description": "Resource not found. The path parameter resolved to a row that doesn't exist, or the row exists but the caller has no visibility (private reports return 404 rather than 403 to avoid leaking existence)."
+     },
+     "409": {
+      "description": "The answer is being written, or has no text yet."
+     },
+     "422": {
+      "description": "The question check refused it: `detail.message` says why."
+     },
+     "429": {
+      "description": "Rate limited by the ingress. The request never reached the handler \u2014 retry after a short delay."
+     },
+     "503": {
+      "description": "The question check is unavailable."
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Remove Answer",
+    "tags": [
+     "answers"
+    ]
+   }
+  },
+  "/answers/{answer_id}/restore": {
+   "post": {
+    "description": "Make a held or removed answer public (administrators).",
+    "operationId": "restore_answer_answers__answer_id__restore_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "answer_id",
+      "required": true,
+      "schema": {
+       "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+       "title": "Answer Id",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "lang",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "pattern": "^[a-z]{2}$",
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Lang"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "additionalProperties": true,
+         "title": "Response Restore Answer Answers  Answer Id  Restore Post",
+         "type": "object"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "400": {
+      "description": "Invalid request. Either a path parameter failed to bind (non-UUID where a UUID was expected) or the request body violated a value-level constraint not expressible in the JSON schema (e.g. file too large, password too short)."
+     },
+     "401": {
+      "description": "Authentication required. The caller did not supply a valid Bearer token, or the token was expired/revoked/banned."
+     },
+     "403": {
+      "description": "The caller may not do this to this answer."
+     },
+     "404": {
+      "description": "Resource not found. The path parameter resolved to a row that doesn't exist, or the row exists but the caller has no visibility (private reports return 404 rather than 403 to avoid leaking existence)."
+     },
+     "409": {
+      "description": "The answer is being written, or has no text yet."
+     },
+     "422": {
+      "description": "The question check refused it: `detail.message` says why."
+     },
+     "429": {
+      "description": "Rate limited by the ingress. The request never reached the handler \u2014 retry after a short delay."
+     },
+     "503": {
+      "description": "The question check is unavailable."
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Restore Answer",
+    "tags": [
+     "answers"
+    ]
+   }
+  },
+  "/answers/{answer_id}/revise": {
+   "post": {
+    "description": "Ask the assistant for a new version of the answer, with feedback. The\nowner, or an administrator; nobody for a visitor's answer but an\nadministrator.",
+    "operationId": "revise_answer_answers__answer_id__revise_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "answer_id",
+      "required": true,
+      "schema": {
+       "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+       "title": "Answer Id",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "lang",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "pattern": "^[a-z]{2}$",
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Lang"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ReviseBody"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "text/event-stream": {}
+      },
+      "description": "Server-sent event stream of the new version."
+     },
+     "400": {
+      "description": "Invalid request. Either a path parameter failed to bind (non-UUID where a UUID was expected) or the request body violated a value-level constraint not expressible in the JSON schema (e.g. file too large, password too short)."
+     },
+     "401": {
+      "description": "Authentication required. The caller did not supply a valid Bearer token, or the token was expired/revoked/banned."
+     },
+     "403": {
+      "description": "The caller may not do this to this answer."
+     },
+     "404": {
+      "description": "Resource not found. The path parameter resolved to a row that doesn't exist, or the row exists but the caller has no visibility (private reports return 404 rather than 403 to avoid leaking existence)."
+     },
+     "409": {
+      "description": "The answer is being written, or has no text yet."
+     },
+     "422": {
+      "description": "The question check refused it: `detail.message` says why."
+     },
+     "429": {
+      "description": "The caller's allowance of answers is spent."
+     },
+     "503": {
+      "description": "The question check is unavailable."
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Revise Answer",
+    "tags": [
+     "answers"
+    ]
+   }
+  },
+  "/answers/{answer_id}/unpublish": {
+   "post": {
+    "description": "Make one's own answer private again.",
+    "operationId": "unpublish_answer_answers__answer_id__unpublish_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "answer_id",
+      "required": true,
+      "schema": {
+       "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+       "title": "Answer Id",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "lang",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "pattern": "^[a-z]{2}$",
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Lang"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "additionalProperties": true,
+         "title": "Response Unpublish Answer Answers  Answer Id  Unpublish Post",
+         "type": "object"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "400": {
+      "description": "Invalid request. Either a path parameter failed to bind (non-UUID where a UUID was expected) or the request body violated a value-level constraint not expressible in the JSON schema (e.g. file too large, password too short)."
+     },
+     "401": {
+      "description": "Authentication required. The caller did not supply a valid Bearer token, or the token was expired/revoked/banned."
+     },
+     "403": {
+      "description": "The caller may not do this to this answer."
+     },
+     "404": {
+      "description": "Resource not found. The path parameter resolved to a row that doesn't exist, or the row exists but the caller has no visibility (private reports return 404 rather than 403 to avoid leaking existence)."
+     },
+     "409": {
+      "description": "The answer is being written, or has no text yet."
+     },
+     "422": {
+      "description": "The question check refused it: `detail.message` says why."
+     },
+     "429": {
+      "description": "Rate limited by the ingress. The request never reached the handler \u2014 retry after a short delay."
+     },
+     "503": {
+      "description": "The question check is unavailable."
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Unpublish Answer",
+    "tags": [
+     "answers"
+    ]
+   }
+  },
   "/ask/allowance": {
    "get": {
     "description": "What is left of the caller's answers for the current window.",
@@ -4467,178 +5329,6 @@
      }
     },
     "summary": "Stream Answer",
-    "tags": [
-     "ask"
-    ]
-   }
-  },
-  "/ask/{ask_id}": {
-   "get": {
-    "description": "One of the caller's answers. 404 for someone else's, as for none.",
-    "operationId": "get_answer_ask__ask_id__get",
-    "parameters": [
-     {
-      "in": "path",
-      "name": "ask_id",
-      "required": true,
-      "schema": {
-       "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
-       "title": "Ask Id",
-       "type": "string"
-      }
-     },
-     {
-      "in": "query",
-      "name": "lang",
-      "required": false,
-      "schema": {
-       "anyOf": [
-        {
-         "pattern": "^[a-z]{2}$",
-         "type": "string"
-        },
-        {
-         "type": "null"
-        }
-       ],
-       "title": "Lang"
-      }
-     }
-    ],
-    "responses": {
-     "200": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "additionalProperties": true,
-         "title": "Response Get Answer Ask  Ask Id  Get",
-         "type": "object"
-        }
-       }
-      },
-      "description": "Successful Response"
-     },
-     "400": {
-      "description": "Invalid request. Either a path parameter failed to bind (non-UUID where a UUID was expected) or the request body violated a value-level constraint not expressible in the JSON schema (e.g. file too large, password too short)."
-     },
-     "401": {
-      "description": "Authentication required. The caller did not supply a valid Bearer token, or the token was expired/revoked/banned."
-     },
-     "403": {
-      "description": "Permission denied. Caller is authenticated but the target resource is owned by someone else, or the caller's trust level / role is below the threshold for this operation."
-     },
-     "404": {
-      "description": "Resource not found. The path parameter resolved to a row that doesn't exist, or the row exists but the caller has no visibility (private reports return 404 rather than 403 to avoid leaking existence)."
-     },
-     "409": {
-      "description": "Conflict \u2014 the request can't proceed because the resource is in a state that conflicts with the requested operation. Common shapes: a user already flagged a target, an issue is closed and rejects new comments, a section is locked by another editor."
-     },
-     "422": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/HTTPValidationError"
-        }
-       }
-      },
-      "description": "Validation Error"
-     },
-     "429": {
-      "description": "Rate limited by the ingress. The request never reached the handler \u2014 retry after a short delay."
-     }
-    },
-    "security": [
-     {
-      "HTTPBearer": []
-     }
-    ],
-    "summary": "Get Answer",
-    "tags": [
-     "ask"
-    ]
-   }
-  },
-  "/ask/{ask_id}/story": {
-   "post": {
-    "description": "The answer as a draft data story: the one already written, or a new one.",
-    "operationId": "write_story_ask__ask_id__story_post",
-    "parameters": [
-     {
-      "in": "path",
-      "name": "ask_id",
-      "required": true,
-      "schema": {
-       "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
-       "title": "Ask Id",
-       "type": "string"
-      }
-     },
-     {
-      "in": "query",
-      "name": "lang",
-      "required": false,
-      "schema": {
-       "anyOf": [
-        {
-         "pattern": "^[a-z]{2}$",
-         "type": "string"
-        },
-        {
-         "type": "null"
-        }
-       ],
-       "title": "Lang"
-      }
-     }
-    ],
-    "responses": {
-     "200": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "additionalProperties": true,
-         "title": "Response Write Story Ask  Ask Id  Story Post",
-         "type": "object"
-        }
-       }
-      },
-      "description": "Successful Response"
-     },
-     "400": {
-      "description": "Invalid request. Either a path parameter failed to bind (non-UUID where a UUID was expected) or the request body violated a value-level constraint not expressible in the JSON schema (e.g. file too large, password too short)."
-     },
-     "401": {
-      "description": "Authentication required. The caller did not supply a valid Bearer token, or the token was expired/revoked/banned."
-     },
-     "403": {
-      "description": "Permission denied. Caller is authenticated but the target resource is owned by someone else, or the caller's trust level / role is below the threshold for this operation."
-     },
-     "404": {
-      "description": "Resource not found. The path parameter resolved to a row that doesn't exist, or the row exists but the caller has no visibility (private reports return 404 rather than 403 to avoid leaking existence)."
-     },
-     "409": {
-      "description": "Conflict \u2014 the request can't proceed because the resource is in a state that conflicts with the requested operation. Common shapes: a user already flagged a target, an issue is closed and rejects new comments, a section is locked by another editor."
-     },
-     "422": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/HTTPValidationError"
-        }
-       }
-      },
-      "description": "Validation Error"
-     },
-     "429": {
-      "description": "Rate limited by the ingress. The request never reached the handler \u2014 retry after a short delay."
-     }
-    },
-    "security": [
-     {
-      "HTTPBearer": []
-     }
-    ],
-    "summary": "Write Story",
     "tags": [
      "ask"
     ]

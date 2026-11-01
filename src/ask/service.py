@@ -1,43 +1,62 @@
-"""One query from the search bar: routed, answered, written down.
+"""Structured answers: a query from the search bar, routed, answered, kept.
 
-The answer is an ordinary assistant turn (src/assistant/service.py) with the
-route's harness on it. What this adds around the turn:
+An answered query becomes an answer (src/ask/answers.py): a page of its own at
+/answers/<id>, written by the assistant and only by the assistant. Its first
+revision answers the question; later ones answer it again with the feedback
+of its owner or an administrator. What this module adds around the assistant
+turn (src/assistant/service.py `answer_turn`):
 
-* a record of the query (AskQueryModel), made before the turn so a turn that
-  dies still leaves the question behind;
-* the turn's stream, passed through to the page as it is, plus `ask_*` events
-  the page draws from: the route, the verdicts, how many figures traced to
-  the data, and the story;
-* for a signed-in user whose answer made a chart, a draft data story: the
-  answer as the story's text, its charts embedded where it placed them.
+* a record of every query (AskQueryModel), routed or answered, made before
+  the turn so a turn that dies still leaves the question behind;
+* for a visitor, the question check (src/ask/question_check.py) before any
+  answer is written, since the answer is public the moment it exists;
+* the answer and its revisions, with the figures checked against the data
+  the turn retrieved and the charts the turn drew;
+* the turn's stream, passed through as it is, plus ``ask_*`` events.
 
-Events, in order: ask_route, then (for an answered route) ask_started, the
-assistant's own events (status, chunk, thinking, tool_result, usage, error),
-ask_verdicts (fact checks), ask_grounding, ask_story (when one was made), and
-finally ask_done. The assistant's own `done` is dropped: the page is waiting
-for ask_done, and the router closes the stream with one `done` of its own.
+Events of an answer, in order: ask_route; then, for an answered route,
+either ask_refused (the question check said no) or ask_answer (the answer's
+id and address), ask_started, the assistant's own events (status, chunk,
+thinking, tool_result, usage, error), ask_verdicts (fact checks),
+ask_grounding, and finally ask_done. A revision streams the same, from
+ask_answer on. The assistant's own ``done`` is dropped: the page waits for
+ask_done, and the router closes the stream with one ``done`` of its own.
 """
 from __future__ import annotations
 
 import json
+import logging
 import os
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
 
+from src.ask import answers as rules
 from src.ask import grounding, harness, story_writer
+from src.ask.answers import (
+    PENDING, PRIVATE, PUBLIC, REMOVED, AnswerRepository, Viewer,
+)
+from src.ask.question_check import CheckUnavailable, QuestionCheck
 from src.ask.repository import AskRepository
 from src.ask.routing import ANSWERED, AskRouter, RouteDecision
 from src.assistant import local_models, mock_llm
 from src.assistant.service import AssistantService, ChatRequest
 from src.assistant.tool_runtime import _sse as sse
-from src.services.exceptions import NotFound
-from src.services.report_service import ReportService
+from src.infra.postgres.models import AnswerModel, AnswerRevisionModel
+from src.services.exceptions import Conflict, NotFound, PermissionDenied
+
+logger = logging.getLogger(__name__)
 
 #: The model an answer runs on unless configured otherwise: the hosted
 #: frontier model the assistant's real users have been answered by.
 DEFAULT_ASK_MODEL = "minimax-m3"
 
-_PLOT_TOOLS = ("mcp__gmr__studio_add_plot", "mcp__gmr__studio_update_plot")
+#: An answer still "answering" or "revising" after this long was left so by
+#: a stream that died with its reader's page; it can be revised again.
+STALE_AFTER = timedelta(minutes=15)
+
+_NO_ANSWER = "No such answer"
+_CHART_OPEN = "[[chart:"
 
 
 def ask_model_for(preference: str | None, *, anonymous: bool) -> str:
@@ -60,6 +79,15 @@ def ask_model_for(preference: str | None, *, anonymous: bool) -> str:
     return wanted
 
 
+class Refused(Exception):
+    """The question check said no: what to tell the person who asked."""
+
+    def __init__(self, reason: str, categories: list[str] | None = None) -> None:
+        self.reason = reason or "This can't be published on Dargle."
+        self.categories = list(categories or [])
+        super().__init__(self.reason)
+
+
 @dataclass(frozen=True)
 class AskRequest:
     query: str
@@ -71,6 +99,23 @@ class AskRequest:
     model_preference: str | None = None
 
 
+@dataclass(frozen=True)
+class _Provenance:
+    """Who asked for a revision, how, and what wrote it."""
+    instruction: str
+    requested_by: str | None
+    requested_as: str
+    model: str | None
+
+
+@dataclass(frozen=True)
+class RevisionRequest:
+    feedback: str
+    viewer: Viewer
+    credential: tuple[str, str, str | None] | None = None
+    model_preference: str | None = None
+
+
 @dataclass
 class _Turn:
     """What the page saw of the turn, kept for what comes after it."""
@@ -78,9 +123,8 @@ class _Turn:
     sources: list[str] = field(default_factory=list)
     verdicts: list[dict] = field(default_factory=list)
     gaps: list[dict] = field(default_factory=list)
-    #: plot id -> its recipe, the latest the turn wrote.
+    #: chart id -> {id, name, spec}, as ask_add_chart returned it.
     charts: dict[str, dict] = field(default_factory=dict)
-    errored: bool = False
 
     @property
     def answer(self) -> str:
@@ -89,8 +133,6 @@ class _Turn:
     def take(self, event: str, data: dict) -> None:
         if event == "chunk":
             self.answer_parts.append(str(data.get("text") or ""))
-        elif event == "error":
-            self.errored = True
         elif event == "tool_result":
             self._tool_result(data)
 
@@ -111,20 +153,10 @@ class _Turn:
         elif tool == harness.LOG_GAP:
             self.gaps.append({"missing": str(args.get("missing") or ""),
                               "dataset": str(args.get("dataset") or "")})
-        elif tool in _PLOT_TOOLS and parsed.get("id"):
-            recipe = story_writer.recipe_from_spec(parsed.get("name") or "", parsed.get("spec") or {})
-            if recipe:
-                self.charts[str(parsed["id"])] = recipe
-
-
-@dataclass(frozen=True)
-class _Answered:
-    """What a story is written from."""
-    query: str
-    quote: str
-    answer: str
-    charts: list[dict]
-    grounding: dict
+        elif tool == harness.ADD_CHART and parsed.get("id"):
+            self.charts[str(parsed["id"])] = {
+                "id": str(parsed["id"]), "name": str(parsed.get("name") or ""),
+                "spec": parsed.get("spec") or {}}
 
 
 def _parse(line: str) -> tuple[str, dict] | None:
@@ -142,60 +174,139 @@ def _parse(line: str) -> tuple[str, dict] | None:
     return event, data if isinstance(data, dict) else {}
 
 
-def _footnote(report: dict) -> str:
-    base = "Drafted by the Dargle assistant from Dargle's data."
-    if report.get("checked"):
-        return (f"{base} {report['traced']} of {report['checked']} figures traced to the "
-                "data it retrieved.")
-    return base
+def placed_charts(body: str) -> list[str]:
+    """The chart names the text places, in order: lines `[[chart: name]]`."""
+    names = []
+    for line in body.splitlines():
+        text = line.strip()
+        if text.startswith(_CHART_OPEN) and text.endswith("]]"):
+            name = text[len(_CHART_OPEN):-2].strip()
+            if name and name not in names:
+                names.append(name)
+    return names
+
+
+def charts_for(body: str, made: list[dict], earlier: list[dict]) -> list[dict]:
+    """The charts a revision keeps: every one this turn made, and each
+    earlier one the text still places (by name; a new chart of the same name
+    wins)."""
+    names = {c["name"] for c in made}
+    placed = set(placed_charts(body))
+    return list(made) + [c for c in earlier if c.get("name") in placed and c["name"] not in names]
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _starting_visibility(verdict) -> str:
+    """A signed-in user's answer starts private (no verdict: not checked); a
+    visitor's is public, or pending when the check held its question."""
+    if verdict is None:
+        return PRIVATE
+    return PUBLIC if verdict.verdict == "ok" else PENDING
+
+
+def _answer_event(answer: AnswerModel) -> dict:
+    return {"answer_id": answer.id, "path": f"/answers/{answer.id}",
+            "visibility": answer.visibility, "anonymous": answer.owner_id is None,
+            "revision": answer.revision}
 
 
 class AskService:
-    def __init__(self, assistant: AssistantService, reports: ReportService,
-                 repo: AskRepository, router: AskRouter) -> None:
+    def __init__(self, assistant: AssistantService, queries: AskRepository,
+                 answers: AnswerRepository, router: AskRouter,
+                 check: QuestionCheck | None = None) -> None:
         self._assistant = assistant
-        self._reports = reports
-        self._repo = repo
+        self._queries = queries
+        self._answers = answers
         self._router = router
+        self._check = check or QuestionCheck.from_env()
 
     async def route(self, query: str, quote: str = "") -> RouteDecision:
         return await self._router.decide(query, quote)
+
+    # ── answering ─────────────────────────────────────────────
 
     async def answer(self, req: AskRequest, decision: RouteDecision) -> AsyncIterator[str]:
         anonymous = req.user_id is None
         answered = decision.route in ANSWERED
         model_id = ask_model_for(req.model_preference, anonymous=anonymous) if answered else None
-        row = await self._repo.create(
+        log = await self._queries.create(
             user_id=req.user_id, query=req.query, quote=req.quote, source_url=req.source_url,
             route=decision.route.value, route_layer=decision.layer,
             route_confidence=decision.confidence,
             status="answering" if answered else "routed", model=model_id)
-        conversation_key = f"ask:{row.id}" if answered and not anonymous else None
-        row.conversation_key = conversation_key
-        # Committed before the turn: a turn that dies still leaves its question.
-        await self._repo.commit()
-        yield sse("ask_route", {**decision.as_dict(), "ask_id": row.id})
+        # Committed before anything else: a turn that dies still leaves its question.
+        await self._queries.commit()
+        yield sse("ask_route", {**decision.as_dict(), "ask_id": log.id})
         if not answered:
-            yield sse("ask_done", {"ask_id": row.id, "answered": False})
+            yield sse("ask_done", {"ask_id": log.id, "answered": False})
             return
-        yield sse("ask_started", {"ask_id": row.id, "conversation_key": conversation_key,
-                                  "model": model_id, "anonymous": anonymous})
+
+        verdict = None
+        if anonymous:
+            # Public the moment it is written: the question is read first.
+            verdict, refusal = await self._screen(req, log.id)
+            if refusal:
+                for event in refusal:
+                    yield event
+                return
+        answer = await self._answers.create(
+            owner_id=req.user_id, question=req.query, quote=req.quote,
+            source_url=req.source_url, route=decision.route.value,
+            visibility=_starting_visibility(verdict),
+            status="answering", check_verdict=verdict.verdict if verdict else None,
+            check_reason=verdict.reason if verdict else "",
+            check_categories=verdict.categories if verdict else [])
+        log.answer_id = answer.id
+        await self._answers.commit()
+        yield sse("ask_answer", _answer_event(answer))
+        yield sse("ask_started", {"ask_id": log.id, "answer_id": answer.id, "model": model_id,
+                                  "anonymous": anonymous})
 
         turn = _Turn()
         chat = ChatRequest(
-            user_id=req.user_id,
-            # Signed-in answers are conversations the user can carry on in the
-            # assistant panel; a visitor's turn is never stored, so its key is
-            # only a label.
-            conversation_key=conversation_key or "ask",
+            user_id=req.user_id, conversation_key=f"answer:{answer.id}",
             message=harness.compose_message(req.query, req.quote, req.source_url),
-            context_block="",
-            has_editor=False,
-            credential=req.credential,
-            local_model_id=model_id,
-            ask_route=decision.route.value,
-        )
-        async for line in self._assistant.turn(chat):
+            context_block="", has_editor=False, credential=req.credential,
+            local_model_id=model_id, ask_route=decision.route.value)
+        async for line in self._stream(chat, turn):
+            yield line
+
+        rev = await self._keep(answer, turn, [],
+                               _Provenance("", req.user_id, "asker", model_id))
+        await self._queries.finish(log.id, status="answered" if rev else "failed",
+                                   answer=rev.body_md if rev else "")
+        await self._answers.commit()
+        for event in self._closing(answer, turn, rev):
+            yield event
+
+    async def _screen(self, req: AskRequest, ask_id: str):
+        """The question check for a visitor's question: (verdict, []) to go
+        on, or (None, the events that refuse it)."""
+        try:
+            verdict = await self._check.check(req.query, req.quote)
+        except CheckUnavailable as exc:
+            logger.warning("ask: question check unavailable: %s", exc)
+            await self._queries.finish(ask_id, status="check_failed")
+            await self._queries.commit()
+            return None, [
+                sse("ask_refused", {"reason": "unavailable", "message": (
+                    "Dargle can't check questions right now, so it can't publish an answer. "
+                    "Try again in a few minutes, or sign in to get a private answer.")}),
+                sse("ask_done", {"ask_id": ask_id, "answered": False, "refused": True})]
+        if verdict.verdict == "block":
+            await self._queries.finish(ask_id, status="refused")
+            await self._queries.commit()
+            return None, [
+                sse("ask_refused", {"reason": "check", "message": verdict.reason,
+                                    "categories": verdict.categories}),
+                sse("ask_done", {"ask_id": ask_id, "answered": False, "refused": True})]
+        return verdict, []
+
+    async def _stream(self, chat: ChatRequest, turn: _Turn) -> AsyncIterator[str]:
+        async for line in self._assistant.answer_turn(chat):
             parsed = _parse(line)
             if parsed is not None:
                 if parsed[0] == "done":
@@ -203,65 +314,197 @@ class AskService:
                 turn.take(*parsed)
             yield line
 
-        for event in await self._after_turn(req, row.id, turn):
-            yield event
+    async def _keep(self, answer: AnswerModel, turn: _Turn, earlier: list[dict],
+                    provenance: _Provenance) -> AnswerRevisionModel | None:
+        """Write the turn down as the answer's next revision. None when the
+        turn wrote nothing: the answer keeps the revision it had."""
+        body = turn.answer.strip()
+        if not body:
+            answer.status = "ready" if answer.revision else "failed"
+            await self._answers.touch(answer)
+            return None
+        rev = await self._answers.add_revision(
+            answer, body_md=body,
+            charts=charts_for(body, list(turn.charts.values()), earlier),
+            verdicts=turn.verdicts, gaps=turn.gaps,
+            grounding=grounding.check(body, turn.sources).as_dict(),
+            instruction=provenance.instruction, requested_by=provenance.requested_by,
+            requested_as=provenance.requested_as, model=provenance.model)
+        answer.summary = story_writer.abstract_of(body)
+        answer.status = "ready"
+        if answer.visibility == PUBLIC and answer.published_at is None:
+            answer.published_at = _now()
+        return rev
 
-    async def _after_turn(self, req: AskRequest, ask_id: str, turn: _Turn) -> list[str]:
-        """Check the figures, write the story, keep the record; the events
-        that tell the page so."""
-        answer = turn.answer
-        report = grounding.check(answer, turn.sources).as_dict()
-        charts = list(turn.charts.values())
-        story_id = None
-        if req.user_id and answer.strip() and charts:
-            story_id = await self._write_story(req.user_id, _Answered(
-                req.query, req.quote, answer, charts, report))
-        await self._repo.finish(
-            ask_id, status="answered" if answer.strip() else "failed", answer=answer,
-            verdicts=turn.verdicts, gaps=turn.gaps, grounding=report, charts=charts,
-            story_id=story_id)
-        await self._repo.commit()
+    @staticmethod
+    def _closing(answer: AnswerModel, turn: _Turn, rev: AnswerRevisionModel | None) -> list[str]:
         events = [sse("ask_verdicts", {"claims": turn.verdicts})] if turn.verdicts else []
-        events.append(sse("ask_grounding", report))
-        if story_id:
-            events.append(sse("ask_story", {"story_id": story_id, "path": f"/stories/{story_id}"}))
-        events.append(sse("ask_done", {"ask_id": ask_id, "answered": bool(answer.strip()),
-                                       "charts": charts, "gaps": turn.gaps}))
+        if rev is not None:
+            events.append(sse("ask_grounding", rev.grounding))
+        events.append(sse("ask_done", {
+            **_answer_event(answer), "answered": rev is not None,
+            "charts": rev.charts if rev is not None else [], "gaps": turn.gaps}))
         return events
 
-    async def _write_story(self, user_id: str, answered: "_Answered") -> str:
-        title = (answered.query.strip() or "Is this correct?")[:200]
-        story = await self._reports.create(user_id, title,
-                                           story_writer.abstract_of(answered.answer) or None)
-        document = story_writer.story_document(
-            answered.query, answered.answer, answered.charts, quote=answered.quote,
-            footnote=_footnote(answered.grounding))
-        await self._reports.save_document(user_id, story.id, document, None,
-                                          author_kind="assistant")
-        return story.id
+    # ── revising ──────────────────────────────────────────────
 
-    async def story_for(self, ask_id: str, user_id: str) -> str:
-        """The answer's story, written now if the turn did not write one."""
-        row = await self._repo.get(ask_id)
-        if row is None or row.user_id != user_id:
-            raise NotFound("No such answer")
-        if row.story_id:
-            return row.story_id
-        if not (row.answer or "").strip():
-            raise NotFound("This query has no answer to write down")
-        story_id = await self._write_story(user_id, _Answered(
-            row.query, row.quote, row.answer, list(row.charts or []), dict(row.grounding or {})))
-        row.story_id = story_id
-        await self._repo.commit()
-        return story_id
+    async def start_revision(self, answer_id: str, req: RevisionRequest) -> AnswerModel:
+        """Everything that can refuse a revision, before its stream starts.
 
-    async def get(self, ask_id: str, user_id: str) -> dict:
-        row = await self._repo.get(ask_id)
-        if row is None or row.user_id != user_id:
-            raise NotFound("No such answer")
-        return {"id": row.id, "query": row.query, "quote": row.quote,
-                "source_url": row.source_url, "route": row.route, "status": row.status,
-                "conversation_key": row.conversation_key, "answer": row.answer,
-                "verdicts": row.verdicts, "gaps": row.gaps, "grounding": row.grounding,
-                "charts": row.charts, "story_id": row.story_id,
-                "created_at": row.created_at.isoformat() if row.created_at else None}
+        Raises NotFound, PermissionDenied, Conflict (being written, or no
+        text yet), Refused (the feedback on a public answer did not pass the
+        check) or CheckUnavailable.
+        """
+        viewer = req.viewer
+        answer = await self._visible(answer_id, viewer)
+        if not rules.permissions(answer, viewer)["revise"]:
+            raise PermissionDenied("Only its owner or an administrator can ask for a new version.")
+        if self._busy(answer):
+            raise Conflict("This answer is being written. Try again when it is done.")
+        if answer.revision == 0:
+            raise Conflict("This answer has no text yet to revise.")
+        if not viewer.admin and answer.visibility in (PUBLIC, PENDING):
+            # The new version will be public too: the feedback is read first.
+            verdict = await self._check.check(answer.question, feedback=req.feedback)
+            if verdict.verdict != "ok":
+                raise Refused(verdict.reason, verdict.categories)
+        answer.status = "revising"
+        await self._answers.touch(answer)
+        await self._answers.commit()
+        return answer
+
+    async def revise(self, answer: AnswerModel, req: RevisionRequest) -> AsyncIterator[str]:
+        """The new version, streamed. Call start_revision first."""
+        viewer = req.viewer
+        previous = await self._answers.revision(answer.id, answer.revision)
+        earlier = list(previous.charts or []) if previous is not None else []
+        model_id = ask_model_for(req.model_preference, anonymous=False)
+        yield sse("ask_answer", _answer_event(answer))
+        yield sse("ask_started", {"answer_id": answer.id, "model": model_id, "revising": True})
+        turn = _Turn()
+        chat = ChatRequest(
+            user_id=viewer.user_id, conversation_key=f"answer:{answer.id}",
+            message=harness.compose_revision_message(
+                answer.question, answer.quote, previous.body_md if previous else "",
+                [c.get("name", "") for c in earlier], req.feedback),
+            context_block="", has_editor=False, credential=req.credential,
+            local_model_id=model_id, ask_route=answer.route, ask_revising=True)
+        async for line in self._stream(chat, turn):
+            yield line
+        rev = await self._keep(answer, turn, earlier, _Provenance(
+            req.feedback, viewer.user_id, "owner" if viewer.owns(answer) else "admin", model_id))
+        await self._answers.commit()
+        for event in self._closing(answer, turn, rev):
+            yield event
+
+    @staticmethod
+    def _busy(answer: AnswerModel) -> bool:
+        if answer.status not in ("answering", "revising"):
+            return False
+        updated = answer.updated_at or answer.created_at
+        if updated is not None and updated.tzinfo is None:
+            updated = updated.replace(tzinfo=timezone.utc)
+        return updated is None or _now() - updated < STALE_AFTER
+
+    # ── publishing and moderating ─────────────────────────────
+
+    async def publish(self, answer_id: str, viewer: Viewer) -> dict:
+        """The owner makes an answer public, once its question passes the
+        check. A question the check holds goes to an administrator."""
+        answer = await self._visible(answer_id, viewer)
+        if not rules.permissions(answer, viewer)["publish"]:
+            raise PermissionDenied("Only its owner can publish a private answer.")
+        if answer.revision == 0:
+            raise Conflict("This answer has no text yet to publish.")
+        verdict = await self._check.check(answer.question, answer.quote)
+        answer.check_verdict = verdict.verdict
+        answer.check_reason = verdict.reason
+        answer.check_categories = verdict.categories
+        if verdict.verdict == "block":
+            await self._answers.touch(answer)
+            await self._answers.commit()
+            raise Refused(verdict.reason, verdict.categories)
+        answer.visibility = PUBLIC if verdict.verdict == "ok" else PENDING
+        if answer.visibility == PUBLIC:
+            answer.published_at = _now()
+        await self._answers.touch(answer)
+        await self._answers.commit()
+        return await self.get(answer_id, viewer)
+
+    async def unpublish(self, answer_id: str, viewer: Viewer) -> dict:
+        answer = await self._visible(answer_id, viewer)
+        if not rules.permissions(answer, viewer)["unpublish"]:
+            raise PermissionDenied("Only its owner can make an answer private again.")
+        answer.visibility = PRIVATE
+        answer.published_at = None
+        await self._answers.touch(answer)
+        await self._answers.commit()
+        return await self.get(answer_id, viewer)
+
+    async def remove(self, answer_id: str, viewer: Viewer, reason: str) -> dict:
+        """An administrator takes an answer out of public view."""
+        answer = await self._visible(answer_id, viewer)
+        if not rules.permissions(answer, viewer)["remove"]:
+            raise PermissionDenied("Only an administrator can remove an answer.")
+        answer.visibility = REMOVED
+        answer.removed_reason = reason.strip()
+        answer.removed_by = viewer.user_id
+        await self._answers.touch(answer)
+        await self._answers.commit()
+        return await self.get(answer_id, viewer)
+
+    async def restore(self, answer_id: str, viewer: Viewer) -> dict:
+        """An administrator makes a held or removed answer public."""
+        answer = await self._visible(answer_id, viewer)
+        if not rules.permissions(answer, viewer)["restore"]:
+            raise PermissionDenied("Only an administrator can publish a held or removed answer.")
+        answer.visibility = PUBLIC
+        answer.removed_reason = ""
+        answer.removed_by = None
+        answer.published_at = answer.published_at or _now()
+        await self._answers.touch(answer)
+        await self._answers.commit()
+        return await self.get(answer_id, viewer)
+
+    async def delete(self, answer_id: str, viewer: Viewer) -> None:
+        answer = await self._visible(answer_id, viewer)
+        if not rules.permissions(answer, viewer)["delete"]:
+            raise PermissionDenied("Only its owner or an administrator can delete an answer.")
+        await self._answers.delete(answer.id)
+        await self._answers.commit()
+
+    # ── reading ───────────────────────────────────────────────
+
+    async def _visible(self, answer_id: str, viewer: Viewer) -> AnswerModel:
+        """The answer, or NotFound — also for one this viewer may not see, so
+        a private answer's address does not even confirm that it exists."""
+        answer = await self._answers.get(answer_id)
+        if answer is None or not rules.can_view(answer, viewer):
+            raise NotFound(_NO_ANSWER)
+        return answer
+
+    async def get(self, answer_id: str, viewer: Viewer, revision: int | None = None) -> dict:
+        answer = await self._visible(answer_id, viewer)
+        history = await self._answers.revisions(answer.id)
+        wanted = revision if revision is not None else answer.revision
+        current = next((r for r in history if r.n == wanted), None)
+        if revision is not None and current is None:
+            raise NotFound("No such revision")
+        view = rules.full_view(answer, viewer, current, history)
+        view["shown_revision"] = current.n if current is not None else 0
+        return view
+
+    async def mine(self, user_id: str, limit: int = 50,
+                   before: datetime | None = None) -> list[dict]:
+        return [rules.summary_view(a) for a in await self._answers.owned(user_id, limit, before)]
+
+    async def public(self, limit: int = 50, before: datetime | None = None) -> list[dict]:
+        return [rules.summary_view(a)
+                for a in await self._answers.with_visibility(PUBLIC, limit, before)]
+
+    async def held(self, viewer: Viewer, limit: int = 50) -> list[dict]:
+        """Answers waiting for an administrator: what the check held."""
+        if not viewer.admin:
+            raise PermissionDenied("Only an administrator can see held answers.")
+        return [rules.summary_view(a)
+                for a in await self._answers.with_visibility(PENDING, limit)]
