@@ -1118,15 +1118,6 @@ class ToolRuntime:
         _record_call(traced, call_id, name, args, capped, started, len(raw))
         return capped, len(raw)
 
-    # A search-bar answer's record of its verdicts or of a data gap: validated
-    # and echoed, no request made. The ask service reads them back off the
-    # turn's tool results (src/ask/service.py).
-    async def _record_verdicts(self, _client: httpx.AsyncClient, args: dict) -> str:
-        return harness.answer(harness.RECORD_VERDICTS, args)
-
-    async def _log_gap(self, _client: httpx.AsyncClient, args: dict) -> str:
-        return harness.answer(harness.LOG_GAP, args)
-
     async def _search_entities(self, client: httpx.AsyncClient, args: dict) -> str:
         """Find entities by name, through the hybrid search store.
 
@@ -1193,11 +1184,7 @@ class ToolRuntime:
                         "to": args.get("to_id", ""),
                     },
                 )
-            elif (name == probe_tools.PROBE_TOOL_NAME
-                  or name == calc_tools.CALC_TOOL_NAME
-                  or name == "mcp__gmr__propose_edit"
-                  or name in doc_tools.FIELD_PROPOSALS
-                  or name == "mcp__gmr__insert_widget"):
+            elif name in _LOCAL_TOOLS or name in doc_tools.FIELD_PROPOSALS:
                 # Locally-answered tools, one delegating return: the probe
                 # passes through the guarded proxies (its result rides the
                 # shared budget cap like any other), and proposals are
@@ -1228,6 +1215,11 @@ class ToolRuntime:
             return await probe_tools.execute(client, self._gmr_api_url, args)
         if name == calc_tools.CALC_TOOL_NAME:
             return calc_tools.execute(args)
+        if name in harness.ASK_TOOLS:
+            # A search-bar answer's record of its verdicts or of a data gap:
+            # validated and echoed. The ask service reads them back off the
+            # turn's tool results (src/ask/service.py).
+            return harness.answer(name, args)
         return await self._propose(client, name, args)
 
     async def _propose(
@@ -1600,9 +1592,14 @@ def from_env() -> "ToolRuntime":
 #: Tools answered by composing several calls, rather than by proxying one
 #: endpoint. Keyed here so `execute_tool`'s chain has one shape and one
 #: return for all of them.
+#: Tools answered here rather than by a fontem-api GET (see `_local_tool`),
+#: besides the field proposals, which doc_tools names.
+_LOCAL_TOOLS = frozenset({
+    probe_tools.PROBE_TOOL_NAME, calc_tools.CALC_TOOL_NAME,
+    "mcp__gmr__propose_edit", "mcp__gmr__insert_widget",
+}) | harness.ASK_TOOLS
+
 _COMPOSED_TOOLS = {
     "mcp__gmr__search_entities": "_search_entities",
     "mcp__gmr__investigate_entity": "_investigate_from_args",
-    harness.RECORD_VERDICTS: "_record_verdicts",
-    harness.LOG_GAP: "_log_gap",
 }

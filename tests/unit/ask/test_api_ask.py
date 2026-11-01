@@ -6,12 +6,12 @@ import asyncio
 import pytest
 
 from src.api.rate_limit import limiter
-from src.ask.repository import InMemoryAskRepository
 from src.ask.routing import AskRouter, Route, RouteDecision
 from src.assistant.context import TurnLimits
 from src.assistant.repository import InMemoryAssistRepository
 from src.assistant.service import AssistantService
 from tests.conftest import make_headers, seed_user
+from tests.ask_fakes import InMemoryAskRepository
 
 
 class _Proxy:

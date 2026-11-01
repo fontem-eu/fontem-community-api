@@ -18,19 +18,15 @@ import re
 
 from src.assistant.doc_edit import MARKER_RE
 
-_HEADING = re.compile(r"^(#{1,6})\s+(.*)$")
-_BULLET = re.compile(r"^\s*[-*+]\s+(.*)$")
-_ORDERED = re.compile(r"^\s*\d+[.)]\s+(.*)$")
-_QUOTE = re.compile(r"^\s*>\s?(.*)$")
-_RULE = re.compile(r"^\s*(?:-{3,}|\*{3,}|_{3,})\s*$")
-_TABLE_ROW = re.compile(r"^\s*\|(.*)\|\s*$")
-_TABLE_RULE = re.compile(r"^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$")
+_ORDERED_MARK = re.compile(r"\d{1,4}[.)] ")
+# Negated classes rather than lazy matches: each mark's body cannot contain
+# its own delimiter, so no input makes the engine backtrack across it.
 _INLINE = re.compile(
-    r"(\*\*(?P<bold>.+?)\*\*)"
+    r"(\*\*(?P<bold>[^*]+)\*\*)"
     r"|(`(?P<code>[^`]+)`)"
     r"|(\[(?P<label>[^\]]+)\]\((?P<href>[^)\s]+)\))"
-    r"|((?<![\w*])\*(?P<em>[^*\s][^*]*?)\*(?![\w*]))"
-    r"|((?<![\w_])_(?P<em2>[^_\s][^_]*?)_(?![\w_]))")
+    r"|((?<![\w*])\*(?P<em>[^*\s][^*]*)\*(?![\w*]))"
+    r"|((?<![\w_])_(?P<em2>[^_\s][^_]*)_(?![\w_]))")
 _SAFE_HREF = re.compile(r"^(https?://|mailto:|/(?!/))", re.IGNORECASE)
 
 
@@ -59,6 +55,51 @@ def widget(recipe: dict) -> dict:
     return {"type": "widget", "attrs": {
         "widget_type": "pipeline", "schema_version": 1, "title": recipe["name"],
         "data_params": recipe["data_params"], "ui_params": recipe["ui_params"]}}
+
+
+# ── What a line of markdown is ─────────────────────────────────
+# Plain string checks rather than regular expressions: answers are model
+# output of any length, and a pattern with nested or adjacent quantifiers
+# can be made to backtrack for a long time on a line built to do it.
+
+def _heading(line: str) -> tuple[int, str] | None:
+    """(level, text) of an ATX heading, or None."""
+    s = line.strip()
+    level = len(s) - len(s.lstrip("#"))
+    if 1 <= level <= 6 and s[level:level + 1] == " ":
+        return level, s[level:].strip()
+    return None
+
+
+def _bullet(line: str) -> str | None:
+    s = line.lstrip()
+    return s[2:].strip() if s[:2] in ("- ", "* ", "+ ") else None
+
+
+def _ordered(line: str) -> str | None:
+    s = line.lstrip()
+    mark = _ORDERED_MARK.match(s)
+    return s[mark.end():].strip() if mark else None
+
+
+def _quote(line: str) -> str | None:
+    s = line.lstrip()
+    return s[1:].strip() if s.startswith(">") else None
+
+
+def _is_rule(line: str) -> bool:
+    s = line.strip()
+    return len(s) >= 3 and len(set(s)) == 1 and s[0] in "-*_"
+
+
+def _is_table_row(line: str) -> bool:
+    s = line.strip()
+    return len(s) > 1 and s.startswith("|") and s.endswith("|")
+
+
+def _is_table_rule(line: str) -> bool:
+    s = line.strip()
+    return bool(s) and "--" in s and set(s) <= set("|:- ")
 
 
 def _text(value: str, marks: list[dict] | None = None) -> dict:
@@ -100,7 +141,7 @@ def _paragraph(text: str) -> dict:
 
 
 def _cells(row: str) -> list[str]:
-    return [c.strip() for c in _TABLE_ROW.match(row).group(1).split("|")]
+    return [c.strip() for c in row.strip()[1:-1].split("|")]
 
 
 def _table(rows: list[str]) -> dict:
@@ -208,48 +249,47 @@ class _Reader:
         return self._emit(block, advance=end + 1 - self.i)
 
     def _read_heading(self) -> bool:
-        heading = _HEADING.match(self._line.strip())
+        heading = _heading(self._line)
         if not heading:
             return False
-        level = 2 if len(heading.group(1)) <= 2 else 3
+        level = 2 if heading[0] <= 2 else 3
         return self._emit({"type": "heading", "attrs": {"level": level},
-                           "content": inline(heading.group(2).strip())})
+                           "content": inline(heading[1])})
 
     def _read_rule(self) -> bool:
-        return self._emit({"type": "horizontalRule"}) if _RULE.match(self._line) else False
+        return self._emit({"type": "horizontalRule"}) if _is_rule(self._line) else False
 
     def _read_table(self) -> bool:
-        if not (_TABLE_ROW.match(self._line.strip()) and self.i + 1 < len(self.lines)
-                and _TABLE_RULE.match(self.lines[self.i + 1].strip())):
+        if not (_is_table_row(self._line) and self.i + 1 < len(self.lines)
+                and _is_table_rule(self.lines[self.i + 1])):
             return False
         end = self.i + 2
-        while end < len(self.lines) and _TABLE_ROW.match(self.lines[end].strip()):
+        while end < len(self.lines) and _is_table_row(self.lines[end]):
             end += 1
         rows = [line.strip() for line in self.lines[self.i:end]]
         return self._emit(_table(rows), advance=end - self.i)
 
     def _read_quote(self) -> bool:
-        if not _QUOTE.match(self._line):
+        if _quote(self._line) is None:
             return False
         end = self.i
-        while end < len(self.lines) and _QUOTE.match(self.lines[end]):
+        while end < len(self.lines) and _quote(self.lines[end]) is not None:
             end += 1
-        text = " ".join(_QUOTE.match(line).group(1) for line in self.lines[self.i:end])
+        text = " ".join(_quote(line) for line in self.lines[self.i:end])
         return self._emit({"type": "blockquote", "content": [_paragraph(text.strip())]},
                           advance=end - self.i)
 
     def _read_list(self) -> bool:
-        if _BULLET.match(self._line):
-            pattern, kind = _BULLET, "bulletList"
-        elif _ORDERED.match(self._line):
-            pattern, kind = _ORDERED, "orderedList"
+        if _bullet(self._line) is not None:
+            item, kind = _bullet, "bulletList"
+        elif _ordered(self._line) is not None:
+            item, kind = _ordered, "orderedList"
         else:
             return False
         end = self.i
-        while end < len(self.lines) and pattern.match(self.lines[end]):
+        while end < len(self.lines) and item(self.lines[end]) is not None:
             end += 1
-        items = [{"type": "listItem",
-                  "content": [_paragraph(pattern.match(line).group(1).strip())]}
+        items = [{"type": "listItem", "content": [_paragraph(item(line))]}
                  for line in self.lines[self.i:end]]
         return self._emit({"type": kind, "content": items}, advance=end - self.i)
 
@@ -278,7 +318,7 @@ def abstract_of(answer: str, limit: int = 300) -> str:
     for block in re.split(r"\n\s*\n", answer):
         text = block.strip()
         if (not text or text.startswith(("#", "|", ">", "[[", "```"))
-                or _BULLET.match(text) or _ORDERED.match(text) or _RULE.match(text)):
+                or _bullet(text) is not None or _ordered(text) is not None or _is_rule(text)):
             continue
         plain = re.sub(r"\*\*|`|\[([^\]]+)\]\([^)]*\)", r"\1", text).replace("\n", " ")
         return plain if len(plain) <= limit else plain[:limit - 1].rsplit(" ", 1)[0] + "…"

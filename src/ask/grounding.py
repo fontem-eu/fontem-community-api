@@ -98,6 +98,25 @@ def _readings(digits: str) -> list[tuple[float, float]]:
     return out
 
 
+def _figure(match: re.Match) -> Figure | None:
+    """One matched number as a figure worth checking, or None."""
+    digits, unit = match.group(1), (match.group(2) or "").lower()
+    readings = _readings(digits)
+    if not readings:
+        return None
+    first = readings[0][0]
+    if not unit:
+        # A year is written bare; "1,904" with a separator is a count. And a
+        # bare number under ten counts things in the prose ("three claims").
+        if (digits.isdigit() and 1900 <= first <= 2100) or first < 10:
+            return None
+    scale = _SCALES.get(unit, 1.0)
+    return Figure(raw=match.group(0).strip(),
+                  values=tuple(v * scale for v, _ in readings),
+                  tolerance=max(t for _, t in readings) * scale,
+                  percent=unit == "%")
+
+
 def figures(answer: str) -> list[Figure]:
     """The figures in an answer worth checking.
 
@@ -106,26 +125,7 @@ def figures(answer: str) -> list[Figure]:
     dates, links, code and chart markers.
     """
     prose = _NOT_PROSE.sub(" ", answer)
-    out: list[Figure] = []
-    for match in _FIGURE.finditer(prose):
-        digits, unit = match.group(1), (match.group(2) or "").lower()
-        readings = _readings(digits)
-        if not readings:
-            continue
-        scale = _SCALES.get(unit, 1.0)
-        percent = unit == "%"
-        plain = not unit
-        first = readings[0][0]
-        # A year is written bare; "1,904" with a separator is a count.
-        if plain and digits.isdigit() and 1900 <= first <= 2100:
-            continue
-        if plain and first < 10:
-            continue
-        out.append(Figure(raw=match.group(0).strip(),
-                          values=tuple(v * scale for v, _ in readings),
-                          tolerance=max(t for _, t in readings) * scale,
-                          percent=percent))
-    return out
+    return [f for f in (_figure(m) for m in _FIGURE.finditer(prose)) if f is not None]
 
 
 def data_numbers(sources: list[str]) -> list[float]:

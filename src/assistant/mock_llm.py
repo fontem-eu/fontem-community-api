@@ -472,6 +472,8 @@ ASK_PLOT_QUERY = "RETURN 'e2e' AS label, 1234 AS value"
 #: A figure the answer states and a calculate result carries, so the
 #: grounding check has one figure to trace.
 ASK_FIGURE = "1,234"
+#: How a tool result says it failed.
+_FAILED = '"error"'
 
 
 def _results_by_tool(messages: list[dict]) -> dict[str, str]:
@@ -517,7 +519,7 @@ def _ask_research_step(messages: list[dict]) -> dict:
     for tool, args in plan:
         if tool not in done:
             return {"tool": tool, "args": args}
-        if '"error"' in done[tool] or (tool == CREATE_PROJECT and not project):
+        if _FAILED in done[tool] or (tool == CREATE_PROJECT and not project):
             return {"text": f"MOCK-FAIL: {tool} failed. " + done[tool][:200]}
     return {"text": _ask_text(gap=True) + f"\n[[chart: {ASK_PLOT_NAME}]]\n"}
 
@@ -537,7 +539,7 @@ def _ask_check_step(messages: list[dict]) -> dict:
         return {"tool": RECORD_VERDICTS, "args": {"claims": [{
             "claim": "Mock claim", "verdict": "cant_check",
             "summary": "Mock: Dargle does not hold this data."}]}}
-    if '"error"' in done[RECORD_VERDICTS]:
+    if _FAILED in done[RECORD_VERDICTS]:
         return {"text": "MOCK-FAIL: ask_record_verdicts errored. " + done[RECORD_VERDICTS][:200]}
     return {"text": "MOCK-OK: can't check.\n\n## Mock claim\n\nDargle does not hold this data.\n"}
 

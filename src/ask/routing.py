@@ -22,7 +22,6 @@ wrong route costs a button press ("Ask Dargle instead", "Just show results").
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 import math
 import os
@@ -326,7 +325,7 @@ class AskRouter:
         if self._model is not None:
             try:
                 decided = await self._model.decide(query)
-            except (httpx.HTTPError, KeyError, ValueError, IndexError, json.JSONDecodeError) as exc:
+            except (httpx.HTTPError, KeyError, ValueError, IndexError) as exc:
                 logger.warning("ask routing: model unavailable: %s", exc)
                 decided = None
             if decided is not None:

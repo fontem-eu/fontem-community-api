@@ -105,24 +105,11 @@ async def stream_answer(
         decision = await service.route(body.query, body.quote)
 
     user_id = user.id if user else None
-    credential = None
-    preference = None
+    credential, preference = None, None
     if decision.route in ANSWERED:
-        # Spent only when an answer is attempted: a lookup costs nothing.
-        if not ask_allowed(request, user_id):
-            left = ask_allowance(request, user_id)
-            raise HTTPException(status_code=429, detail={
-                "reason": "ask_allowance",
-                "message": ("You have used today's free answers. Sign in for more."
-                            if user is None else "Too many answers in a short time."),
-                "reset_at": left.get("reset_at"),
-            })
+        _spend_allowance(request, user_id)
         if user is not None:
-            try:
-                credential = await credentials.get_secret_for_turn(user.id)
-            except CredentialEncryptionUnavailable:
-                credential = None
-            preference = await model_prefs.get(user.id)
+            credential, preference = await _turn_settings(user.id, credentials, model_prefs)
 
     req = AskRequest(query=body.query, quote=body.quote, source_url=body.source_url,
                      user_id=user_id, credential=credential, model_preference=preference)
@@ -133,6 +120,30 @@ async def stream_answer(
         yield "event: done\ndata: {}\n\n"
 
     return StreamingResponse(generator(), media_type="text/event-stream", headers=_SSE_HEADERS)
+
+
+def _spend_allowance(request: Request, user_id: str | None) -> None:
+    """Spend one answer, or refuse with 429. Only an answer spends: a lookup
+    costs nothing."""
+    if ask_allowed(request, user_id):
+        return
+    left = ask_allowance(request, user_id)
+    raise HTTPException(status_code=429, detail={
+        "reason": "ask_allowance",
+        "message": ("You have used today's free answers. Sign in for more."
+                    if user_id is None else "Too many answers in a short time."),
+        "reset_at": left.get("reset_at"),
+    })
+
+
+async def _turn_settings(user_id: str, credentials: CredentialRepository,
+                         model_prefs: ModelPreferenceRepository):
+    """The caller's own key and model preference, resolved as for a chat turn."""
+    try:
+        credential = await credentials.get_secret_for_turn(user_id)
+    except CredentialEncryptionUnavailable:
+        credential = None
+    return credential, await model_prefs.get(user_id)
 
 
 @router.get("/{ask_id}", responses=RESOURCE_RESPONSES)

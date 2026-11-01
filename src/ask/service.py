@@ -93,14 +93,17 @@ class _Turn:
             self._tool_result(data)
 
     def _tool_result(self, data: dict) -> None:
-        tool, args, result = data.get("tool"), data.get("args") or {}, data.get("result") or ""
+        result = data.get("result") or ""
         self.sources.append(str(result))
         try:
             parsed = json.loads(result) if isinstance(result, str) else result
         except ValueError:
             parsed = None
-        if not isinstance(parsed, dict) or parsed.get("error"):
-            return
+        if isinstance(parsed, dict) and not parsed.get("error"):
+            self._recorded(data.get("tool"), data.get("args") or {}, parsed)
+
+    def _recorded(self, tool: str, args: dict, parsed: dict) -> None:
+        """What a successful tool call adds to the answer's record."""
         if tool == harness.RECORD_VERDICTS:
             self.verdicts = [c for c in args.get("claims") or [] if isinstance(c, dict)]
         elif tool == harness.LOG_GAP:

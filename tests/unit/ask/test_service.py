@@ -8,12 +8,12 @@ from types import SimpleNamespace
 import pytest
 
 from src.ask import harness
-from src.ask.repository import InMemoryAskRepository
 from src.ask.routing import AskRouter, Route, RouteDecision
 from src.ask.service import AskRequest, AskService, ask_model_for
 from src.assistant import mock_llm
 from src.assistant.tool_runtime import _sse as sse
 from src.services.exceptions import NotFound
+from tests.ask_fakes import InMemoryAskRepository
 
 PLOT = {"id": "plot-1", "name": "Contracts by year",
         "spec": {"sources": [{"name": "s1", "lang": "cypher", "query": "RETURN 1 AS v"}],

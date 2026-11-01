@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from dishka import Provider, Scope, provide, make_async_container
 
-from src.ask.repository import InMemoryAskRepository
+from tests.ask_fakes import InMemoryAskRepository
 from src.ask.routing import AskRouter
 from src.ask.service import AskService
 
