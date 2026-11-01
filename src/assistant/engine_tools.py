@@ -27,6 +27,8 @@ from src.assistant import (
     schema_context,
     studio_tools,
 )
+from src.ask import harness
+from src.ask.routing import Route
 
 
 def _builtin_tools() -> list[dict]:
@@ -167,11 +169,45 @@ async def tool_specs_for(client, gmr_api_url: str, payload: dict) -> list[dict]:
         return []
     anonymous = bool(payload.get("anonymous"))
     gen_tools = await generated_tools.fetch_tools(client, gmr_api_url)
+    if payload.get("ask_mode"):
+        return ask_tool_specs(gen_tools, payload["ask_mode"], anonymous=anonymous)
     return turn_tool_specs(
         gen_tools, bool(payload.get("has_editor")),
         (payload.get("nav") or {}).get("routes") or [],
         anonymous=anonymous, compact=compact_for(payload),
         studio_editor=bool(studio_editor_for(payload, anonymous=anonymous)))
+
+
+def ask_tool_specs(gen_tools: list[dict], route: str, *, anonymous: bool) -> list[dict]:
+    """The tools a search-bar answer is offered (src/ask/harness.py).
+
+    The read-only data tools, the ask tools for its route, fontem-api's own
+    docs and schema, and, for a signed-in user, the Studio, so the answer can
+    make its chart. Never the document tools: no article is open. Nor
+    navigate: moving the page would take the reader away from the answer they
+    are waiting for.
+    """
+    builtins = [t for t in _builtin_tools()
+                if t["function"]["name"] in harness.DATA_TOOLS]
+    specs = builtins + list(harness.tools_for(Route(route)))
+    if not anonymous:
+        specs += list(studio_tools.STUDIO_TOOLS)
+    docs = [t for t in gen_tools
+            if t["function"]["name"] in harness.GENERATED_TOOLS]
+    return specs + docs
+
+
+def allowed_tools_for(payload: dict) -> frozenset | None:
+    """The dispatch-time allowlist for a turn, None for no restriction.
+
+    The second gate behind the offered surface, for the callers that have
+    no account: the wayfinder may navigate, a signed-out search-bar answer
+    may read the data and record what it found. Both engines ask this one
+    question when they build the turn's tool context.
+    """
+    if not payload.get("anonymous"):
+        return None
+    return harness.ANONYMOUS_ALLOWED if payload.get("ask_mode") else ANONYMOUS_TOOLS
 
 
 def compact_for(payload: dict) -> bool:

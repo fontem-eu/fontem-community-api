@@ -1621,3 +1621,46 @@ class NotificationModel(Base):
         TIMESTAMP(timezone=True), nullable=False, default=_utcnow,
     )
     read_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
+
+
+class AskQueryModel(Base):
+    """One query answered from the search bar. See src/ask/service.py.
+
+    Kept for three readers: the asker (an answer can still be turned into a
+    story after the page is gone), the routing evaluation (what each layer
+    decided, which queries it got wrong), and the data-gap log (what answers
+    needed that Dargle does not hold). A signed-out visitor's query is kept
+    without anything that identifies them: no user, no address.
+    """
+
+    __tablename__ = "ask_queries"
+    __table_args__ = (
+        Index("ix_ask_queries_user_created", "user_id", "created_at"),
+        Index("ix_ask_queries_created", "created_at"),
+    )
+
+    id: Mapped[str] = mapped_column(UUID(as_uuid=False), primary_key=True, default=_new_uuid)
+    user_id: Mapped[str | None] = mapped_column(
+        UUID(as_uuid=False), ForeignKey("users.id", ondelete="CASCADE"), nullable=True,
+    )
+    query: Mapped[str] = mapped_column(Text, nullable=False)
+    quote: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    source_url: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    route: Mapped[str] = mapped_column(Text, nullable=False)
+    route_layer: Mapped[str] = mapped_column(Text, nullable=False)
+    route_confidence: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    status: Mapped[str] = mapped_column(Text, nullable=False, default="routed")
+    conversation_key: Mapped[str | None] = mapped_column(Text, nullable=True)
+    model: Mapped[str | None] = mapped_column(Text, nullable=True)
+    answer: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    verdicts: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+    gaps: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+    grounding: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    charts: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+    story_id: Mapped[str | None] = mapped_column(
+        UUID(as_uuid=False), ForeignKey("reports.id", ondelete="SET NULL"), nullable=True,
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True), nullable=False, default=_utcnow,
+    )
+    finished_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)

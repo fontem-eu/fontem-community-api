@@ -55,6 +55,7 @@ from src.assistant.entities import (
     _build_summary, _capture_names, compact_wikidata, entity_name,
     slim_contract, slim_graph, slim_props,
 )
+from src.ask import harness
 from src.services import audit_context, studio_validation
 
 
@@ -233,6 +234,8 @@ _TOOL_LABELS = {
     "mcp__gmr__studio_propose_query": "Proposing a query",
     "mcp__gmr__query_graph": "Probing the data store",
     "mcp__gmr__calculate": "Calculating",
+    "mcp__gmr__ask_record_verdicts": "Recording the verdicts",
+    "mcp__gmr__ask_log_gap": "Noting missing data",
     # Legacy tools — still implemented for old conversations, but no
     # longer advertised in _TOOLS.
     "mcp__gmr__get_company": "Looking up company",
@@ -1115,6 +1118,15 @@ class ToolRuntime:
         _record_call(traced, call_id, name, args, capped, started, len(raw))
         return capped, len(raw)
 
+    # A search-bar answer's record of its verdicts or of a data gap: validated
+    # and echoed, no request made. The ask service reads them back off the
+    # turn's tool results (src/ask/service.py).
+    async def _record_verdicts(self, _client: httpx.AsyncClient, args: dict) -> str:
+        return harness.answer(harness.RECORD_VERDICTS, args)
+
+    async def _log_gap(self, _client: httpx.AsyncClient, args: dict) -> str:
+        return harness.answer(harness.LOG_GAP, args)
+
     async def _search_entities(self, client: httpx.AsyncClient, args: dict) -> str:
         """Find entities by name, through the hybrid search store.
 
@@ -1591,4 +1603,6 @@ def from_env() -> "ToolRuntime":
 _COMPOSED_TOOLS = {
     "mcp__gmr__search_entities": "_search_entities",
     "mcp__gmr__investigate_entity": "_investigate_from_args",
+    harness.RECORD_VERDICTS: "_record_verdicts",
+    harness.LOG_GAP: "_log_gap",
 }

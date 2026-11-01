@@ -155,6 +155,22 @@ spec:
             # client behind one address, never trips a limit.
             - name: RATE_LIMIT_MULTIPLIER
               value: {{ .Values.rateLimitMultiplier | default "1" | quote }}
+            # Ask Dargle (src/ask): which model answers search-bar questions,
+            # for signed-in users and for visitors, and how many a visitor
+            # gets a day. Empty means the code's defaults (MiniMax, 3/day);
+            # testing and staging point the visitor model at the scripted one
+            # so the e2e gate can follow a signed-out answer.
+            - name: ASK_MODEL_ID
+              value: {{ .Values.ask.modelId | default "" | quote }}
+            - name: ASK_ANON_MODEL_ID
+              value: {{ .Values.ask.anonModelId | default "" | quote }}
+            - name: ASK_ANON_LIMIT
+              value: {{ .Values.ask.anonLimit | default "" | quote }}
+            # The router's optional small-model layer; empty leaves it off.
+            - name: ASK_ROUTER_LLM_URL
+              value: {{ .Values.ask.routerLlmUrl | default "" | quote }}
+            - name: LINGUISTICS_URL
+              value: {{ .Values.ask.linguisticsUrl | default "" | quote }}
             # The e2e mailbox (src/api/routers/mock_mail.py): testing and
             # staging send to a Brevo-shaped stand-in on their own
             # community-api so the suite can follow the links in the mail.

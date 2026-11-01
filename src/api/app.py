@@ -19,7 +19,7 @@ from src.api.di import make_container
 from src.services.activity_service import ActivityService
 from src.api.rate_limit import limiter
 from src.api.routers import (
-    achievements, activity, admin_users, auth, briefings, data_projects, discussions, dossiers,
+    achievements, activity, admin_users, ask, auth, briefings, data_projects, discussions, dossiers,
     feed_catalogue, flowers, groups, investigations, issues, live, moderation, notifications,
     reports, sharing, sitemap, tags, users, visualizations,
 )
@@ -214,6 +214,7 @@ def _include_routers(application: FastAPI) -> None:
     """Mount every router. Order is behaviour: Starlette serves the first
     route that matches, so a later mount never shadows an earlier one."""
     application.include_router(assistant_router.router)
+    application.include_router(ask.router)
     _mount_mocks(application)
     application.include_router(auth.router)
     # Data stories — canonical path. The /reports alias below keeps

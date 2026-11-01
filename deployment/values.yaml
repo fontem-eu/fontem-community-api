@@ -37,3 +37,13 @@ testDataSweep:
 # staging point llmUrl at the scripted moderator (/mock-llm/moderation).
 moderation:
   enabled: false
+
+# Ask Dargle: the search bar's answers (src/ask). Empty values keep the
+# code's defaults; see the env block in templates/deployment.yaml.
+ask:
+  modelId: ""
+  anonModelId: ""
+  anonLimit: ""
+  routerLlmUrl: ""
+  linguisticsUrl: ""
+

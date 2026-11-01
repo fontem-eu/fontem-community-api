@@ -54,7 +54,7 @@ from src.assistant import (
     tool_budget,
     tool_trace,
 )
-from src.assistant.engine_tools import ANONYMOUS_TOOLS
+from src.assistant.engine_tools import allowed_tools_for
 from src.assistant.tool_runtime import (
     _DEFAULT_GMR_API,
     _sse,
@@ -312,7 +312,7 @@ class LangGraphProxyClient:
                     traced, None if anonymous else payload.get("studio_ops"),
                     pending_nav, name_cache,
                     ctx=tool_runtime.ToolTurnContext(
-                        allowed=ANONYMOUS_TOOLS if anonymous else None,
+                        allowed=allowed_tools_for(payload),
                         doc=None if anonymous else payload.get("doc_ops"),
                         turn_lock=payload.get("turn_lock"),
                         studio_editor=studio_editor,

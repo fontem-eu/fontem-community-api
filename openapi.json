@@ -100,6 +100,64 @@
     "title": "AppealRequest",
     "type": "object"
    },
+   "AskRouteBody": {
+    "properties": {
+     "query": {
+      "maxLength": 1000,
+      "minLength": 1,
+      "title": "Query",
+      "type": "string"
+     },
+     "quote": {
+      "default": "",
+      "maxLength": 4000,
+      "title": "Quote",
+      "type": "string"
+     }
+    },
+    "required": [
+     "query"
+    ],
+    "title": "AskRouteBody",
+    "type": "object"
+   },
+   "AskStreamBody": {
+    "properties": {
+     "query": {
+      "maxLength": 1000,
+      "minLength": 1,
+      "title": "Query",
+      "type": "string"
+     },
+     "quote": {
+      "default": "",
+      "maxLength": 4000,
+      "title": "Quote",
+      "type": "string"
+     },
+     "route": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/Route"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "source_url": {
+      "default": "",
+      "maxLength": 2000,
+      "title": "Source Url",
+      "type": "string"
+     }
+    },
+    "required": [
+     "query"
+    ],
+    "title": "AskStreamBody",
+    "type": "object"
+   },
    "AssistChatBody": {
     "description": "Request body for POST /assist/chat/stream.\n\n``conversation_key`` is an opaque caller-chosen identifier. For the\nreport editor it's ``report:<uuid>``. The assistant doesn't look\ninside it.\n\n``context_block`` is a pre-rendered string the caller wants to put\nin the assistant's field of view for this turn. The assistant will\ntruncate it to fit its own budget before sending to the LLM.",
     "properties": {
@@ -1774,6 +1832,17 @@
     ],
     "title": "ReviewCommentRequest",
     "type": "object"
+   },
+   "Route": {
+    "description": "What kind of answer a query gets.",
+    "enum": [
+     "lookup",
+     "research",
+     "fact_check",
+     "out_of_scope"
+    ],
+    "title": "Route",
+    "type": "string"
    },
    "SaveDocumentRequest": {
     "description": "Save the full TipTap JSON document (v2 format).\n\n``base_revision`` is the revision the editor loaded. It is what lets\nthe server tell a fresh save from one built on a stale buffer; a save\nthat does not name its baseline is refused rather than guessed at.\n``version`` is the document FORMAT, which is a different thing\nentirely and has been mistaken for a concurrency token before.",
@@ -4221,6 +4290,357 @@
     "summary": "List Users",
     "tags": [
      "admin"
+    ]
+   }
+  },
+  "/ask/allowance": {
+   "get": {
+    "description": "What is left of the caller's answers for the current window.",
+    "operationId": "allowance_ask_allowance_get",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "lang",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "pattern": "^[a-z]{2}$",
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Lang"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "additionalProperties": true,
+         "title": "Response Allowance Ask Allowance Get",
+         "type": "object"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Allowance",
+    "tags": [
+     "ask"
+    ]
+   }
+  },
+  "/ask/route": {
+   "post": {
+    "description": "Which kind of answer this query gets. Runs no model.",
+    "operationId": "route_query_ask_route_post",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "lang",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "pattern": "^[a-z]{2}$",
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Lang"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/AskRouteBody"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "additionalProperties": true,
+         "title": "Response Route Query Ask Route Post",
+         "type": "object"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     },
+     "429": {
+      "description": "Too many queries from this address."
+     }
+    },
+    "summary": "Route Query",
+    "tags": [
+     "ask"
+    ]
+   }
+  },
+  "/ask/stream": {
+   "post": {
+    "description": "Route the query and, for a question or a claim, answer it.",
+    "operationId": "stream_answer_ask_stream_post",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "lang",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "pattern": "^[a-z]{2}$",
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Lang"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/AskStreamBody"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "text/event-stream": {}
+      },
+      "description": "Server-sent event stream of the answer."
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     },
+     "429": {
+      "description": "The caller's allowance of answers is spent."
+     }
+    },
+    "summary": "Stream Answer",
+    "tags": [
+     "ask"
+    ]
+   }
+  },
+  "/ask/{ask_id}": {
+   "get": {
+    "description": "One of the caller's answers. 404 for someone else's, as for none.",
+    "operationId": "get_answer_ask__ask_id__get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ask_id",
+      "required": true,
+      "schema": {
+       "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+       "title": "Ask Id",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "lang",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "pattern": "^[a-z]{2}$",
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Lang"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "additionalProperties": true,
+         "title": "Response Get Answer Ask  Ask Id  Get",
+         "type": "object"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "400": {
+      "description": "Invalid request. Either a path parameter failed to bind (non-UUID where a UUID was expected) or the request body violated a value-level constraint not expressible in the JSON schema (e.g. file too large, password too short)."
+     },
+     "401": {
+      "description": "Authentication required. The caller did not supply a valid Bearer token, or the token was expired/revoked/banned."
+     },
+     "403": {
+      "description": "Permission denied. Caller is authenticated but the target resource is owned by someone else, or the caller's trust level / role is below the threshold for this operation."
+     },
+     "404": {
+      "description": "Resource not found. The path parameter resolved to a row that doesn't exist, or the row exists but the caller has no visibility (private reports return 404 rather than 403 to avoid leaking existence)."
+     },
+     "409": {
+      "description": "Conflict \u2014 the request can't proceed because the resource is in a state that conflicts with the requested operation. Common shapes: a user already flagged a target, an issue is closed and rejects new comments, a section is locked by another editor."
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     },
+     "429": {
+      "description": "Rate limited by the ingress. The request never reached the handler \u2014 retry after a short delay."
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Get Answer",
+    "tags": [
+     "ask"
+    ]
+   }
+  },
+  "/ask/{ask_id}/story": {
+   "post": {
+    "description": "The answer as a draft data story: the one already written, or a new one.",
+    "operationId": "write_story_ask__ask_id__story_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ask_id",
+      "required": true,
+      "schema": {
+       "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+       "title": "Ask Id",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "lang",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "pattern": "^[a-z]{2}$",
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Lang"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "additionalProperties": true,
+         "title": "Response Write Story Ask  Ask Id  Story Post",
+         "type": "object"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "400": {
+      "description": "Invalid request. Either a path parameter failed to bind (non-UUID where a UUID was expected) or the request body violated a value-level constraint not expressible in the JSON schema (e.g. file too large, password too short)."
+     },
+     "401": {
+      "description": "Authentication required. The caller did not supply a valid Bearer token, or the token was expired/revoked/banned."
+     },
+     "403": {
+      "description": "Permission denied. Caller is authenticated but the target resource is owned by someone else, or the caller's trust level / role is below the threshold for this operation."
+     },
+     "404": {
+      "description": "Resource not found. The path parameter resolved to a row that doesn't exist, or the row exists but the caller has no visibility (private reports return 404 rather than 403 to avoid leaking existence)."
+     },
+     "409": {
+      "description": "Conflict \u2014 the request can't proceed because the resource is in a state that conflicts with the requested operation. Common shapes: a user already flagged a target, an issue is closed and rejects new comments, a section is locked by another editor."
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     },
+     "429": {
+      "description": "Rate limited by the ingress. The request never reached the handler \u2014 retry after a short delay."
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Write Story",
+    "tags": [
+     "ask"
     ]
    }
   },
@@ -21067,7 +21487,7 @@
   },
   "/users/me": {
    "delete": {
-    "description": "Delete the current user's account and all associated data (GDPR Art. 17).\n\nDeletes data in FK-safe order across all 14 user-referencing tables.\nConversations, reports, sections, comments, issues, votes, flags,\nsanctions, moderation log entries, group memberships, and the user\nrecord itself are all removed.",
+    "description": "Delete the current user's account and all associated data (GDPR Art. 17).\n\nWhat was only theirs goes, files in object storage included; their mark\non other people's stories is cleared (src/services/account_erasure.py).",
     "operationId": "delete_me_users_me_delete",
     "parameters": [
      {

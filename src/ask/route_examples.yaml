@@ -1,0 +1,136 @@
+# Labelled examples for the search-bar router (src/ask/routing.py, layer 2).
+#
+# A query goes to the route whose nearest examples it is closest to, by LaBSE
+# embedding, so the examples are what the router knows: add one where it is
+# wrong, in the words people actually type. Multilingual on purpose — LaBSE
+# maps the EU's languages into one space, and a Portuguese question should not
+# need an English twin to be routed. Kept apart from the evaluation set
+# (tests/fixtures/ask_eval.yaml): an example that is also a test grades itself.
+
+lookup:
+  - Siemens AG
+  - Siemens Energy contracts
+  - Northvolt
+  - Câmara Municipal de Lisboa
+  - Bundesagentur für Arbeit
+  - Assistance Publique Hôpitaux de Paris
+  - Mészáros Lőrinc companies
+  - Gazprom subsidiaries
+  - Lockheed Martin lobbying
+  - TotalEnergies SE
+  - Ministerstvo obrany
+  - Rheinmetall
+  - Bayer AG owners
+  - Volkswagen group
+  - ENI spa Italia
+  - Comune di Milano appalti
+  - Gmina Kraków
+  - Portugal procurement
+  - contracts in Romania 2024
+  - Pfizer
+  - single bidder contracts Hungary
+  - cohesion projects Alentejo
+  - EU sanctions list Russia
+  - Ryanair
+  - Microsoft Ireland
+  - European Commission DG MOVE
+  - Hospital de Santa Maria
+  - Deutsche Bahn Ausschreibungen
+  - Ørsted
+  - Instytut Zootechniki
+
+research:
+  - How much does a gigafactory cost these days?
+  - How many gigafactories in Europe are actually making progress?
+  - Which companies won the most public contracts in Portugal last year?
+  - How much EU cohesion money went to Hungary between 2014 and 2020?
+  - Who are the biggest suppliers of the Bundeswehr?
+  - What share of Polish public contracts had only one bidder?
+  - How has defence procurement in Germany changed since 2022?
+  - Which lobbyists spend the most to influence EU climate policy?
+  - What does the EU import from Russia now compared to 2021?
+  - Who owns the companies that build Lisbon's metro?
+  - How many contracts did Pfizer get from EU governments?
+  - Compare single-bidder rates across EU countries.
+  - Quanto dinheiro da UE recebeu Portugal para ferrovia?
+  - Quais empresas ganharam mais contratos públicos em Portugal em 2024?
+  - Wie viel hat Deutschland 2023 für Rüstung ausgeschrieben?
+  - Welche Firmen bekommen die meisten Aufträge der Deutschen Bahn?
+  - Combien la France dépense-t-elle en marchés publics de santé ?
+  - Quelles entreprises reçoivent le plus de fonds de cohésion en Italie ?
+  - ¿Cuánto gasta España en contratos de defensa?
+  - ¿Qué empresas reciben más contratos del gobierno español?
+  - Quanto ha speso l'Italia in appalti per l'energia?
+  - Ile pieniędzy z UE dostała Polska na drogi?
+  - Hoeveel aanbestedingen won Shell in Nederland?
+  - Kolik veřejných zakázek získal ČEZ?
+  - Mennyi uniós támogatást kapott Magyarország?
+  - What happened to EU funding for battery factories?
+  - Where is the EU spending its Recovery money in Spain?
+  - which sanctioned companies still win public contracts
+  - show me trade between Hungary and China over time
+  - what is the wealth share of the top 1% in Portugal
+
+fact_check:
+  - Hungary got 22 billion euros in EU funds and gave most of it to Mészáros.
+  - Most public contracts in Poland have only one bidder.
+  - Germany spends more on defence contracts than France and Italy combined.
+  - Is it true that Portugal receives more EU money than it pays in?
+  - The EU still buys more Russian gas than before the war.
+  - Lobbyists for big tech outspend the oil industry in Brussels.
+  - Half of Romania's public contracts go to the same ten companies.
+  - Spain gave billions in contracts to companies owned by politicians.
+  - Is this correct? Italy received 191 billion from the recovery fund.
+  - The top 1% in France own a third of the country's wealth.
+  - Northvolt received more public money than any battery maker in Europe.
+  - Bulgaria imports more from Russia today than in 2021.
+  - É verdade que Portugal recebe mais fundos europeus do que paga?
+  - A maioria dos contratos públicos em Portugal é feita por ajuste direto.
+  - Stimmt es, dass Deutschland die meisten Rüstungsaufträge an Rheinmetall vergibt?
+  - Deutschland zahlt mehr in die EU ein als jedes andere Land.
+  - Est-il vrai que la France achète encore du gaz russe ?
+  - La moitié des marchés publics en France n'ont qu'un seul candidat.
+  - ¿Es cierto que España recibe más fondos de cohesión que nadie?
+  - È vero che l'Italia ha ricevuto 200 miliardi dal PNRR?
+  - Czy to prawda, że Polska dostaje najwięcej pieniędzy z UE?
+  - Klopt het dat Nederland het meeste betaalt aan de EU?
+  - Je pravda, že ČEZ vyhrává většinu veřejných zakázek?
+  - Igaz, hogy Mészáros cégei nyerik a legtöbb közbeszerzést?
+  - The EU spent 300 billion euros on gigafactories that never got built.
+  - Ireland's tax deals with Apple cost the EU 13 billion.
+  - Single-bidder contracts doubled in Hungary since 2015.
+  - "Fact check: Greece sold its ports to China."
+  - claim that EU money funds Hungarian football stadiums
+  - verify that Slovakia buys most of its weapons from the US
+
+out_of_scope:
+  - hello
+  - who are you
+  - how do I reset my password
+  - what is Dargle
+  - help
+  - tell me a joke
+  - write me a poem about Europe
+  - what's the weather in Lisbon tomorrow
+  - who will win the next election
+  - is the EU good or bad
+  - should I vote for this party
+  - translate this to French
+  - how do I upload a photo to a discussion
+  - can you delete my account
+  - what do you think about immigration
+  - olá, tudo bem?
+  - wie geht es dir
+  - bonjour
+  - hola qué tal
+  - ciao come stai
+  - write my homework essay
+  - recommend a good restaurant in Brussels
+  - what is the meaning of life
+  - give me investment advice
+  - which stocks should I buy
+  - summarise this article for me
+  - contact support
+  - how does the map work
+  - login
+  - thank you
