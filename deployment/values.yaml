@@ -46,4 +46,8 @@ ask:
   anonLimit: ""
   routerLlmUrl: ""
   linguisticsUrl: ""
+  # The question check's model; empty falls back to moderation.llmUrl /
+  # moderation.model, then to the shared llama-server's qwen3-4b.
+  checkLlmUrl: ""
+  checkModel: ""
 

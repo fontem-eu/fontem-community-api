@@ -13,9 +13,10 @@ from __future__ import annotations
 
 from dishka import Provider, Scope, provide, make_async_container
 
-from tests.ask_fakes import InMemoryAskRepository
+from tests.ask_fakes import FakeCheck, InMemoryAnswerRepository, InMemoryAskRepository
+from src.ask.answers import AnswerRepository
 from src.ask.routing import AskRouter
-from src.ask.service import AskService
+from src.ask.service import AskService, AskStores
 
 from src.assistant.proxy_client import ClaudeProxyClient
 from src.assistant.local_models import DEFAULT_MODEL_ID
@@ -352,13 +353,19 @@ class InMemoryProvider(Provider):  # pylint: disable=too-many-public-methods
         return ClaudeProxyClient(url="http://localhost:9999")
 
     @provide(scope=Scope.REQUEST)
+    def answer_repository(self) -> AnswerRepository:
+        return self._svc.setdefault("answer_repo", InMemoryAnswerRepository())
+
+    @provide(scope=Scope.REQUEST)
     def ask_service(self, assistant: AssistantService) -> AskService:
-        # A pre-built one (a test's own router or repository) wins.
+        # A pre-built one (a test's own router, repositories or check) wins.
         if "ask_service" in self._svc:
             return self._svc["ask_service"]
         repo = self._svc.setdefault("ask_repo", InMemoryAskRepository())
-        return AskService(assistant, self._svc["report_svc"], repo,
-                          self._svc.get("ask_router") or AskRouter(None, None))
+        answers = self._svc.setdefault("answer_repo", InMemoryAnswerRepository())
+        return AskService(assistant, AskStores(repo, answers),
+                          self._svc.get("ask_router") or AskRouter(None, None),
+                          self._svc.setdefault("question_check", FakeCheck()))
 
     @provide(scope=Scope.REQUEST)
     def assistant_service(

@@ -142,12 +142,12 @@ def user_message(body: str, *, title: str = "", subject: str = "") -> str:
     return "\n".join(lines)
 
 
-def parse(content: str) -> tuple[str, list[str], str]:
+def parse(content: str, categories: tuple[str, ...] = CATEGORIES) -> tuple[str, list[str], str]:
     """The verdict, categories and reason in a model's answer.
 
     Raises ModerationError for anything that is not a verdict. Unknown
-    categories are dropped rather than failing the check: the verdict is
-    what decides, the categories only explain it.
+    categories (not in ``categories``) are dropped rather than failing the
+    check: the verdict is what decides, the categories only explain it.
     """
     text = _THINK.sub("", content or "").strip()
     start, end = text.find("{"), text.rfind("}")
@@ -164,21 +164,21 @@ def parse(content: str) -> tuple[str, list[str], str]:
     verdict = str(data.get("verdict", "")).strip().lower()
     if verdict not in VERDICTS:
         raise ModerationError(f"not a verdict: {verdict!r}")
-    categories = _categories(data.get("categories"))
+    found = _categories(data.get("categories"), categories)
     reason = str(data.get("reason") or "").strip()[:500]
     if verdict == "ok":
         reason = ""
-    return verdict, categories, reason
+    return verdict, found, reason
 
 
-def _categories(raw) -> list[str]:
+def _categories(raw, allowed: tuple[str, ...] = CATEGORIES) -> list[str]:
     """The known categories in an answer's list, once each, in order."""
     if isinstance(raw, str):
         raw = [raw]
     out: list[str] = []
     for item in raw if isinstance(raw, list) else []:
         name = str(item).strip().lower()
-        if name in CATEGORIES and name not in out:
+        if name in allowed and name not in out:
             out.append(name)
     return out
 

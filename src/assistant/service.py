@@ -108,11 +108,12 @@ class ChatRequest:
     #: draft, which only the browser has. None outside the Studio.
     studio: dict | None = None
     #: A question from the search bar (src/ask): the route it was sent down,
-    #: "research" or "fact_check". It adds that harness's prompt layer and
-    #: swaps the tool surface for the answer's (see engine_tools); for a
-    #: signed-out visitor it is the difference between the wayfinder and an
-    #: answer. None for every other turn.
+    #: "research" or "fact_check". Such a turn is an answer (`answer_turn`):
+    #: that harness's prompt layer, the answer's tool surface, nothing kept
+    #: in a conversation. None for every other turn.
     ask_route: str | None = None
+    #: An answer turn that writes a new version of an earlier answer.
+    ask_revising: bool = False
 
 
 #: How long a signed-out visitor's message may be.
@@ -278,10 +279,12 @@ class AssistantService:
         is largely about persistence and provenance, and the anonymous one
         has neither.
         """
+        if req.ask_route:
+            async for line in self.answer_turn(req):
+                yield line
+            return
         if req.user_id is None:
-            anonymous = (self._anonymous_ask_turn(req) if req.ask_route
-                         else self._anonymous_turn(req))
-            async for line in anonymous:
+            async for line in self._anonymous_turn(req):
                 yield line
             return
 
@@ -352,8 +355,6 @@ class AssistantService:
             schema_block=schema_block,
             catalogue_block=catalogue_block,
             studio_block=studio_context.system_context(req.studio),
-            mode_block=(harness.prompt_layer(Route(req.ask_route), can_plot=True)
-                        if req.ask_route else ""),
         )
 
         # Persist the user row immediately with an estimate.
@@ -463,8 +464,6 @@ class AssistantService:
         # engines take it around tool dispatch.
         turn_lock = asyncio.Lock()
         payload["turn_lock"] = turn_lock
-        if req.ask_route:
-            payload["ask_mode"] = req.ask_route
         if req.local_model_id:
             payload["local_model_id"] = req.local_model_id
         # The per-turn tool-output ceiling, sized to THIS model's context —
@@ -662,15 +661,16 @@ class AssistantService:
         async for line in self._proxy.stream(payload):
             yield line
 
-    async def _anonymous_ask_turn(self, req: ChatRequest) -> AsyncIterator[str]:
-        """A signed-out visitor's question from the search bar (src/ask).
+    async def answer_turn(self, req: ChatRequest) -> AsyncIterator[str]:
+        """One turn writing a structured answer (src/ask), for anyone.
 
-        Unlike the wayfinder above, this one answers: the read-only data
-        tools, the model the ask service picked (from its own configuration,
-        never from the request), and the answer harness. What bounds it is
-        the per-address allowance the ask router spends before calling here.
-        What it still cannot do is write: no Studio, no story, nothing
-        persisted, and so no audit context either.
+        The read-only data tools, the answer's own tools, the model the ask
+        service picked (from its own configuration, never from the request)
+        or the user's own key, and the answer harness. Nothing is kept in a
+        conversation: the answer is kept by the ask service, and a revision
+        carries the earlier answer in its message. What bounds it is the
+        allowance the ask router spends before calling here. Nothing it can
+        call writes, so no audit context is installed.
         """
         route = Route(req.ask_route)
         model = local_models.resolve(req.local_model_id)
@@ -681,20 +681,28 @@ class AssistantService:
             self._base_prompt, "", [],
             schema_block=schema_block,
             catalogue_block=await self._catalogue_block(),
-            mode_block=harness.prompt_layer(route, can_plot=False),
+            mode_block=harness.prompt_layer(route, revising=req.ask_revising),
         )
         payload = {
             "system": system_prompt,
             "message": req.message,
             "nav": None,
             "has_editor": False,
-            "anonymous": True,
+            "anonymous": req.user_id is None,
             "ask_mode": route.value,
             "local_model_id": req.local_model_id,
             "tool_chars": (self._tool_chars_for(req.local_model_id)
                            if model.context_tokens >= schema_context.SCHEMA_MIN_CONTEXT_TOKENS
                            else tool_budget.MAX_TOOL_RESULT_CHARS_PER_TURN),
         }
+        if req.credential and req.user_id is not None:
+            # A signed-in user's own key, as in their chat turns.
+            provider, api_key, credential_model = req.credential
+            payload["credential"] = {
+                "provider": provider, "api_key": api_key, "model": credential_model,
+            }
+            payload["tool_chars"] = self._budget_for_context(
+                schema_context.SCHEMA_MIN_CONTEXT_TOKENS).tool_chars
         async for line in self._proxy.stream(payload):
             yield line
 

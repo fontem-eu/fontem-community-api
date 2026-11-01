@@ -33,8 +33,10 @@ from src.assistant.credential_repository import CredentialRepository, McpTokenRe
 from src.assistant.model_prefs import ModelPreferenceRepository
 from src.assistant.service import AssistantService, ProxyClient
 from src.ask.repository import AskRepository
+from src.ask.answers import AnswerRepository
+from src.ask.question_check import QuestionCheck
 from src.ask.routing import AskRouter
-from src.ask.service import AskService
+from src.ask.service import AskService, AskStores
 from src.infra.minio_client import MinioStorage
 from src.infra.postgres.engine import make_engine
 from src.infra.postgres.pg_authz_audit_repo import PgAuthzAuditRepository
@@ -895,12 +897,24 @@ class AssistantProvider(Provider):
     def ask_repository(self, session: AsyncSession) -> AskRepository:
         return AskRepository(session)
 
+    @provide(scope=Scope.APP)
+    def question_check(self) -> QuestionCheck:
+        return QuestionCheck.from_env()
+
+    @provide(scope=Scope.REQUEST)
+    def answer_repository(self, session: AsyncSession) -> AnswerRepository:
+        return AnswerRepository(session)
+
+    @provide(scope=Scope.REQUEST)
+    def ask_stores(self, repo: AskRepository, answers: AnswerRepository) -> AskStores:
+        return AskStores(repo, answers)
+
     @provide(scope=Scope.REQUEST)
     def ask_service(
-        self, assistant: AssistantService, reports: ReportService,
-        repo: AskRepository, router: AskRouter,
+        self, assistant: AssistantService, stores: AskStores, router: AskRouter,
+        check: QuestionCheck,
     ) -> AskService:
-        return AskService(assistant, reports, repo, router)
+        return AskService(assistant, stores, router, check)
 
 
 # ── Container factory ────────────────────────────────────────

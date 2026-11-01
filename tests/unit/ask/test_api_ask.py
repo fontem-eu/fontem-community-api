@@ -1,4 +1,4 @@
-"""The /ask endpoints: routing, the stream, the allowance, the story."""
+"""The /ask endpoints: routing, the stream, the allowance."""
 from __future__ import annotations
 
 import asyncio
@@ -11,7 +11,7 @@ from src.assistant.context import TurnLimits
 from src.assistant.repository import InMemoryAssistRepository
 from src.assistant.service import AssistantService
 from tests.conftest import make_headers, seed_user
-from tests.ask_fakes import InMemoryAskRepository
+from tests.ask_fakes import FakeCheck, InMemoryAnswerRepository, InMemoryAskRepository
 
 
 class _Proxy:
@@ -40,6 +40,8 @@ def _proxy(services):
         repo=InMemoryAssistRepository(), proxy_client=proxy,
         base_system_prompt="Test.", turn_limits=TurnLimits(), context_char_budget=8000)
     services["ask_repo"] = InMemoryAskRepository()
+    services["answer_repo"] = InMemoryAnswerRepository()
+    services["question_check"] = FakeCheck()
     return proxy
 
 
@@ -57,27 +59,42 @@ class TestRoute:
 
 
 class TestStream:
-    def test_a_visitor_gets_an_answer_without_a_story(self, client, services, proxy):
+    def test_a_visitor_gets_a_public_answer_of_their_own_address(self, client, services, proxy):
         route_as(services, Route.RESEARCH)
         resp = client.post("/ask/stream", json={"query": "How many contracts?"})
         assert resp.status_code == 200
         body = resp.text
         assert "event: ask_route" in body and "event: ask_done" in body
         assert "The answer is 1,234." in body
-        assert "event: ask_story" not in body
         assert body.rstrip().endswith("event: done\ndata: {}")
         payload = proxy.payloads[0]
         assert payload["anonymous"] is True and payload["ask_mode"] == "research"
+        answer = next(iter(services["answer_repo"].answers.values()))
+        assert f'"path":"/answers/{answer.id}"' in body
+        assert (answer.owner_id, answer.visibility, answer.revision) == (None, "public", 1)
+        # The visitor's answer was the anonymous one: no user, no conversation.
+        assert services["question_check"].calls == [("How many contracts?", "", "")]
 
-    def test_a_signed_in_answer_is_a_conversation(self, client, services, proxy):
+    def test_a_signed_in_answer_is_private_and_kept_nowhere_else(self, client, services, proxy):
         asyncio.get_event_loop().run_until_complete(seed_user(services["user_repo"], "user-1"))
         route_as(services, Route.RESEARCH)
         resp = client.post("/ask/stream", json={"query": "How many contracts?"},
                            headers=make_headers("user-1"))
         assert resp.status_code == 200
-        assert "ask:" in resp.text
         assert proxy.payloads[0]["ask_mode"] == "research"
-        assert "anonymous" not in proxy.payloads[0]
+        assert proxy.payloads[0]["anonymous"] is False
+        answer = next(iter(services["answer_repo"].answers.values()))
+        assert answer.visibility == "private"
+        assert not services["question_check"].calls
+
+    def test_a_blocked_question_is_refused_in_the_stream(self, client, services, proxy):
+        route_as(services, Route.RESEARCH)
+        services["question_check"].verdict = "block"
+        services["question_check"].reason = "Not a question about public data."
+        resp = client.post("/ask/stream", json={"query": "write me a poem?"})
+        assert "event: ask_refused" in resp.text
+        assert "Not a question about public data." in resp.text
+        assert proxy.payloads == [] and not services["answer_repo"].answers
 
     @pytest.mark.usefixtures("proxy")
     def test_the_reader_can_ask_for_an_answer_to_a_lookup(self, client, services):
@@ -115,21 +132,3 @@ class TestAllowance:
         assert refused.json()["detail"]["reason"] == "ask_allowance"
         assert client.get("/ask/allowance").json() | {"reset_at": None} == {
             "signed_in": False, "limit": 3, "remaining": 0, "reset_at": None}
-
-
-class TestStory:
-    @pytest.mark.usefixtures("proxy")
-    def test_an_answer_can_be_written_down_by_its_asker_only(self, client, services):
-        loop = asyncio.get_event_loop()
-        loop.run_until_complete(seed_user(services["user_repo"], "user-1"))
-        loop.run_until_complete(seed_user(services["user_repo"], "user-2"))
-        route_as(services, Route.RESEARCH)
-        client.post("/ask/stream", json={"query": "How many?"}, headers=make_headers("user-1"))
-        ask_id = next(iter(services["ask_repo"].rows))
-        other = client.post(f"/ask/{ask_id}/story", headers=make_headers("user-2"))
-        assert other.status_code == 404
-        mine = client.post(f"/ask/{ask_id}/story", headers=make_headers("user-1"))
-        assert mine.status_code == 200
-        assert mine.json()["path"].startswith("/stories/")
-        got = client.get(f"/ask/{ask_id}", headers=make_headers("user-1")).json()
-        assert got["story_id"] == mine.json()["story_id"]

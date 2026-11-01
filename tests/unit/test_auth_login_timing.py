@@ -82,10 +82,14 @@ class TestLoginTimingOracle:
         """Real-but-wrong-password and missing-user paths must take wall-
         clock times in the same order of magnitude.
 
-        Loose ratio (<= 3x) so a contended CI runner doesn't flake — the
+        Loose ratio (<= 3x) between the fastest samples of each — the
         pre-fix gap was ~17x and the post-fix gap on a quiet machine is
         ~1.1x. Either end of that band is dispositive."""
-        _register_user(services["user_repo"], "real-wallclock@test.com", "correct-pw")
+        # One real account per sample: five wrong passwords lock an account,
+        # and a locked one answers 429, not the 401 being timed.
+        real_emails = [f"real-wallclock-{i}@test.com" for i in range(7)]
+        for email in real_emails:
+            _register_user(services["user_repo"], email, "correct-pw")
 
         # Warm-up — the first POST through TestClient pays the FastAPI
         # cold-start cost. We don't want that landing on either side.
@@ -102,24 +106,27 @@ class TestLoginTimingOracle:
             assert resp.status_code == 401
             return elapsed
 
-        # 5 samples each, interleaved so any background load hits both.
-        # Take the median to drop the slowest GC-pause sample on each
-        # side; means are skewed by occasional 10x-slow samples on
-        # contended runners.
+        # Interleaved samples, so background load can land on either side,
+        # and the FASTEST of each compared. Contention only ever adds time:
+        # the minimum is what the code itself costs. The median was not
+        # enough: on 2026-11-01 a contended runner put three of five spikes
+        # on the real side (real=[254, 808, 1042, 1095, 2303] ms against
+        # missing=[249, 253, 263, 679, 2360] ms) and failed a ratio of
+        # 3.96x on two paths whose best samples were 254 and 249 ms apart
+        # by five. The oracle this guards against (13 ms against 220 ms)
+        # is a gap in the minimum too.
         real_samples, missing_samples = [], []
-        for _ in range(5):
-            real_samples.append(time_login("real-wallclock@test.com"))
+        for email in real_emails:
+            real_samples.append(time_login(email))
             missing_samples.append(time_login(f"missing-{_uuid.uuid4()}@test.com"))
 
-        real_samples.sort()
-        missing_samples.sort()
-        real_median = real_samples[len(real_samples) // 2]
-        missing_median = missing_samples[len(missing_samples) // 2]
+        real_best = min(real_samples)
+        missing_best = min(missing_samples)
 
-        ratio = max(real_median, missing_median) / min(real_median, missing_median)
+        ratio = max(real_best, missing_best) / min(real_best, missing_best)
         assert ratio <= 3.0, (
-            f"Login wall-clock ratio (real={real_median*1000:.1f} ms, "
-            f"missing={missing_median*1000:.1f} ms, ratio={ratio:.2f}x) "
+            f"Login wall-clock ratio (real={real_best*1000:.1f} ms, "
+            f"missing={missing_best*1000:.1f} ms, ratio={ratio:.2f}x) "
             f"exceeded the 3x ceiling. The pre-fix ratio was ~17x; "
             f"anything > 3 suggests the constant-time bcrypt path "
             f"regressed. Full samples: real={real_samples}, "
