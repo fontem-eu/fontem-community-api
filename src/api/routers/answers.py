@@ -54,6 +54,10 @@ ACTION_RESPONSES = {
 }
 
 
+#: How many answers a list call may ask for.
+Page = Annotated[int, Query(ge=1, le=MAX_PAGE)]
+
+
 class ReviseBody(BaseModel):
     feedback: str = Field(..., min_length=3, max_length=MAX_FEEDBACK_CHARS)
 
@@ -94,7 +98,7 @@ async def my_answers(
     *,
     service: FromDishka[AskService],
     user: Annotated[User, Depends(get_current_user)],
-    limit: int = Query(50, ge=1, le=MAX_PAGE),
+    limit: Page = 50,
     before: datetime | None = None,
 ) -> dict:
     """The caller's questions and answers, most recently changed first."""
@@ -106,7 +110,7 @@ async def my_answers(
 async def public_answers(
     *,
     service: FromDishka[AskService],
-    limit: int = Query(50, ge=1, le=MAX_PAGE),
+    limit: Page = 50,
     before: datetime | None = None,
 ) -> dict:
     """Public answers, most recently published first."""
@@ -120,7 +124,7 @@ async def held_answers(
     service: FromDishka[AskService],
     authz: FromDishka[AuthorizationService],
     user: Annotated[User, Depends(get_current_user)],
-    limit: int = Query(50, ge=1, le=MAX_PAGE),
+    limit: Page = 50,
 ) -> dict:
     """Answers the question check held for an administrator."""
     try:
@@ -137,7 +141,7 @@ async def get_answer(
     service: FromDishka[AskService],
     authz: FromDishka[AuthorizationService],
     user: Annotated[User | None, Depends(get_optional_user)],
-    revision: int | None = Query(None, ge=1),
+    revision: Annotated[int | None, Query(ge=1)] = None,
 ) -> dict:
     """One answer: its current revision, or the one asked for, and its history.
     404 for an answer the caller may not see, exactly as for none."""

@@ -250,14 +250,13 @@ class AskService:
             yield sse("ask_done", {"ask_id": log.id, "answered": False})
             return
 
-        verdict = None
-        if anonymous:
-            # Public the moment it is written: the question is read first.
-            verdict, refusal = await self._screen(req, log.id)
-            if refusal:
-                for event in refusal:
-                    yield event
-                return
+        # A visitor's answer is public the moment it is written: the
+        # question is read first.
+        verdict, refusal = await self._screen(req, log.id) if anonymous else (None, [])
+        for event in refusal:
+            yield event
+        if refusal:
+            return
         answer = await self._answers.create(
             owner_id=req.user_id, question=req.query, quote=req.quote,
             source_url=req.source_url, route=decision.route.value,
@@ -267,22 +266,26 @@ class AskService:
             check_categories=verdict.categories if verdict else [])
         log.answer_id = answer.id
         await self._answers.commit()
-        yield sse("ask_answer", _answer_event(answer))
-        yield sse("ask_started", {"ask_id": log.id, "answer_id": answer.id, "model": model_id,
-                                  "anonymous": anonymous})
+        async for line in self._first_revision(req, answer, log.id, model_id):
+            yield line
 
+    async def _first_revision(self, req: AskRequest, answer: AnswerModel, ask_id: str,
+                              model_id: str | None) -> AsyncIterator[str]:
+        """The turn that writes revision 1, streamed, then kept."""
+        yield sse("ask_answer", _answer_event(answer))
+        yield sse("ask_started", {"ask_id": ask_id, "answer_id": answer.id, "model": model_id,
+                                  "anonymous": req.user_id is None})
         turn = _Turn()
         chat = ChatRequest(
             user_id=req.user_id, conversation_key=f"answer:{answer.id}",
             message=harness.compose_message(req.query, req.quote, req.source_url),
             context_block="", has_editor=False, credential=req.credential,
-            local_model_id=model_id, ask_route=decision.route.value)
+            local_model_id=model_id, ask_route=answer.route)
         async for line in self._stream(chat, turn):
             yield line
-
         rev = await self._keep(answer, turn, [],
                                _Provenance("", req.user_id, "asker", model_id))
-        await self._queries.finish(log.id, status="answered" if rev else "failed",
+        await self._queries.finish(ask_id, status="answered" if rev else "failed",
                                    answer=rev.body_md if rev else "")
         await self._answers.commit()
         for event in self._closing(answer, turn, rev):
