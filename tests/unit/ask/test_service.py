@@ -10,7 +10,7 @@ import pytest
 from src.ask import harness
 from src.ask.routing import AskRouter, Route, RouteDecision
 from src.ask.service import AskRequest, AskService, ask_model_for
-from src.assistant import mock_llm
+from src.assistant import local_models, mock_llm
 from src.assistant.tool_runtime import _sse as sse
 from src.services.exceptions import NotFound
 from tests.ask_fakes import InMemoryAskRepository
@@ -180,4 +180,5 @@ class TestModel:
         assert ask_model_for(mock_llm.MOCK_MODEL_ID, anonymous=True) == "minimax-m3"
         monkeypatch.setenv("ASSIST_MOCK_MODEL", "")
         monkeypatch.setenv("ASK_ANON_MODEL_ID", mock_llm.MOCK_MODEL_ID)
-        assert ask_model_for(None, anonymous=True) == "minimax-m3"
+        # Misconfigured: fails closed to the free local model, not a paid one.
+        assert ask_model_for(None, anonymous=True) == local_models.anonymous_model_id()

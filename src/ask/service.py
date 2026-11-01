@@ -27,7 +27,7 @@ from dataclasses import dataclass, field
 from src.ask import grounding, harness, story_writer
 from src.ask.repository import AskRepository
 from src.ask.routing import ANSWERED, AskRouter, RouteDecision
-from src.assistant import mock_llm
+from src.assistant import local_models, mock_llm
 from src.assistant.service import AssistantService, ChatRequest
 from src.assistant.tool_runtime import _sse as sse
 from src.services.exceptions import NotFound
@@ -54,7 +54,9 @@ def ask_model_for(preference: str | None, *, anonymous: bool) -> str:
     names = ("ASK_ANON_MODEL_ID", "ASK_MODEL_ID") if anonymous else ("ASK_MODEL_ID",)
     wanted = next((os.environ[n] for n in names if os.environ.get(n)), DEFAULT_ASK_MODEL)
     if wanted == mock and not mock_llm.enabled():
-        return DEFAULT_ASK_MODEL
+        # Configured for the scripted model where it is not mounted: fail
+        # closed, to the cheapest local model, never to a paid one.
+        return local_models.anonymous_model_id()
     return wanted
 
 
