@@ -12,7 +12,7 @@ from src.ask.answers import Viewer
 from src.ask.question_check import CheckUnavailable
 from src.ask.routing import AskRouter, Route, RouteDecision
 from src.ask.service import (
-    AskRequest, AskService, Refused, RevisionRequest, ask_model_for, charts_for, placed_charts,
+    AskRequest, AskService, AskStores, Refused, RevisionRequest, ask_model_for, charts_for, placed_charts,
 )
 from src.assistant import local_models, mock_llm
 from src.assistant.tool_runtime import _sse as sse
@@ -83,7 +83,7 @@ class Setup:
         self.queries = InMemoryAskRepository()
         self.answers = InMemoryAnswerRepository()
         self.check = check or FakeCheck()
-        self.svc = AskService(self.assistant, self.queries, self.answers,
+        self.svc = AskService(self.assistant, AskStores(self.queries, self.answers),
                               AskRouter(None, None), self.check)
 
     def ask(self, question="How many contracts?", user_id=None, decision=RESEARCH, quote=""):

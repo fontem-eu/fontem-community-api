@@ -100,6 +100,13 @@ class AskRequest:
 
 
 @dataclass(frozen=True)
+class AskStores:
+    """Where answered queries are kept: the query log and the answers."""
+    queries: AskRepository
+    answers: AnswerRepository
+
+
+@dataclass(frozen=True)
 class _Provenance:
     """Who asked for a revision, how, and what wrote it."""
     instruction: str
@@ -214,12 +221,11 @@ def _answer_event(answer: AnswerModel) -> dict:
 
 
 class AskService:
-    def __init__(self, assistant: AssistantService, queries: AskRepository,
-                 answers: AnswerRepository, router: AskRouter,
+    def __init__(self, assistant: AssistantService, stores: AskStores, router: AskRouter,
                  check: QuestionCheck | None = None) -> None:
         self._assistant = assistant
-        self._queries = queries
-        self._answers = answers
+        self._queries = stores.queries
+        self._answers = stores.answers
         self._router = router
         self._check = check or QuestionCheck.from_env()
 

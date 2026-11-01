@@ -16,7 +16,7 @@ from dishka import Provider, Scope, provide, make_async_container
 from tests.ask_fakes import FakeCheck, InMemoryAnswerRepository, InMemoryAskRepository
 from src.ask.answers import AnswerRepository
 from src.ask.routing import AskRouter
-from src.ask.service import AskService
+from src.ask.service import AskService, AskStores
 
 from src.assistant.proxy_client import ClaudeProxyClient
 from src.assistant.local_models import DEFAULT_MODEL_ID
@@ -363,7 +363,7 @@ class InMemoryProvider(Provider):  # pylint: disable=too-many-public-methods
             return self._svc["ask_service"]
         repo = self._svc.setdefault("ask_repo", InMemoryAskRepository())
         answers = self._svc.setdefault("answer_repo", InMemoryAnswerRepository())
-        return AskService(assistant, repo, answers,
+        return AskService(assistant, AskStores(repo, answers),
                           self._svc.get("ask_router") or AskRouter(None, None),
                           self._svc.setdefault("question_check", FakeCheck()))
 
