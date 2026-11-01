@@ -189,6 +189,10 @@ class ExampleRouter:
                     self._vectors = vectors
         return self._vectors
 
+    async def warm(self) -> None:
+        """Embed the examples now rather than on the first query."""
+        await self._example_vectors()
+
     async def scores(self, query: str) -> dict[Route, float]:
         examples = await self._example_vectors()
         vector = _normalise((await self._embed([query]))[0])
@@ -310,6 +314,26 @@ class AskRouter:
                  if llm_url else None)
         return cls(examples, model)
 
+    async def warm(self, attempts: int = 5, pause: float = 10.0) -> bool:
+        """Embed the labelled examples before anyone asks.
+
+        Otherwise the first question after a restart pays for it, and on a
+        cold linguistics service (LaBSE not yet loaded) that call can outlast
+        its timeout, so the first question falls back to a guess. A few
+        patient attempts; if they all fail, the first query tries again.
+        """
+        if self._examples is None:
+            return False
+        for attempt in range(1, attempts + 1):
+            try:
+                await self._examples.warm()
+                return True
+            except (httpx.HTTPError, KeyError, ValueError, IndexError) as exc:
+                logger.info("ask routing: warm-up %d/%d failed: %r", attempt, attempts, exc)
+            if attempt < attempts:
+                await asyncio.sleep(pause)
+        return False
+
     async def decide(self, query: str, quote: str = "") -> RouteDecision:
         ruled = by_rules(query, quote)
         if ruled is not None:
@@ -319,14 +343,15 @@ class AskRouter:
             try:
                 guess = await self._examples.decide(query)
             except (httpx.HTTPError, KeyError, ValueError, IndexError) as exc:
-                logger.warning("ask routing: examples unavailable: %s", exc)
+                # %r: a timeout's str() is empty, its type is the message.
+                logger.warning("ask routing: examples unavailable: %r", exc)
             if guess is not None and guess.confidence >= self.MIN_MARGIN:
                 return guess
         if self._model is not None:
             try:
                 decided = await self._model.decide(query)
             except (httpx.HTTPError, KeyError, ValueError, IndexError) as exc:
-                logger.warning("ask routing: model unavailable: %s", exc)
+                logger.warning("ask routing: model unavailable: %r", exc)
                 decided = None
             if decided is not None:
                 return decided
