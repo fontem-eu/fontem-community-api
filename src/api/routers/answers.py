@@ -69,6 +69,12 @@ class RemoveBody(BaseModel):
     reason: str = Field("", max_length=500)
 
 
+async def _settings_of(user: User | None, credentials: CredentialRepository,
+                       model_prefs: ModelPreferenceRepository):
+    """(credential, model preference) for a turn; a visitor has neither."""
+    return await turn_settings(user.id, credentials, model_prefs) if user else (None, None)
+
+
 async def viewer_of(user: User | None, authz: AuthorizationService,
                     visitor_key: str | None = None) -> Viewer:
     visitor = visitor_hash(visitor_key)
@@ -99,6 +105,8 @@ _REFUSALS = (NotFound, PermissionDenied, Conflict, Refused, CheckUnavailable)
 
 @router.get("/mine")
 @inject
+# The caller, in both its forms, and the page.
+# pylint: disable-next=too-many-arguments
 async def my_answers(
     *,
     service: FromDishka[AskService],
@@ -173,6 +181,8 @@ async def anonymous_answers(
 
 @router.get("/{answer_id}", responses=RESOURCE_RESPONSES)
 @inject
+# The caller, in both its forms, and what they asked for.
+# pylint: disable-next=too-many-arguments
 async def get_answer(
     answer_id: UuidPath,
     *,
@@ -218,16 +228,12 @@ async def revise_answer(
 ):
     """Ask the assistant for a new version of the answer, with feedback: its
     owner, or an administrator. A visitor spends one of their allowance."""
-    viewer = await viewer_of(user, authz, visitor_key)
-    credential, preference = None, None
     if user is None:
         # Spent first: a refusal after start_revision would leave the answer
         # marked as being revised, and the feedback check is a model call too.
         await spend_allowance(spends, request, REVISION)
-    else:
-        credential, preference = await turn_settings(user.id, credentials, model_prefs)
-    req = RevisionRequest(feedback=body.feedback, viewer=viewer,
-                          credential=credential, model_preference=preference)
+    req = RevisionRequest(body.feedback, await viewer_of(user, authz, visitor_key),
+                          *await _settings_of(user, credentials, model_prefs))
     try:
         answer = await service.start_revision(answer_id, req)
     except _REFUSALS as exc:
