@@ -482,6 +482,10 @@ def _results_by_tool(messages: list[dict]) -> dict[str, str]:
     return dict(_tool_results(messages))
 
 
+#: What a model says on its way to a tool call: never part of the answer.
+ASK_NARRATION = "MOCK-NARRATION: let me look at the data."
+
+
 def _ask_text(gap: bool) -> str:
     text = (f"MOCK-OK: the answer is {ASK_FIGURE}.\n\n## Evidence\n\n"
             f"- One figure, worked out with calculate: **{ASK_FIGURE}**.\n")
@@ -509,7 +513,7 @@ def _ask_research_step(messages: list[dict]) -> dict:
     )
     for tool, args in plan:
         if tool not in done:
-            return {"tool": tool, "args": args}
+            return {"tool": tool, "args": args, "say": ASK_NARRATION}
         if _FAILED in done[tool]:
             return {"text": f"MOCK-FAIL: {tool} failed. " + done[tool][:200]}
     return {"text": _ask_text(gap=True) + f"\n[[chart: {ASK_PLOT_NAME}]]\n"}
@@ -596,7 +600,11 @@ def stream_chunks(step: dict, model: str) -> list[str]:
             "function": {"name": step["tool"],
                          "arguments": json.dumps(step.get("args") or {})},
         }
+        # Some models say something first; a tool step can script that with `say`.
+        said = [_chunk(_envelope(model, {"role": "assistant", "content": step["say"]}, None))
+                ] if step.get("say") else []
         return [
+            *said,
             _chunk(_envelope(model, {"role": "assistant",
                                      "tool_calls": [call]}, None)),
             _chunk(_envelope(model, {}, "tool_calls")),

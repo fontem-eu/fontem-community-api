@@ -82,7 +82,7 @@ class InMemoryAnswerRepository:
                       key=lambda r: r.n)
 
     async def owned(self, owner_id: str, limit: int, before=None) -> list[AnswerModel]:
-        rows = [a for a in self.answers.values() if a.owner_id == owner_id
+        rows = [a for a in self.answers.values() if a.owner_id == owner_id and a.revision > 0
                 and (before is None or a.updated_at < before)]
         return sorted(rows, key=lambda a: a.updated_at, reverse=True)[:limit]
 

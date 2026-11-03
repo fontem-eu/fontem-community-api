@@ -125,3 +125,48 @@ def test_the_runtime_answers_the_ask_tools_without_a_request():
     out = asyncio.get_event_loop().run_until_complete(runtime.execute_tool(
         None, harness.LOG_GAP, {"missing": "state aid decisions"}))
     assert json.loads(out) == {"logged": True}
+
+
+class TestHowAnAnswerIsAskedToFinish:
+    def test_a_fact_check_must_record_its_verdicts_and_research_need_not(self):
+        assert harness.required_tools(Route.FACT_CHECK) == {harness.RECORD_VERDICTS}
+        assert harness.required_tools(Route.RESEARCH) == frozenset()
+
+    def test_only_a_fact_check_is_told_to_record_verdicts_at_the_close(self):
+        assert "ask_record_verdicts" in harness.closing_directive(Route.FACT_CHECK)
+        assert "ask_record_verdicts" not in harness.closing_directive(Route.RESEARCH)
+        for route in (Route.FACT_CHECK, Route.RESEARCH):
+            assert "ask_add_chart" in harness.closing_directive(route)
+
+    def test_the_prompt_rules_out_narration_and_figures_from_memory(self):
+        layer = harness.prompt_layer(Route.RESEARCH)
+        assert "Work silently" in layer
+        assert "tool results are all you know" in layer
+
+
+class TestAnAnswersChartIsOneCheckedQuery:
+    """A transform runs only in the browser, so a typo in one reached the reader."""
+
+    SOURCE = {"name": "s", "lang": "sql", "query": "SELECT 1 AS a, 2 AS b"}
+
+    def _add(self, spec) -> dict:
+        async def _never(*_a, **_k):
+            raise AssertionError("not worth asking the engine about")
+        original = harness.studio_validation.validate_plot
+        harness.studio_validation.validate_plot = _never
+        try:
+            return json.loads(asyncio.run(harness.add_chart(None, "", {"name": "n", "spec": spec})))
+        finally:
+            harness.studio_validation.validate_plot = original
+
+    def test_a_transform_is_refused(self):
+        out = self._add({"sources": [self.SOURCE], "transform": "SELECT a FROM nope",
+                         "chart": "bar", "x": "a", "y": "b"})
+        assert "no transform" in out["error"] and "id" not in out
+
+    def test_two_sources_are_refused(self):
+        out = self._add({"sources": [self.SOURCE, self.SOURCE], "chart": "bar", "x": "a", "y": "b"})
+        assert "exactly one source" in out["error"]
+
+    def test_no_source_is_refused(self):
+        assert "exactly one source" in self._add({"chart": "bar", "x": "a", "y": "b"})["error"]

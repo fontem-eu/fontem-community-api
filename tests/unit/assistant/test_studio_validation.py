@@ -398,3 +398,45 @@ class TestTheToolRefusesRatherThanPretending:
              "query": "MTCH broken"})))
         assert svc.writes == ["add_query"]
         assert "error" not in out
+
+
+class _SqlEngine:
+    """Answers as fontem-api does: EXPLAIN's one column is "QUERY PLAN"."""
+
+    def __init__(self, columns=("geo_code", "value"), status=200):
+        self.columns, self.status, self.sent = list(columns), status, []
+
+    async def post(self, url, json=None, timeout=None):  # noqa: A002
+        del url, timeout
+        self.sent.append(json["query"])
+        if json["query"].startswith("EXPLAIN"):
+            return _Resp(200, {"columns": ["QUERY PLAN"], "rows": [["Scan"]]})
+        return _Resp(self.status, {"columns": self.columns, "rows": []})
+
+
+class TestSqlAxesAreCheckedAgainstTheQuerysColumns:
+    QUERY = "SELECT geo_code, value FROM observation;"
+
+    def _plot(self, engine, **axes):
+        spec = {"sources": [{"name": "s", "lang": "sql", "query": self.QUERY}],
+                "chart": "bar_h", **axes}
+        return asyncio.run(studio_validation.validate_plot(engine, "http://api", spec))
+
+    def test_the_querys_own_columns_pass(self):
+        verdict = self._plot(_SqlEngine(), x="geo_code", y="value")
+        assert verdict.ok and verdict.columns == ["geo_code", "value"]
+
+    def test_the_trailing_semicolon_does_not_break_the_wrapper(self):
+        engine = _SqlEngine()
+        self._plot(engine, x="geo_code", y="value")
+        assert engine.sent[1] == ("SELECT * FROM (SELECT geo_code, value FROM observation) "
+                                  "AS q LIMIT 0")
+
+    def test_an_axis_the_query_does_not_return_is_refused_naming_what_it_does(self):
+        verdict = self._plot(_SqlEngine(), x="country", y="value")
+        assert not verdict.ok
+        assert "x='country'" in verdict.errors[0] and "geo_code" in verdict.errors[0]
+        assert "QUERY PLAN" not in verdict.errors[0]
+
+    def test_columns_that_cannot_be_read_leave_the_axes_unchecked(self):
+        assert self._plot(_SqlEngine(status=500), x="anything", y="value").ok

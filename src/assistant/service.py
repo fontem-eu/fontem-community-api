@@ -40,6 +40,7 @@ from src.assistant import (
     tool_budget,
 )
 from src.assistant.tool_runtime import _sse as _sse_event
+from src.assistant.turn_steps import StepBudget
 from src.ask import harness
 from src.ask.routing import Route
 from src.services import audit_context
@@ -694,6 +695,11 @@ class AssistantService:
             "tool_chars": (self._tool_chars_for(req.local_model_id)
                            if model.context_tokens >= schema_context.SCHEMA_MIN_CONTEXT_TOKENS
                            else tool_budget.MAX_TOOL_RESULT_CHARS_PER_TURN),
+            "steps": StepBudget(lookups=harness.LOOKUPS, closing_tools=harness.ASK_TOOLS,
+                                closing_steps=harness.CLOSING_STEPS,
+                                closing_directive=harness.closing_directive(route),
+                                required_tools=harness.required_tools(route),
+                                required_notice=harness.REQUIRED_NOTICE),
         }
         if req.credential and req.user_id is not None:
             # A signed-in user's own key, as in their chat turns.

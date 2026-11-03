@@ -565,3 +565,11 @@ class TestStudioWriteScenario:
             "studio-write", ("mcp__gmr__studio_add_query", '{"error": "the engine refused it"}')))
         assert step["text"].startswith("MOCK-FAIL: studio_add_query errored.")
         assert "engine refused" in step["text"]
+
+
+def test_a_tool_step_can_say_something_first():
+    chunks = mock_llm.stream_chunks({"tool": "t", "args": {}, "say": "Let me look."}, "m")
+    assert '"content": "Let me look."' in chunks[0] or '"content":"Let me look."' in chunks[0]
+    assert any("tool_calls" in chunk for chunk in chunks[1:])
+    plain = mock_llm.stream_chunks({"tool": "t", "args": {}}, "m")
+    assert "content" not in plain[0]

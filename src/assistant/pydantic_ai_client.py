@@ -59,31 +59,17 @@ from src.assistant.tool_runtime import (
     ToolRuntime,
 )
 from src.assistant.language import _language_directive
+from src.assistant.turn_steps import DEFAULT_STEPS
 
 logger = logging.getLogger(__name__)
 
-#: Matches the other engines so a comparison measures the loop, not a
-#: different budget. From this model request on, the turn's tools are
-#: withdrawn and the model has to answer with what it has.
-#:
-#: It was declared and never applied: pydantic-ai's own default is 50
-#: requests, and a 1.7B that repeats one call ran all 50 (~200 s) in the
-#: gates, on every engine-selected environment including production. The
-#: turn ended in an error the panel shows instead of an answer, or in an
-#: answer about the error (ASSIST-21/22/25, 2026-10-26..29).
-MAX_ITERATIONS = 10
+#: The run's hard ceiling for a turn on the default budget (turn_steps.py).
+REQUEST_LIMIT = DEFAULT_STEPS.request_limit
 
-#: The run's hard ceiling, two requests past the step budget: room for the
-#: answer once the tools are withdrawn. A model that still asks for a tool
-#: it is no longer offered gets a retry prompt from pydantic-ai, and this
-#: is what ends that.
-REQUEST_LIMIT = MAX_ITERATIONS + 2
-
-#: Byte-identical calls after which the tools close for the rest of the
-#: turn. tool_runtime already answers the third such call with "answer
-#: now" instead of running it, but a small model reads that and calls
-#: again; withdrawing the tools is what makes it answer.
-REPEATS_TO_CLOSE = 3
+#: How a model writes out a tool call as text. Told to answer, a model can still
+#: do it (turn_steps.py has how that looked), and nobody should read it.
+TOOL_MARKUP = ("]<]minimax[>[", "<minimax:tool_call", "<tool_call", "<invoke name=",
+               "<|tool_call", "[TOOL_CALLS]")
 
 #: What the reader sees when even the hard ceiling is reached: an answer
 #: bubble that says what happened, rather than an error in its place.
@@ -91,6 +77,8 @@ BUDGET_SPENT_REPLY = (
     "I could not finish this answer within the steps one turn allows. "
     "Please ask again, more narrowly, or split the question."
 )
+
+_LONGEST_MARKUP = max(len(m) for m in TOOL_MARKUP)
 
 ENGINE_ENV = "ASSISTANT_ENGINE"
 ENGINE_NAME = "pydantic-ai"
@@ -164,6 +152,10 @@ def _log_turn(state: dict, start: float, spent: bool) -> None:
         state["usage"]["output_tokens"], time.time() - start, outcome)
 
 
+#: The default budget's hook, for a turn or a test that builds its own tools.
+close_when_spent = DEFAULT_STEPS.prepare
+
+
 def budget_spent(exc: Exception, limit_exceeded, unexpected) -> bool:
     """Whether a run ended because the turn ran out of room: the request
     limit, or a model that kept calling a tool it was no longer offered
@@ -175,41 +167,80 @@ def budget_spent(exc: Exception, limit_exceeded, unexpected) -> bool:
             and "exceeded max retries" in str(exc))
 
 
-def _call_key(part) -> str:
-    """One tool call as a comparable string: name and canonical arguments."""
-    args = part.args
-    if isinstance(args, str):
-        try:
-            args = json.loads(args or "{}")
-        except ValueError:
-            pass
-    return part.tool_name + json.dumps(args, sort_keys=True, default=str)
+class MarkupGate:
+    """Lets a text part through until it starts writing out a tool call.
+
+    Streamed, so the end of each piece is held back while it could still be the
+    start of a marker. Whatever follows a marker in that part is dropped: the
+    model has stopped talking to the reader.
+    """
+
+    def __init__(self) -> None:
+        self._held = ""
+        self._shut = False
+
+    def feed(self, text: str) -> str:
+        if self._shut:
+            return ""
+        buffer = self._held + text
+        found = [i for i in (buffer.find(m) for m in TOOL_MARKUP) if i >= 0]
+        if found:
+            self._held, self._shut = "", True
+            return buffer[:min(found)].rstrip()
+        keep = next((n for n in range(min(len(buffer), _LONGEST_MARKUP), 0, -1)
+                     if any(m.startswith(buffer[-n:]) for m in TOOL_MARKUP)), 0)
+        self._held = buffer[-keep:] if keep else ""
+        return buffer[:-keep] if keep else buffer
+
+    def flush(self) -> str:
+        """The part is over: what was held back was only text after all."""
+        held, self._held = self._held, ""
+        return held
+
+    def next_part(self) -> str:
+        """A new part starts open. Returns what the last one still held."""
+        self._shut = False
+        return self.flush()
 
 
-def repeated_call(messages, times: int) -> bool:
-    """Whether any byte-identical tool call occurs `times` times in the
-    turn's messages so far."""
-    seen: dict[str, int] = {}
-    for msg in messages or ():
-        for part in getattr(msg, "parts", ()):
-            if getattr(part, "part_kind", "") != "tool-call":
-                continue
-            key = _call_key(part)
-            seen[key] = seen.get(key, 0) + 1
-            if seen[key] >= times:
-                return True
-    return False
+def _stage_notices(steps):
+    """A capability that tells the model each stage's directive, once.
+
+    As the last message of the request, not as an instruction: MiniMax ignored
+    the same words as a system message, and kept calling closed tools. Imported
+    here for the reason `_import_pydantic_ai` is lazy.
+    """
+    from pydantic_ai.capabilities import AbstractCapability  # pylint: disable=import-outside-toplevel
+
+    class StageNotices(AbstractCapability):
+        """See `_stage_notices`."""
+
+        async def before_model_request(self, ctx, request_context):
+            notice = steps.directive(ctx)
+            told = any(getattr(part, "content", None) == notice
+                       for message in ctx.messages
+                       for part in getattr(message, "parts", ()))
+            if notice and not told:
+                ctx.enqueue(notice)
+            return request_context
+
+    return StageNotices()
 
 
-def close_when_spent(ctx, tool_def):
-    """pydantic-ai `prepare` hook shared by every tool of a turn: offered
-    until the step budget is spent or the model starts repeating itself,
-    withdrawn after, so the next request can only be answered in text.
-    Plain, not async: pydantic-ai (>= 2.63, requirements.txt) awaits a
-    prepare hook's result only when it is awaitable."""
-    if ctx.run_step >= MAX_ITERATIONS or repeated_call(ctx.messages, REPEATS_TO_CLOSE):
-        return None
-    return tool_def
+def _require_tools(agent, steps) -> None:
+    """Send a model that finishes without the turn's required tools back once."""
+    if not steps.required_tools:
+        return
+    from pydantic_ai import ModelRetry  # pylint: disable=import-outside-toplevel
+
+    told: list[bool] = []
+
+    def check(ctx, text):
+        if not told and steps.still_required(ctx):
+            told.append(True)
+            raise ModelRetry(steps.required_notice)
+        return text
+    agent.output_validator(check)
 
 
 def _reply_ceiling(payload: dict, system: str, message: str) -> int:
@@ -290,7 +321,8 @@ class PydanticAIProxyClient:
                      specs: list[dict], nav_routes: list, budget: list[int],
                      studio, pending_nav: list, name_cache: dict,
                      traced: list,
-                     ctx: tool_runtime.ToolTurnContext | None = None):
+                     ctx: tool_runtime.ToolTurnContext | None = None,
+                     steps=DEFAULT_STEPS):
         """Wrap our JSON-schema tools over the shared executor.
 
         ``Tool.from_schema`` takes the schema as-is, so the model sees exactly
@@ -331,7 +363,7 @@ class PydanticAIProxyClient:
                 json_schema=fn["parameters"],
             )
             # from_schema takes no `prepare`; the Tool it builds has one.
-            tool.prepare = close_when_spent
+            tool.prepare = steps.prepare
             tools.append(tool)
         return tools
 
@@ -411,6 +443,7 @@ class PydanticAIProxyClient:
                 # Traces queue here for the same reason navigations do: the
                 # tool closures cannot yield.
                 traced: list = []
+                steps = payload.get("steps") or DEFAULT_STEPS
                 tools = self._build_tools(
                     client, tool_cls, specs, nav_routes, budget,
                     None if anonymous else payload.get("studio_ops"),
@@ -421,6 +454,7 @@ class PydanticAIProxyClient:
                         turn_lock=payload.get("turn_lock"),
                         studio_editor=studio_editor,
                     ),
+                    steps=steps,
                 )
                 # The name the SERVER serves, not the id we store. The
                 # production agent runs in router mode and answers to
@@ -445,11 +479,14 @@ class PydanticAIProxyClient:
                 # a 32k model with a long thread asks for more than exists.
                 agent = agent_cls(
                     model, system_prompt=system, tools=tools,
+                    capabilities=[_stage_notices(steps)], retries=steps.retries,
                     model_settings=settings_cls(
                         max_tokens=_reply_ceiling(payload, system, message)),
                 )
+                _require_tools(agent, steps)
                 async for event in self._run(
                     agent, message, start, pending_nav, name_cache, traced,
+                    request_limit=steps.request_limit,
                 ):
                     yield event
         except (httpx.HTTPError, ValueError, TypeError, KeyError,
@@ -469,7 +506,8 @@ class PydanticAIProxyClient:
     async def _run(self, agent, message: str, start: float,
                    pending_nav: list | None = None,
                    name_cache: dict | None = None,
-                   traced: list | None = None) -> AsyncIterator[str]:
+                   traced: list | None = None,
+                   request_limit: int = REQUEST_LIMIT) -> AsyncIterator[str]:
         """Translate PydanticAI's event stream into our SSE vocabulary.
 
         The per-event decision lives in `_translate`, flat, rather than as a
@@ -478,7 +516,8 @@ class PydanticAIProxyClient:
         """
         state = {"streaming": False, "text_len": 0, "tool_calls": 0,
                  "name_cache": name_cache if name_cache is not None else {},
-                 "usage": {"input_tokens": 0, "output_tokens": 0}}
+                 "usage": {"input_tokens": 0, "output_tokens": 0},
+                 "gate": MarkupGate(), "request_limit": request_limit}
         _, limit_exceeded, unexpected = _limits_api()
         spent = False
         try:
@@ -491,6 +530,8 @@ class PydanticAIProxyClient:
             spent = True
             state["text_len"] += len(BUDGET_SPENT_REPLY)
             yield _sse("chunk", {"text": BUDGET_SPENT_REPLY})
+            yield _sse("status", {"phase": "spent", "detail": BUDGET_SPENT_REPLY,
+                                  "elapsed": round(time.time() - start, 1)})
         _log_turn(state, start, spent)
 
         if not state["text_len"]:
@@ -506,7 +547,7 @@ class PydanticAIProxyClient:
         """The run's events in our SSE vocabulary, within the turn's request
         limit."""
         limits_cls = _limits_api()[0]
-        kwargs = ({"usage_limits": limits_cls(request_limit=REQUEST_LIMIT)}
+        kwargs = ({"usage_limits": limits_cls(request_limit=state["request_limit"])}
                   if limits_cls else {})
         async with agent.run_stream_events(message, **kwargs) as events:
             async for ev in events:
@@ -528,11 +569,12 @@ class PydanticAIProxyClient:
 
         if kind == "function_tool_call":
             state["tool_calls"] += 1
-            return [self._tool_status(ev, state["name_cache"], start)]
+            return [*self._flushed(state, start),
+                    self._tool_status(ev, state["name_cache"], start)]
 
         if kind == "agent_run_result":
             state["usage"] = self._usage_of(ev) or state["usage"]
-            return []
+            return self._flushed(state, start)
 
         # `part_start` carries the FIRST piece of a text part; the deltas
         # that follow carry the rest. Handling only the deltas dropped the
@@ -563,6 +605,19 @@ class PydanticAIProxyClient:
             # Not counted in text_len: a turn that only reasoned produced no
             # answer, and the truncated status below is right to say so.
             return [_sse("thinking", {"text": text})]
+        gate = state.setdefault("gate", MarkupGate())
+        held = gate.next_part() if kind == "part_start" else ""
+        return self._reader_text(held + gate.feed(text), state, start)
+
+    def _flushed(self, state: dict, start: float) -> list[str]:
+        """What the gate was still holding: the part it was reading is over."""
+        return self._reader_text(state.setdefault("gate", MarkupGate()).flush(), state, start)
+
+    @staticmethod
+    def _reader_text(text: str, state: dict, start: float) -> list[str]:
+        """SSE events for text that reached the reader; none for no text."""
+        if not text:
+            return []
         state["text_len"] += len(text)
         out = [_sse("chunk", {"text": text})]
         if not state["streaming"]:
