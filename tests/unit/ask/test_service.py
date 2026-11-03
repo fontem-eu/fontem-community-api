@@ -610,6 +610,13 @@ class TestWhatAnAnswerKeeps:
         )
         assert turn.answer == "**The answer**, with everything it needs, country by country."
 
+    def test_a_corrected_answer_beats_a_longer_first_go(self):
+        first = "The EU would raise 200 billion, country by country. " * 12
+        second = "The EU would raise 92 billion, country by country. " * 9
+        turn = self._turn(("chunk", {"text": first}), ("status", {"phase": "sent_back"}),
+                          ("chunk", {"text": second}))
+        assert turn.answer == second
+
     def test_other_status_events_leave_the_text_alone(self):
         turn = self._turn(("chunk", {"text": "The answer."}),
                           ("status", {"phase": "streaming", "detail": "Writing response..."}))

@@ -207,3 +207,62 @@ class TestWhatTheAnswerIsAskedFor:
 
     def test_the_language_is_left_to_the_platforms_setting(self):
         assert "language of the question" not in self.LAYER
+
+
+class _Part:
+    def __init__(self, content, kind="tool-return"):
+        self.content, self.part_kind = content, kind
+
+
+class _Message:
+    def __init__(self, *parts):
+        self.parts = parts
+
+
+class _Ctx:
+    def __init__(self, *results):
+        self.messages = [_Message(_Part(r)) for r in results]
+
+
+class TestReplyChecks:
+    def _figures(self, text, *results, asked="How much?"):
+        return harness.figures_from_the_data(asked)(_Ctx(*results), text)
+
+    def test_a_stub_is_sent_back_and_an_answer_is_not(self):
+        assert harness.not_a_stub(None, "Now I'll add a chart and write the answer.")
+        assert harness.not_a_stub(None, "x" * harness.LEAST_ANSWER) is None
+
+    def test_a_remembered_figure_is_named(self):
+        notice = self._figures("The EU would raise 200 billion.", '{"sum": 92.25}')
+        assert "200 billion" in notice and "calculate" in notice
+
+    def test_a_figure_from_a_tool_passes(self):
+        assert self._figures("The EU would raise 92 billion.", '{"total": 92250000000}') is None
+
+    def test_a_figure_from_the_question_passes(self):
+        assert self._figures("Not 90%.", asked="Does it really hold 90%?") is None
+
+    def test_only_tool_returns_count_as_sources(self):
+        ctx = _Ctx()
+        ctx.messages = [_Message(_Part("The 200 billion I recall", kind="text"))]
+        assert harness.figures_from_the_data("q")(ctx, "It is 200 billion.")
+
+    def test_both_checks_are_on(self):
+        assert harness.not_a_stub in harness.reply_checks("q") and len(harness.reply_checks("q")) == 2
+
+
+class TestDeriving:
+    def test_with_the_sandbox_it_says_python_and_files(self, monkeypatch):
+        monkeypatch.setattr(harness.calc_tools, "SANDBOX_URL", "http://sandbox")
+        layer = harness.prompt_layer(Route.RESEARCH)
+        assert "read_csv" in layer and "@DERIVING@" not in layer
+
+    def test_without_it_it_does_not_promise_them(self, monkeypatch):
+        monkeypatch.setattr(harness.calc_tools, "SANDBOX_URL", "")
+        layer = harness.prompt_layer(Route.RESEARCH)
+        assert "read_csv" not in layer and "@DERIVING@" not in layer
+
+    def test_calculate_stays_open_after_the_looking(self):
+        assert harness.calc_tools.CALC_TOOL_NAME in harness.CLOSING_TOOLS
+        assert harness.ASK_TOOLS <= harness.CLOSING_TOOLS
+        assert "calculate" in harness.closing_directive(Route.RESEARCH)

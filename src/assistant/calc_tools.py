@@ -32,18 +32,35 @@ import ast
 import json
 import math
 import operator
+import os
 import re
 import statistics
 import time
 
 CALC_TOOL_NAME = "mcp__gmr__calculate"
 
+#: The sandbox (src/sandbox), where it is deployed. Without it this tool is the
+#: small evaluator below, which is also what answers plain arithmetic with it.
+SANDBOX_URL = (os.environ.get("SANDBOX_URL") or "").rstrip("/")
+
+_PYTHON_DESCRIPTION = (
+    "Runs Python and returns what it prints and its last expression. Use it for "
+    "EVERY figure you derive, instead of working it out yourself: sums, ratios, "
+    "interpolation, statistics, regressions. pandas (`pd`) and numpy (`np`) are "
+    "ready; scipy, statsmodels and the standard library can be imported. Each "
+    "look-up's whole result is a file in the working directory, named in that "
+    "result: `pd.read_csv('q3.csv')`, even when you were shown only part of it. Read "
+    "the files rather than copying numbers. Do everything in one call and print a "
+    "table: nothing is kept between calls. There is no network and no other file, "
+    "and a run stops after 30 seconds."
+)
+
 CALC_TOOLS: list[dict] = [
     {
         "type": "function",
         "function": {
             "name": CALC_TOOL_NAME,
-            "description": (
+            "description": _PYTHON_DESCRIPTION if SANDBOX_URL else (
                 "Evaluates a short Python-syntax calculation exactly and "
                 "returns the result. Use this for EVERY derived figure — "
                 "sums, differences, ratios, percentage changes, including "
@@ -526,3 +543,62 @@ def execute(args: dict) -> str:
     except (ValueError, SyntaxError, TypeError, OverflowError) as exc:
         return json.dumps({"error": str(exc) or type(exc).__name__})
     return json.dumps({"expression": expression, "result": result})
+
+
+#: What of a run reaches the model. Whatever a run says, this is its share.
+_MAX_RUN_OUTPUT = 12_000
+
+
+def _bound_values(args: dict) -> dict:
+    """The named values as the small evaluator would read them, where it can."""
+    bound = {}
+    for name, value in (args.get("values") or {}).items():
+        try:
+            bound[name] = _check_value(name, value)
+        except ValueError:
+            bound[name] = value
+    return bound
+
+
+async def _sandboxed(client, code: str, values: dict, files: dict) -> str:
+    """One run in the sandbox. Always JSON text, never an exception."""
+    try:
+        resp = await client.post(f"{SANDBOX_URL}/run", timeout=60.0,
+                                 json={"code": code, "values": values, "files": files})
+        report = resp.json()
+    except Exception as exc:  # pylint: disable=broad-except
+        return json.dumps({"error": f"the calculator could not be reached ({type(exc).__name__})",
+                           "hint": "plain arithmetic still works here; try again if you "
+                                   "need more"})
+    if not isinstance(report, dict):
+        return json.dumps({"error": "the calculator gave no usable answer"})
+    if report.get("refused"):
+        return json.dumps({"error": "the calculator is not available"})
+    out = {"expression": code if len(code) <= 200 else f"{code[:200]}…"}
+    if report.get("stdout"):
+        out["stdout"] = report["stdout"][:_MAX_RUN_OUTPUT]
+    if "result" in report:
+        out["result"] = report["result"]
+    if report.get("error"):
+        out["error"] = str(report["error"])[:2000]
+    if not {"stdout", "result", "error"} & set(out):
+        out["error"] = "the code produced nothing: print what you need, or end with an expression"
+    text = json.dumps(out)
+    if len(text) <= _MAX_RUN_OUTPUT:
+        return text
+    return json.dumps({**out, "result": str(out.get("result"))[:_MAX_RUN_OUTPUT // 2],
+                       "truncated": True})
+
+
+async def run(client, args: dict, files=None) -> str:
+    """Arithmetic here, anything else in the sandbox.
+
+    The small evaluator answers first: it is instant and needs nothing else up.
+    Whatever it refuses goes to the sandbox, where real Python either works or
+    gives a real error.
+    """
+    quick = execute(args)
+    if not SANDBOX_URL or "error" not in json.loads(quick):
+        return quick
+    code = str(args.get("expression") or "").strip()
+    return await _sandboxed(client, code, _bound_values(args), files.all() if files else {})

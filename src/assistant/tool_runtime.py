@@ -1105,8 +1105,11 @@ class ToolRuntime:
             _record_call(traced, call_id, name, args, result, started, 0)
             return result, 0
 
-        raw = _with_at_block(
-            await self.execute_tool(client, name, args), at_block)
+        files = getattr(budget, "files", None)
+        if name == calc_tools.CALC_TOOL_NAME:
+            raw = await calc_tools.run(client, args, files)
+        else:
+            raw = _with_at_block(await self.execute_tool(client, name, args), at_block)
         # Keep the id->name mapping fresh from every result, so the status
         # line says "Investigating Siemens Energy AG/ADR" rather than a UUID.
         # Read from the FULL result, before the budget cap truncates it.
@@ -1117,6 +1120,8 @@ class ToolRuntime:
         capped, budget[0] = tool_budget.cap_tool_result(
             raw, budget[0], tool_budget.per_result_cap(budget))
         _record_call(traced, call_id, name, args, capped, started, len(raw))
+        if files is not None and calc_tools.SANDBOX_URL and _returns_data(name):
+            capped += files.add(raw)
         return capped, len(raw)
 
     async def _search_entities(self, client: httpx.AsyncClient, args: dict) -> str:
@@ -1603,6 +1608,14 @@ _LOCAL_TOOLS = frozenset({
     probe_tools.PROBE_TOOL_NAME, calc_tools.CALC_TOOL_NAME,
     "mcp__gmr__propose_edit", "mcp__gmr__insert_widget",
 }) | harness.ASK_TOOLS
+
+
+def _returns_data(name: str) -> bool:
+    """Whether a tool's result is something to compute with, as opposed to a
+    calculation, an edit or an answer's own record."""
+    return name.startswith("mcp__gmr__") and (
+        name == probe_tools.PROBE_TOOL_NAME or name not in _LOCAL_TOOLS)
+
 
 _COMPOSED_TOOLS = {
     "mcp__gmr__search_entities": "_search_entities",

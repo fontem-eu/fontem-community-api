@@ -236,16 +236,16 @@ def _require_tools(agent, steps, traced: list | None = None) -> None:
     (`traced` is drained into the stream): what it writes next is not a
     continuation of it.
     """
-    if not steps.required_tools and not steps.least_answer:
+    if not steps.required_tools and not steps.reply_checks:
         return
     from pydantic_ai import ModelRetry  # pylint: disable=import-outside-toplevel
 
-    told: list[str] = []
+    told: list = []
 
     def check(ctx, text):
-        for notice in steps.unfinished(ctx, text):
-            if notice not in told:
-                told.append(notice)
+        for reason, notice in steps.unfinished(ctx, text):
+            if reason not in told:
+                told.append(reason)
                 if traced is not None:
                     traced.append(_sse("status", {"phase": SENT_BACK}))
                 raise ModelRetry(notice)

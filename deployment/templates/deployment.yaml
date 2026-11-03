@@ -43,6 +43,10 @@ spec:
           ports:
             - containerPort: 8001
           env:
+            {{- if and .Values.sandbox .Values.sandbox.enabled }}
+            - name: SANDBOX_URL
+              value: "http://fontem-sandbox:8002"
+            {{- end }}
             - name: JWT_SECRET
               valueFrom:
                 secretKeyRef:

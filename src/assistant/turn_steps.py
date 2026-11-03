@@ -91,10 +91,9 @@ class StepBudget:  # pylint: disable=too-many-instance-attributes
     #: them beats no reply.
     required_tools: frozenset[str] = frozenset()
     required_notice: str = ""
-    #: A reply shorter than this is sent back once, with `short_notice`. Models
-    #: stop on "Now I'll add a chart and write the answer." with steps to spare.
-    least_answer: int = 0
-    short_notice: str = ""
+    #: What else makes a reply not finished: `(ctx, text) -> notice or None`. Each
+    #: sends a reply back at most once, for the same reason.
+    reply_checks: tuple = ()
 
     @property
     def request_limit(self) -> int:
@@ -103,7 +102,7 @@ class StepBudget:  # pylint: disable=too-many-instance-attributes
         it is no longer offered gets a retry prompt from pydantic-ai, and this
         is what ends that."""
         return (self.lookups + self.closing_steps + 2
-                + (1 if self.required_tools else 0) + (1 if self.least_answer else 0))
+                + (1 if self.required_tools else 0) + len(self.reply_checks))
 
     @property
     def retries(self) -> int:
@@ -142,12 +141,15 @@ class StepBudget:  # pylint: disable=too-many-instance-attributes
                   if getattr(part, "part_kind", "") == "tool-call"}
         return not self.required_tools <= called
 
-    def unfinished(self, ctx, text: str) -> list[str]:
-        """What a model has to be told about a reply it thinks is finished."""
-        notices = [self.required_notice] if self.still_required(ctx) else []
-        if len((text or "").strip()) < self.least_answer:
-            notices.append(self.short_notice)
-        return notices
+    def unfinished(self, ctx, text: str) -> list[tuple[object, str]]:
+        """What a model has to be told about a reply it thinks is finished, each
+        with what identifies the reason, since a notice can name what it found."""
+        found = [("required", self.required_notice)] if self.still_required(ctx) else []
+        for check in self.reply_checks:
+            notice = check(ctx, text)
+            if notice:
+                found.append((check, notice))
+        return found
 
     def directive(self, ctx) -> str | None:
         """What the model has to be told at this stage, if anything."""

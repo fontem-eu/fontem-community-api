@@ -18,6 +18,7 @@ import pytest
 
 from src.assistant import calc_tools
 from src.assistant.tool_runtime import ToolRuntime
+from src.assistant.turn_files import TurnFiles
 
 
 def _calc(expression, values=None):
@@ -354,3 +355,89 @@ def test_the_string_rejection_says_what_to_do_instead():
     out = _calc("len('Apple Inc. (AAPL)') * 100")
     assert "only numbers are allowed" in out["error"]
     assert "do not retry" in out["error"]
+
+
+class _SandboxClient:
+    """Answers as src/sandbox does, and remembers what it was sent."""
+
+    def __init__(self, report=None, fails=False):
+        self.report, self.fails, self.sent = report or {}, fails, []
+
+    async def post(self, url, json=None, timeout=None):  # noqa: A002  # pylint: disable=redefined-outer-name
+        del timeout
+        self.sent.append((url, json))
+        if self.fails:
+            raise OSError("down")
+        report = self.report
+
+        class _Resp:
+            @staticmethod
+            def json():
+                return report
+        return _Resp()
+
+
+def _run_calc(client, args, files=None):
+    return json.loads(asyncio.run(calc_tools.run(client, args, files)))
+
+
+class TestWithTheSandbox:
+    @pytest.fixture(autouse=True)
+    def _sandbox(self, monkeypatch):
+        monkeypatch.setattr(calc_tools, "SANDBOX_URL", "http://sandbox:8002")
+
+    def test_plain_arithmetic_never_leaves(self):
+        client = _SandboxClient()
+        assert _run_calc(client, {"expression": "1200 + 34"})["result"] == 1234
+        assert not client.sent
+
+    def test_what_the_evaluator_refuses_goes_to_the_sandbox_with_the_files(self):
+        client = _SandboxClient({"result": 3, "stdout": ""})
+        files = TurnFiles()
+        files.add('{"a": 1}')
+        out = _run_calc(client, {"expression": "import pandas as pd\n3"}, files)
+        assert out["result"] == 3
+        url, body = client.sent[0]
+        assert url == "http://sandbox:8002/run" and "q1.json" in body["files"]
+
+    def test_numeric_strings_in_values_are_numbers_there_too(self):
+        client = _SandboxClient({"result": 1})
+        _run_calc(client, {"expression": "import math\nmath.ceil(a)", "values": {"a": "2.5"}})
+        assert client.sent[0][1]["values"] == {"a": 2.5}
+
+    def test_values_that_are_not_numbers_are_passed_as_they_are(self):
+        client = _SandboxClient({"result": 1})
+        _run_calc(client, {"expression": "len(s.split())", "values": {"s": "a b"}})
+        assert client.sent[0][1]["values"] == {"s": "a b"}
+
+    def test_a_run_that_fails_says_why(self):
+        out = _run_calc(_SandboxClient({"error": "KeyError: 'x' (line 2)", "stdout": ""}),
+                        {"expression": "import os\nd['x']"})
+        assert "KeyError" in out["error"]
+
+    def test_a_run_that_says_nothing_is_told_so(self):
+        out = _run_calc(_SandboxClient({"stdout": ""}), {"expression": "import os\nx = 1"})
+        assert "print" in out["error"]
+
+    def test_a_sandbox_that_is_down_is_an_error_not_an_exception(self):
+        out = _run_calc(_SandboxClient(fails=True), {"expression": "import os"})
+        assert "could not be reached" in out["error"]
+
+    def test_a_run_that_could_not_be_confined_is_not_reported_as_a_result(self):
+        out = _run_calc(_SandboxClient({"refused": "no Landlock"}), {"expression": "import os"})
+        assert out == {"error": "the calculator is not available"}
+
+    def test_long_output_is_cut(self):
+        out = _run_calc(_SandboxClient({"result": "x" * 100_000}), {"expression": "import os"})
+        assert out["truncated"] is True and len(out["result"]) < 100_000
+
+    def test_the_code_is_not_echoed_at_length(self):
+        code = "import os\n" + "x = 1\n" * 200
+        out = _run_calc(_SandboxClient({"result": 1}), {"expression": code})
+        assert len(out["expression"]) < 300
+
+
+def test_without_the_sandbox_a_refusal_stands(monkeypatch):
+    monkeypatch.setattr(calc_tools, "SANDBOX_URL", "")
+    out = _run_calc(_SandboxClient(), {"expression": "import os"})
+    assert "error" in out

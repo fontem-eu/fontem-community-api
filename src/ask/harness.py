@@ -23,13 +23,17 @@ from __future__ import annotations
 import json
 import uuid
 
+from src.ask import grounding
 from src.ask.routing import Route
+from src.assistant import calc_tools
 from src.services import studio_validation
 
 RECORD_VERDICTS = "mcp__gmr__ask_record_verdicts"
 LOG_GAP = "mcp__gmr__ask_log_gap"
 ADD_CHART = "mcp__gmr__ask_add_chart"
 ASK_TOOLS = frozenset({RECORD_VERDICTS, LOG_GAP, ADD_CHART})
+#: Open once the looking has stopped: an answer still has to work its figures out.
+CLOSING_TOOLS = ASK_TOOLS | {calc_tools.CALC_TOOL_NAME}
 
 #: The verdict scale, most to least supportive, then the two that are not
 #: verdicts on the data at all. Neutral words on purpose: the page states what
@@ -231,8 +235,7 @@ once, then query with every dimension filtered, or slices get added together. \
 Money in the WID datasets is in each country's own currency (Sweden's is kronor): \
 divide by `xlceux` in `wid_macro`, local currency per euro, before adding \
 countries up or comparing them with a sum in euros.
-- Let the query do the arithmetic (MIN, MAX, percentile_cont): never copy a \
-column of numbers into `calculate`, which is for a single derived figure.
+@DERIVING@
 - Look at the data before answering. Every figure about the world must come \
 from a tool result in this turn; use `calculate` for anything you derive. No \
 remembered figures, no other sources' numbers, and no guess at where a claim \
@@ -263,6 +266,17 @@ section "What the data can't tell you", and call `ask_log_gap` once.
 query or a chart that failed. If a chart does not work out, leave it out.
 - Neutral and factual. No opinions on parties, people or policies.
 """
+
+_DERIVING_BY_HAND = """\
+- Let the query do the arithmetic (MIN, MAX, percentile_cont): never copy a \
+column of numbers into `calculate`, which is for a single derived figure."""
+
+_DERIVING_IN_PYTHON = """\
+- Work out everything you derive with `calculate`, which runs Python with pandas, \
+numpy, scipy and statsmodels. Each look-up's whole result is saved as a file, named \
+in that result: `pd.read_csv("q3.csv")`. Read the files rather than copying numbers, \
+and never work a figure out in your reasoning. One script for all of it, printing a \
+table, beats one call per country."""
 
 _PLOTS = """\
 - `ask_add_chart` answers with what the chart `shows`: its rows and their `sum`. \
@@ -328,6 +342,45 @@ SHORT_NOTICE = ("That is all the reader would see, and it is not an answer. Add 
                 "chart if the answer needs one and you have not, then write the "
                 "complete answer now. If that was already the complete answer, "
                 "write it again.")
+#: How many untraced figures a notice names: enough to act on.
+_NAMED_FIGURES = 12
+
+
+def not_a_stub(_ctx, text: str) -> str | None:
+    """A reply about what the model is going to do is not an answer."""
+    return SHORT_NOTICE if len((text or "").strip()) < LEAST_ANSWER else None
+
+
+def _tool_results(ctx) -> list[str]:
+    return [str(getattr(part, "content", ""))
+            for message in ctx.messages or ()
+            for part in getattr(message, "parts", ())
+            if getattr(part, "part_kind", "") == "tool-return"]
+
+
+def figures_from_the_data(asked: str):
+    """The reply check that holds an answer to its sources.
+
+    The figures on the page are counted against the turn's tool results anyway,
+    and the reader is told which could not be traced. Told after the page is
+    written, that is a warning; told before, it is a correction. A real answer
+    opened on a remembered 200 billion above a chart adding up to 92.
+    """
+    def check(ctx, text: str) -> str | None:
+        untraced = grounding.check(text or "", [*_tool_results(ctx), asked]).untraced
+        if not untraced:
+            return None
+        named = ", ".join(untraced[:_NAMED_FIGURES])
+        return (f"These figures in your answer come from no tool result: {named}. A figure "
+                "has to be a number from your look-ups or the output of `calculate`. Work "
+                "each one out with `calculate`, or take it out; an assumption you already "
+                "label as one, such as the rate of a proposal, can stay. Then write the "
+                "complete answer again.")
+    return check
+
+
+def reply_checks(asked: str) -> tuple:
+    return (not_a_stub, figures_from_the_data(asked))
 
 
 def required_tools(route: Route) -> frozenset[str]:
@@ -344,13 +397,15 @@ def closing_directive(route: Route) -> str:
         steps.insert(0, "call `ask_record_verdicts` once with every claim, unless you "
                         "already have, using cant_check for what you could not establish")
     numbered = " ".join(f"({n}) {step}." for n, step in enumerate(steps, 1))
-    return ("You have finished looking: the look-up tools are closed. Using only what "
-            f"you have already retrieved, now: {numbered} Write nothing else first.")
+    return ("You have finished looking: the look-up tools are closed, and `calculate` "
+            f"is still open. Using only what you have already retrieved, now: {numbered} "
+            "Write nothing else first.")
 
 
 def prompt_layer(route: Route, *, revising: bool = False) -> str:
     """The system-prompt section an answered route adds to the turn."""
-    layer = _COMMON + _PLOTS
+    deriving = _DERIVING_IN_PYTHON if calc_tools.SANDBOX_URL else _DERIVING_BY_HAND
+    layer = _COMMON.replace("@DERIVING@", deriving) + _PLOTS
     if route is Route.FACT_CHECK:
         layer += "\n" + _FACT_CHECK
     if revising:
