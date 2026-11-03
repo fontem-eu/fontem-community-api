@@ -33,6 +33,7 @@ from src.assistant.credential_repository import CredentialRepository, McpTokenRe
 from src.assistant.model_prefs import ModelPreferenceRepository
 from src.assistant.service import AssistantService, ProxyClient
 from src.ask.repository import AskRepository
+from src.ask.allowance import Allowance, AllowanceRepository
 from src.ask.answers import AnswerRepository
 from src.ask.question_check import QuestionCheck
 from src.ask.routing import AskRouter
@@ -904,6 +905,10 @@ class AssistantProvider(Provider):
     @provide(scope=Scope.REQUEST)
     def answer_repository(self, session: AsyncSession) -> AnswerRepository:
         return AnswerRepository(session)
+
+    @provide(scope=Scope.REQUEST)
+    def ask_allowance(self, session: AsyncSession) -> Allowance:
+        return Allowance(AllowanceRepository(session))
 
     @provide(scope=Scope.REQUEST)
     def ask_stores(self, repo: AskRepository, answers: AnswerRepository) -> AskStores:

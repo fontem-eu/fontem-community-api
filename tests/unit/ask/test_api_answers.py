@@ -8,6 +8,7 @@ import pytest
 from src.assistant.context import TurnLimits
 from src.assistant.repository import InMemoryAssistRepository
 from src.assistant.service import AssistantService
+from src.ask.answers import visitor_hash
 from tests.ask_fakes import FakeCheck, InMemoryAnswerRepository
 from tests.conftest import _stable_uuid, make_headers, seed_user
 
@@ -40,12 +41,20 @@ def _proxy(services):
     return proxy
 
 
-def make_answer(services, owner=None, visibility="private", question="How many contracts?"):
-    """An answer with one revision; ``owner`` is a test label ("user-1")."""
+KEY = "k" * 40
+AS_VISITOR = {"X-Visitor-Key": KEY}
+AS_OTHER_VISITOR = {"X-Visitor-Key": "z" * 40}
+
+
+def make_answer(services, owner=None, visibility="private", question="How many contracts?",
+                key=KEY):
+    """An answer with one revision; ``owner`` is a test label ("user-1"), and
+    with none it is a visitor's, the one holding ``key``."""
     repo = services["answer_repo"]
     owner = _stable_uuid(owner) if owner else None
     answer = run(repo.create(owner_id=owner, question=question, route="research",
-                             visibility=visibility, status="ready"))
+                             visibility=visibility, status="ready",
+                             visitor_key_hash=None if owner else visitor_hash(key)))
     run(repo.add_revision(answer, body_md="There were 1,234 contracts.", charts=[],
                           verdicts=[], gaps=[], grounding={}, instruction="",
                           requested_by=owner, requested_as="asker", model="m"))
@@ -57,23 +66,52 @@ H1, H2, ADMIN = (make_headers("user-1"), make_headers("user-2"), make_headers("a
 
 @pytest.mark.usefixtures("proxy")
 class TestRead:
-    def test_a_private_answer_is_404_to_everyone_but_its_owner_and_admins(self, client, services):
+    def test_a_private_answer_is_404_to_everyone_but_its_owner_even_admins(self, client, services):
         answer = make_answer(services, owner="user-1")
-        assert client.get(f"/answers/{answer.id}").status_code == 404
-        assert client.get(f"/answers/{answer.id}", headers=H2).status_code == 404
+        for headers in (None, H2, ADMIN, AS_VISITOR):
+            assert client.get(f"/answers/{answer.id}", headers=headers).status_code == 404
         mine = client.get(f"/answers/{answer.id}", headers=H1).json()
         assert mine["mine"] is True and mine["current"]["body_md"].startswith("There were")
         assert mine["can"] == {"revise": True, "publish": True, "unpublish": False,
                                "remove": False, "restore": False, "delete": True}
-        admin = client.get(f"/answers/{answer.id}", headers=ADMIN).json()
-        assert admin["can"]["remove"] is True and admin["mine"] is False
 
-    def test_a_visitors_answer_is_anyones_to_read_and_nobodys_to_change(self, client, services):
+    def test_nothing_an_admin_can_do_reaches_a_users_private_answer(self, client, services):
+        answer = make_answer(services, owner="user-1")
+        url = f"/answers/{answer.id}"
+        assert client.post(f"{url}/remove", headers=ADMIN, json={"reason": "x"}).status_code == 404
+        assert client.post(f"{url}/restore", headers=ADMIN).status_code == 404
+        assert client.post(f"{url}/publish", headers=ADMIN).status_code == 404
+        assert client.post(f"{url}/revise", headers=ADMIN,
+                           json={"feedback": "Recount it."}).status_code == 404
+        assert client.delete(url, headers=ADMIN).status_code == 404
+        for path in ("mine", "public", "held", "anonymous"):
+            items = client.get(f"/answers/{path}", headers=ADMIN).json()["items"]
+            assert answer.id not in [a["id"] for a in items], path
+
+    def test_a_visitors_answer_is_theirs_and_the_admins(self, client, services):
+        answer = make_answer(services)
+        for headers in (None, H1, AS_OTHER_VISITOR):
+            assert client.get(f"/answers/{answer.id}", headers=headers).status_code == 404
+        view = client.get(f"/answers/{answer.id}", headers=AS_VISITOR).json()
+        assert view["anonymous"] is True and view["mine"] is True and view["listed"] is False
+        assert view["can"]["publish"] is True and view["can"]["revise"] is True
+        admin = client.get(f"/answers/{answer.id}", headers=ADMIN).json()
+        assert admin["mine"] is False and admin["can"]["publish"] is False
+
+    def test_a_public_answer_is_anyones_to_read_and_only_its_owners_to_change(self, client, services):
         answer = make_answer(services, visibility="public")
         view = client.get(f"/answers/{answer.id}").json()
         assert view["anonymous"] is True and view["listed"] is True
         assert not any(view["can"].values())
         assert not any(client.get(f"/answers/{answer.id}", headers=H1).json()["can"].values())
+        assert client.get(f"/answers/{answer.id}",
+                          headers=AS_VISITOR).json()["can"]["unpublish"] is True
+
+    def test_a_malformed_key_is_no_key(self, client, services):
+        answer = make_answer(services, key="k" * 40)
+        for key in ("short", "k" * 40 + "!"):
+            assert client.get(f"/answers/{answer.id}",
+                              headers={"X-Visitor-Key": key}).status_code == 404
 
     def test_an_address_that_is_not_an_answer(self, client):
         assert client.get("/answers/not-a-uuid").status_code in (400, 404, 422)
@@ -83,20 +121,64 @@ class TestRead:
         make_answer(services, owner="user-1", question="mine?")
         make_answer(services, owner="user-2", question="theirs?")
         make_answer(services, visibility="public", question="public?")
-        make_answer(services, visibility="pending", question="held?")
+        make_answer(services, owner="user-2", visibility="pending", question="held?")
+        make_answer(services, question="a visitor's?")
         mine = client.get("/answers/mine", headers=H1).json()["items"]
         assert [a["question"] for a in mine] == ["mine?"]
         assert mine[0]["path"].startswith("/answers/")
         assert [a["question"] for a in client.get("/answers/public").json()["items"]] == [
             "public?"]
-        assert client.get("/answers/mine").status_code == 401
+        assert client.get("/answers/mine").json()["items"] == []
+        visitor = client.get("/answers/mine", headers=AS_VISITOR).json()["items"]
+        assert {a["question"] for a in visitor} == {"public?", "a visitor's?"}
         assert client.get("/answers/held", headers=H1).status_code == 403
         held = client.get("/answers/held", headers=ADMIN).json()["items"]
         assert [a["question"] for a in held] == ["held?"]
 
+    def test_only_administrators_browse_what_visitors_asked(self, client, services):
+        make_answer(services, owner="user-1", question="a user's?")
+        make_answer(services, question="a visitor's?")
+        make_answer(services, visibility="public", question="a visitor's, published?")
+        assert client.get("/answers/anonymous").status_code == 401
+        assert client.get("/answers/anonymous", headers=H1).status_code == 403
+        items = client.get("/answers/anonymous", headers=ADMIN).json()["items"]
+        assert {a["question"] for a in items} == {"a visitor's?", "a visitor's, published?"}
+
+
+@pytest.mark.usefixtures("proxy")
+class TestClaim:
+    def test_signing_in_makes_what_you_asked_yours(self, client, services):
+        answer = make_answer(services, question="asked before signing up?")
+        other = make_answer(services, question="someone else's?", key="z" * 40)
+        assert client.post("/answers/claim", headers=AS_VISITOR).status_code == 401
+        done = client.post("/answers/claim", headers={**H1, **AS_VISITOR})
+        assert done.json() == {"claimed": 1}
+        assert answer.visitor_key_hash is None
+        assert other.visitor_key_hash == visitor_hash("z" * 40) and other.owner_id is None
+        mine = client.get("/answers/mine", headers=H1).json()["items"]
+        assert [a["id"] for a in mine] == [answer.id]
+        # The key no longer opens it, and neither does being an administrator.
+        for headers in (AS_VISITOR, ADMIN):
+            assert client.get(f"/answers/{answer.id}", headers=headers).status_code == 404
+
+    def test_claiming_with_no_key_claims_nothing(self, client, services):
+        make_answer(services)
+        assert client.post("/answers/claim", headers=H1).json() == {"claimed": 0}
+
 
 @pytest.mark.usefixtures("proxy")
 class TestPublish:
+    def test_a_visitor_publishes_and_withdraws_their_own(self, client, services):
+        answer = make_answer(services)
+        assert client.post(f"/answers/{answer.id}/publish",
+                           headers=AS_OTHER_VISITOR).status_code == 404
+        done = client.post(f"/answers/{answer.id}/publish", headers=AS_VISITOR)
+        assert done.status_code == 200 and done.json()["visibility"] == "public"
+        assert client.get(f"/answers/{answer.id}").status_code == 200
+        back = client.post(f"/answers/{answer.id}/unpublish", headers=AS_VISITOR)
+        assert back.json()["visibility"] == "private"
+        assert client.get(f"/answers/{answer.id}").status_code == 404
+
     def test_the_owner_publishes_after_the_check(self, client, services):
         answer = make_answer(services, owner="user-1")
         assert client.post(f"/answers/{answer.id}/publish", headers=H2).status_code == 404
@@ -136,15 +218,20 @@ class TestRevise:
         assert [(r["n"], r["requested_as"]) for r in history] == [(1, "asker"), (2, "owner")]
 
     @pytest.mark.usefixtures("proxy")
-    def test_a_visitors_answer_is_revised_by_administrators_only(self, client, services):
-        answer = make_answer(services, visibility="public")
+    def test_a_visitor_revises_their_own_answer_and_nobody_elses(self, client, services):
+        answer = make_answer(services)
         body = {"feedback": "Add the 2023 figures."}
-        assert client.post(f"/answers/{answer.id}/revise", json=body).status_code == 401
+        assert client.post(f"/answers/{answer.id}/revise", json=body).status_code == 404
         assert client.post(f"/answers/{answer.id}/revise", headers=H1,
-                           json=body).status_code == 403
-        assert client.post(f"/answers/{answer.id}/revise", headers=ADMIN,
+                           json=body).status_code == 404
+        assert client.post(f"/answers/{answer.id}/revise", headers=AS_OTHER_VISITOR,
+                           json=body).status_code == 404
+        assert client.post(f"/answers/{answer.id}/revise", headers=AS_VISITOR,
                            json=body).status_code == 200
         assert answer.revision == 2
+        assert client.post(f"/answers/{answer.id}/revise", headers=ADMIN,
+                           json=body).status_code == 200
+        assert answer.revision == 3
 
     @pytest.mark.usefixtures("proxy")
     def test_bad_feedback_on_a_public_answer_is_refused(self, client, services):
@@ -170,6 +257,11 @@ class TestModerate:
         assert client.delete(f"/answers/{answer.id}", headers=H1).status_code == 403
         assert client.delete(f"/answers/{answer.id}", headers=ADMIN).status_code == 204
         assert client.get(f"/answers/{answer.id}").status_code == 404
+
+    def test_a_visitor_deletes_their_own(self, client, services):
+        answer = make_answer(services)
+        assert client.delete(f"/answers/{answer.id}", headers=AS_OTHER_VISITOR).status_code == 404
+        assert client.delete(f"/answers/{answer.id}", headers=AS_VISITOR).status_code == 204
 
     def test_the_owner_deletes_their_own(self, client, services):
         answer = make_answer(services, owner="user-1")

@@ -86,6 +86,24 @@ class InMemoryAnswerRepository:
                 and (before is None or a.updated_at < before)]
         return sorted(rows, key=lambda a: a.updated_at, reverse=True)[:limit]
 
+    async def of_visitor(self, key_hash: str, limit: int, before=None) -> list[AnswerModel]:
+        rows = [a for a in self.answers.values()
+                if a.visitor_key_hash == key_hash and a.owner_id is None and a.revision > 0
+                and (before is None or a.updated_at < before)]
+        return sorted(rows, key=lambda a: a.updated_at, reverse=True)[:limit]
+
+    async def anonymous(self, limit: int, before=None) -> list[AnswerModel]:
+        rows = [a for a in self.answers.values() if a.owner_id is None and a.revision > 0
+                and (before is None or a.created_at < before)]
+        return sorted(rows, key=lambda a: a.created_at, reverse=True)[:limit]
+
+    async def claim(self, key_hash: str, owner_id: str) -> int:
+        rows = [a for a in self.answers.values()
+                if a.visitor_key_hash == key_hash and a.owner_id is None]
+        for row in rows:
+            row.owner_id, row.visitor_key_hash = owner_id, None
+        return len(rows)
+
     async def with_visibility(self, visibility: str, limit: int, before=None) -> list[AnswerModel]:
         rows = [a for a in self.answers.values()
                 if a.visibility == visibility and a.revision > 0
@@ -102,6 +120,29 @@ class InMemoryAnswerRepository:
 
     async def touch(self, answer: AnswerModel) -> None:
         answer.updated_at = datetime.now(timezone.utc)
+
+    async def commit(self) -> None:
+        self.commits += 1
+
+
+class InMemoryAllowanceRepository:
+    """src/ask/allowance.py AllowanceRepository, in memory."""
+
+    def __init__(self) -> None:
+        self.spends: list[tuple[str, str, datetime]] = []
+        self.commits = 0
+
+    async def hold(self, subject: str) -> None:
+        del subject
+
+    async def spent_since(self, subject: str, since: datetime) -> list[datetime]:
+        return [at for who, _, at in self.spends if who == subject and at > since]
+
+    async def add(self, subject: str, kind: str, at: datetime) -> None:
+        self.spends.append((subject, kind, at))
+
+    async def forget_before(self, before: datetime) -> None:
+        self.spends = [row for row in self.spends if row[2] >= before]
 
     async def commit(self) -> None:
         self.commits += 1

@@ -5,8 +5,8 @@ POST /ask/stream    the answer, as server-sent events; it is kept as a
                     structured answer at /answers/<id> (src/api/routers/answers.py)
 GET  /ask/allowance what is left of the caller's allowance
 
-Open to signed-out visitors, who get a small daily allowance of answers per
-address (rate_limit.ASK_ANON_LIMIT); lookups spend nothing.
+Open to signed-out visitors, who get a small allowance per address
+(src/ask/allowance.py); lookups spend nothing, and signed-in users have no quota.
 """
 from __future__ import annotations
 
@@ -14,12 +14,14 @@ from collections.abc import AsyncGenerator
 from typing import Annotated
 
 from dishka.integrations.fastapi import FromDishka, inject
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
-from src.api.auth import get_optional_user
-from src.api.rate_limit import ask_allowance, ask_allowed, ask_route_allowed
+from src.api.auth import JWT_SECRET, get_optional_user
+from src.api.rate_limit import ask_route_allowed, client_ip
+from src.ask.allowance import QUESTION, Allowance, subject_of
+from src.ask.answers import visitor_hash
 from src.ask.routing import ANSWERED, Route, RouteDecision
 from src.ask.service import AskRequest, AskService
 from src.assistant.credential_repository import CredentialRepository
@@ -28,6 +30,9 @@ from src.assistant.model_prefs import ModelPreferenceRepository
 from src.domain.user import User
 
 router = APIRouter(prefix="/ask", tags=["ask"])
+
+#: The key of a visitor's browser, which makes their answers theirs.
+VisitorKey = Annotated[str | None, Header(alias="X-Visitor-Key", max_length=128)]
 
 #: The question itself. Longer is not a search-bar query.
 MAX_QUERY_CHARS = 1_000
@@ -66,12 +71,18 @@ async def route_query(
 
 
 @router.get("/allowance")
+@inject
 async def allowance(
     request: Request,
+    *,
+    spends: FromDishka[Allowance],
     user: Annotated[User | None, Depends(get_optional_user)],
 ) -> dict:
-    """What is left of the caller's answers for the current window."""
-    return {"signed_in": user is not None, **ask_allowance(request, user.id if user else None)}
+    """What is left of a visitor's questions. Signed-in users have no quota."""
+    if user is not None:
+        return {"signed_in": True, "unlimited": True}
+    status = await spends.status(_subject(request))
+    return {"signed_in": False, "unlimited": False, **status.as_dict()}
 
 
 @router.post(
@@ -91,9 +102,11 @@ async def stream_answer(
     body: AskStreamBody,
     *,
     service: FromDishka[AskService],
+    spends: FromDishka[Allowance],
     credentials: FromDishka[CredentialRepository],
     model_prefs: FromDishka[ModelPreferenceRepository],
     user: Annotated[User | None, Depends(get_optional_user)],
+    visitor_key: VisitorKey = None,
 ):
     """Route the query and, for a question or a claim, answer it."""
     if body.route is not None and body.route in ANSWERED:
@@ -104,12 +117,14 @@ async def stream_answer(
     user_id = user.id if user else None
     credential, preference = None, None
     if decision.route in ANSWERED:
-        spend_allowance(request, user_id)
-        if user is not None:
+        if user is None:
+            await spend_allowance(spends, request, QUESTION)
+        else:
             credential, preference = await turn_settings(user.id, credentials, model_prefs)
 
     req = AskRequest(query=body.query, quote=body.quote, source_url=body.source_url,
-                     user_id=user_id, credential=credential, model_preference=preference)
+                     user_id=user_id, visitor=visitor_hash(visitor_key),
+                     credential=credential, model_preference=preference)
 
     async def generator() -> AsyncGenerator[str, None]:
         async for line in service.answer(req, decision):
@@ -119,18 +134,20 @@ async def stream_answer(
     return StreamingResponse(generator(), media_type="text/event-stream", headers=_SSE_HEADERS)
 
 
-def spend_allowance(request: Request, user_id: str | None) -> None:
-    """Spend one answer, or refuse with 429. Only an answer spends: a lookup
-    costs nothing."""
-    if ask_allowed(request, user_id):
-        return
-    left = ask_allowance(request, user_id)
-    raise HTTPException(status_code=429, detail={
-        "reason": "ask_allowance",
-        "message": ("You have used today's free answers. Sign in for more."
-                    if user_id is None else "Too many answers in a short time."),
-        "reset_at": left.get("reset_at"),
-    })
+def _subject(request: Request) -> str:
+    return subject_of(client_ip(request), JWT_SECRET)
+
+
+async def spend_allowance(spends: Allowance, request: Request, kind: str) -> None:
+    """Spend one of a visitor's, or refuse with 429."""
+    refused = await spends.spend(_subject(request), kind)
+    if refused is not None:
+        raise HTTPException(status_code=429, detail={
+            "reason": "ask_allowance",
+            "message": "You have used your free questions for now. Sign in for no limit.",
+            "window": refused.window.name,
+            "reset_at": int(refused.reset_at.timestamp()) if refused.reset_at else None,
+        })
 
 
 async def turn_settings(user_id: str, credentials: CredentialRepository,

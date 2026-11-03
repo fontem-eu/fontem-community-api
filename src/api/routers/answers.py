@@ -4,6 +4,8 @@
 GET    /answers/mine              the caller's answers, newest first
 GET    /answers/public            public answers, newest first
 GET    /answers/held              answers held by the question check (admins)
+GET    /answers/anonymous         what visitors have asked (admins)
+POST   /answers/claim             a visitor signed in: their answers become the account's
 GET    /answers/{id}              one answer (?revision=n for an earlier one)
 POST   /answers/{id}/revise       a new version from feedback, as server-sent events
 POST   /answers/{id}/publish      the owner makes it public (the question is checked)
@@ -25,8 +27,9 @@ from pydantic import BaseModel, Field
 
 from src.api.auth import get_current_user, get_optional_user
 from src.api.openapi_responses import RESOURCE_RESPONSES, UuidPath
-from src.api.routers.ask import spend_allowance, turn_settings
-from src.ask.answers import MAX_PAGE, Viewer
+from src.api.routers.ask import VisitorKey, spend_allowance, turn_settings
+from src.ask.allowance import REVISION, Allowance
+from src.ask.answers import MAX_PAGE, Viewer, visitor_hash
 from src.ask.question_check import CheckUnavailable
 from src.ask.service import AskService, Refused, RevisionRequest
 from src.assistant.credential_repository import CredentialRepository
@@ -66,11 +69,13 @@ class RemoveBody(BaseModel):
     reason: str = Field("", max_length=500)
 
 
-async def viewer_of(user: User | None, authz: AuthorizationService) -> Viewer:
+async def viewer_of(user: User | None, authz: AuthorizationService,
+                    visitor_key: str | None = None) -> Viewer:
+    visitor = visitor_hash(visitor_key)
     if user is None:
-        return Viewer()
+        return Viewer(visitor=visitor)
     principal = await authz.principal(user.id)
-    return Viewer(user.id, authz.can_do(principal, Action.ANSWERS_MODERATE))
+    return Viewer(user.id, authz.can_do(principal, Action.ANSWERS_MODERATE), visitor)
 
 
 def _http_error(exc: Exception) -> HTTPException:
@@ -97,12 +102,28 @@ _REFUSALS = (NotFound, PermissionDenied, Conflict, Refused, CheckUnavailable)
 async def my_answers(
     *,
     service: FromDishka[AskService],
-    user: Annotated[User, Depends(get_current_user)],
+    authz: FromDishka[AuthorizationService],
+    user: Annotated[User | None, Depends(get_optional_user)],
+    visitor_key: VisitorKey = None,
     limit: Page = 50,
     before: datetime | None = None,
 ) -> dict:
-    """The caller's questions and answers, most recently changed first."""
-    return {"items": await service.mine(user.id, limit, before)}
+    """The caller's questions and answers, most recently changed first: their
+    account's, or those of the visitor key they hold."""
+    return {"items": await service.mine(await viewer_of(user, authz, visitor_key), limit, before)}
+
+
+@router.post("/claim")
+@inject
+async def claim_answers(
+    *,
+    service: FromDishka[AskService],
+    authz: FromDishka[AuthorizationService],
+    user: Annotated[User, Depends(get_current_user)],
+    visitor_key: VisitorKey = None,
+) -> dict:
+    """What the caller asked before signing in, made their account's."""
+    return {"claimed": await service.claim(await viewer_of(user, authz, visitor_key))}
 
 
 @router.get("/public")
@@ -133,6 +154,23 @@ async def held_answers(
         raise _http_error(exc) from exc
 
 
+@router.get("/anonymous", responses={403: {"description": "Administrators only."}})
+@inject
+async def anonymous_answers(
+    *,
+    service: FromDishka[AskService],
+    authz: FromDishka[AuthorizationService],
+    user: Annotated[User, Depends(get_current_user)],
+    limit: Page = 50,
+    before: datetime | None = None,
+) -> dict:
+    """What visitors have asked, newest first, whatever its visibility."""
+    try:
+        return {"items": await service.anonymous(await viewer_of(user, authz), limit, before)}
+    except _REFUSALS as exc:
+        raise _http_error(exc) from exc
+
+
 @router.get("/{answer_id}", responses=RESOURCE_RESPONSES)
 @inject
 async def get_answer(
@@ -141,12 +179,13 @@ async def get_answer(
     service: FromDishka[AskService],
     authz: FromDishka[AuthorizationService],
     user: Annotated[User | None, Depends(get_optional_user)],
+    visitor_key: VisitorKey = None,
     revision: Annotated[int | None, Query(ge=1)] = None,
 ) -> dict:
     """One answer: its current revision, or the one asked for, and its history.
     404 for an answer the caller may not see, exactly as for none."""
     try:
-        return await service.get(answer_id, await viewer_of(user, authz), revision)
+        return await service.get(answer_id, await viewer_of(user, authz, visitor_key), revision)
     except _REFUSALS as exc:
         raise _http_error(exc) from exc
 
@@ -171,18 +210,23 @@ async def revise_answer(
     *,
     service: FromDishka[AskService],
     authz: FromDishka[AuthorizationService],
+    spends: FromDishka[Allowance],
     credentials: FromDishka[CredentialRepository],
     model_prefs: FromDishka[ModelPreferenceRepository],
-    user: Annotated[User, Depends(get_current_user)],
+    user: Annotated[User | None, Depends(get_optional_user)],
+    visitor_key: VisitorKey = None,
 ):
-    """Ask the assistant for a new version of the answer, with feedback. The
-    owner, or an administrator; nobody for a visitor's answer but an
-    administrator."""
-    # Spent first: a refusal after start_revision would leave the answer
-    # marked as being revised, and the feedback check is a model call too.
-    spend_allowance(request, user.id)
-    credential, preference = await turn_settings(user.id, credentials, model_prefs)
-    req = RevisionRequest(feedback=body.feedback, viewer=await viewer_of(user, authz),
+    """Ask the assistant for a new version of the answer, with feedback: its
+    owner, or an administrator. A visitor spends one of their allowance."""
+    viewer = await viewer_of(user, authz, visitor_key)
+    credential, preference = None, None
+    if user is None:
+        # Spent first: a refusal after start_revision would leave the answer
+        # marked as being revised, and the feedback check is a model call too.
+        await spend_allowance(spends, request, REVISION)
+    else:
+        credential, preference = await turn_settings(user.id, credentials, model_prefs)
+    req = RevisionRequest(feedback=body.feedback, viewer=viewer,
                           credential=credential, model_preference=preference)
     try:
         answer = await service.start_revision(answer_id, req)
@@ -204,12 +248,13 @@ async def publish_answer(
     *,
     service: FromDishka[AskService],
     authz: FromDishka[AuthorizationService],
-    user: Annotated[User, Depends(get_current_user)],
+    user: Annotated[User | None, Depends(get_optional_user)],
+    visitor_key: VisitorKey = None,
 ) -> dict:
     """Make one's own answer public. The question is checked first; a question
     the check holds waits for an administrator ("pending")."""
     try:
-        return await service.publish(answer_id, await viewer_of(user, authz))
+        return await service.publish(answer_id, await viewer_of(user, authz, visitor_key))
     except _REFUSALS as exc:
         raise _http_error(exc) from exc
 
@@ -221,11 +266,12 @@ async def unpublish_answer(
     *,
     service: FromDishka[AskService],
     authz: FromDishka[AuthorizationService],
-    user: Annotated[User, Depends(get_current_user)],
+    user: Annotated[User | None, Depends(get_optional_user)],
+    visitor_key: VisitorKey = None,
 ) -> dict:
     """Make one's own answer private again."""
     try:
-        return await service.unpublish(answer_id, await viewer_of(user, authz))
+        return await service.unpublish(answer_id, await viewer_of(user, authz, visitor_key))
     except _REFUSALS as exc:
         raise _http_error(exc) from exc
 
@@ -271,10 +317,11 @@ async def delete_answer(
     *,
     service: FromDishka[AskService],
     authz: FromDishka[AuthorizationService],
-    user: Annotated[User, Depends(get_current_user)],
+    user: Annotated[User | None, Depends(get_optional_user)],
+    visitor_key: VisitorKey = None,
 ) -> None:
     """Delete an answer and every version of it: its owner, or an administrator."""
     try:
-        await service.delete(answer_id, await viewer_of(user, authz))
+        await service.delete(answer_id, await viewer_of(user, authz, visitor_key))
     except _REFUSALS as exc:
         raise _http_error(exc) from exc

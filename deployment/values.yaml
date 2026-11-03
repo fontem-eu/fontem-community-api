@@ -43,7 +43,7 @@ moderation:
 ask:
   modelId: ""
   anonModelId: ""
-  anonLimit: ""
+  anonLimits: ""
   routerLlmUrl: ""
   linguisticsUrl: ""
   # The question check's model; empty falls back to moderation.llmUrl /

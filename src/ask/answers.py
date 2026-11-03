@@ -2,35 +2,44 @@
 they are kept.
 
 An answer is written by the assistant alone (AnswerModel, AnswerRevisionModel).
-People act on it, never in it:
+People act on it, never in it. Every answer starts private, and goes public only
+when whoever asked says so:
 
 ==============  ===============================  ==============================
                 a signed-in user's answer        a visitor's answer (no owner)
 ==============  ===============================  ==============================
-starts as       private                          public (pending when the
-                                                 question check holds it)
-read            owner; anyone once public        anyone with the link
-publish         owner (the question is checked)  -
-unpublish       owner                            -
-revise          owner; an administrator          an administrator only
+owner           the account                      the browser holding its key
+read            owner; anyone once public        owner; administrators; anyone
+                                                 once public
+publish         owner (the question is checked)  owner (the question is checked)
+unpublish       owner                            owner
+revise          owner; an administrator once     owner; an administrator
+                public
 remove/restore  an administrator                 an administrator
-delete          owner; an administrator          an administrator
+delete          owner; an administrator once     owner; an administrator
+                public
 ==============  ===============================  ==============================
 
-"pending" is an answer held for an administrator by the question check. A
-visitor's pending answer can still be read at its address, by the visitor who
-asked and anyone they give it to, but it is listed nowhere and not indexed;
-a signed-in user's pending answer stays theirs until an administrator lets it
-out. "removed" is an answer an administrator took down: its owner and the
-administrators can still read it, nobody else.
+Administrators cannot read a signed-in user's private answer, nor find out that
+it exists. They see it only once its owner asks for it to go public: "pending"
+(held for them by the question check, listed nowhere), then "public", or
+"removed" (taken down by them: its owner and the administrators can still read
+it, nobody else).
+
+A visitor's key is a random string their browser made and keeps; only its hash is
+stored. Signing in claims their answers for the account (`claim`), after which
+they are like any signed-in user's. Administrators can read visitors' answers
+because there is no account to protect and no other way to see what is asked.
 """
 from __future__ import annotations
 
+import hashlib
+import re
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.infra.postgres.models import AnswerModel, AnswerRevisionModel
@@ -50,24 +59,39 @@ def is_uuid(value: str) -> bool:
     return True
 
 
+#: What a visitor key may look like: long and random, of the browser's making.
+_VISITOR_KEY = re.compile(r"[A-Za-z0-9_-]{32,128}")
+
+
+def visitor_hash(key: str | None) -> str | None:
+    """A visitor's key as it is kept; None for no key, or nothing like one."""
+    if not key or not _VISITOR_KEY.fullmatch(key):
+        return None
+    return hashlib.sha256(key.encode()).hexdigest()
+
+
 @dataclass(frozen=True)
 class Viewer:
-    """Who is asking: a user id (None for a visitor) and whether they are an
-    administrator of answers."""
+    """Who is asking: a user id (None for a visitor), whether they are an
+    administrator of answers, and the hash of any visitor key they hold."""
     user_id: str | None = None
     admin: bool = False
+    visitor: str | None = None
 
     def owns(self, answer: AnswerModel) -> bool:
-        return answer.owner_id is not None and self.user_id == answer.owner_id
+        if answer.owner_id is not None:
+            return self.user_id == answer.owner_id
+        return self.visitor is not None and self.visitor == answer.visitor_key_hash
 
 
 def can_view(answer: AnswerModel, viewer: Viewer) -> bool:
-    if viewer.admin or viewer.owns(answer):
+    if viewer.owns(answer) or answer.visibility == PUBLIC:
         return True
-    if answer.visibility == PUBLIC:
-        return True
-    # A visitor's held answer: the visitor who asked has only its address.
-    return answer.visibility == PENDING and answer.owner_id is None
+    if not viewer.admin:
+        return False
+    # Visitors' answers, and what an owner has put forward. Never a signed-in
+    # user's private answer: can_view is what every other right rests on.
+    return answer.owner_id is None or answer.visibility in (PENDING, REMOVED)
 
 
 def permissions(answer: AnswerModel, viewer: Viewer) -> dict[str, bool]:
@@ -78,7 +102,7 @@ def permissions(answer: AnswerModel, viewer: Viewer) -> dict[str, bool]:
         "revise": viewer.admin or (owner and answer.visibility != REMOVED),
         "publish": owner and answer.visibility == PRIVATE,
         "unpublish": owner and answer.visibility in (PUBLIC, PENDING),
-        "remove": viewer.admin and answer.visibility != REMOVED,
+        "remove": viewer.admin and answer.visibility in (PUBLIC, PENDING),
         "restore": viewer.admin and answer.visibility in (PENDING, REMOVED),
         "delete": viewer.admin or owner,
     }
@@ -201,6 +225,36 @@ class AnswerRepository:
         result = await self._session.execute(
             query.order_by(AnswerModel.updated_at.desc()).limit(min(limit, MAX_PAGE)))
         return list(result.scalars())
+
+    async def of_visitor(self, key_hash: str, limit: int,
+                         before: datetime | None = None) -> list[AnswerModel]:
+        query = select(AnswerModel).where(AnswerModel.visitor_key_hash == key_hash,
+                                          AnswerModel.owner_id.is_(None),
+                                          AnswerModel.revision > 0)
+        if before is not None:
+            query = query.where(AnswerModel.updated_at < before)
+        result = await self._session.execute(
+            query.order_by(AnswerModel.updated_at.desc()).limit(min(limit, MAX_PAGE)))
+        return list(result.scalars())
+
+    async def anonymous(self, limit: int, before: datetime | None = None) -> list[AnswerModel]:
+        """Visitors' answers, whatever their visibility, newest first."""
+        query = select(AnswerModel).where(AnswerModel.owner_id.is_(None),
+                                          AnswerModel.revision > 0)
+        if before is not None:
+            query = query.where(AnswerModel.created_at < before)
+        result = await self._session.execute(
+            query.order_by(AnswerModel.created_at.desc()).limit(min(limit, MAX_PAGE)))
+        return list(result.scalars())
+
+    async def claim(self, key_hash: str, owner_id: str) -> int:
+        """A visitor signed in: their answers become their account's."""
+        result = await self._session.execute(
+            update(AnswerModel)
+            .where(AnswerModel.visitor_key_hash == key_hash, AnswerModel.owner_id.is_(None))
+            .values(owner_id=owner_id, visitor_key_hash=None))
+        await self._session.flush()
+        return result.rowcount or 0
 
     async def with_visibility(self, visibility: str, limit: int,
                               before: datetime | None = None) -> list[AnswerModel]:
