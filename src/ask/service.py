@@ -88,8 +88,9 @@ class Refused(Exception):
         super().__init__(self.reason)
 
 
+# What one question arrives with: a dataclass of fields, not a design to split.
 @dataclass(frozen=True)
-class AskRequest:
+class AskRequest:  # pylint: disable=too-many-instance-attributes
     query: str
     quote: str = ""
     source_url: str = ""
