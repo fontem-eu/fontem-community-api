@@ -211,9 +211,8 @@ def _namespace(values: dict) -> dict:
     return {"__name__": "__main__", "np": numpy, "pd": pandas, "math": math, **values}
 
 
-def execute(code: str, names: dict) -> dict:
+def execute(code: str, names: dict, stdout: io.StringIO) -> dict:
     """Run it like a notebook cell: the last expression is the result."""
-    stdout = io.StringIO()
     outcome: dict = {}
     try:
         tree = ast.parse(code)
@@ -224,13 +223,12 @@ def execute(code: str, names: dict) -> dict:
                      if last is not None else names.get("result"))
         if value is not None:
             outcome["result"] = plain(value)
-    except (Exception, SystemExit) as exc:  # pylint: disable=broad-exception-caught
-        # SystemExit and MemoryError included: the report still has to go out.
+    except Exception as exc:  # pylint: disable=broad-exception-caught
+        # MemoryError included: the report still has to go out.
         lines = traceback.format_exception_only(type(exc), exc)
         frames = [f for f in traceback.extract_tb(exc.__traceback__) if f.filename == _RUN_FILE]
         where = f" (line {frames[-1].lineno})" if frames else ""
         outcome["error"] = "".join(lines).strip() + where
-    outcome["stdout"] = stdout.getvalue()
     return outcome
 
 
@@ -249,9 +247,15 @@ def main() -> None:
         # Fail closed: without the lock, the code does not run at all.
         os.write(report_fd, json.dumps({"refused": f"could not confine the run: {exc}"}).encode())
         os._exit(3)
-    outcome = execute(str(request.get("code") or ""), names)
-    os.write(report_fd, json.dumps(outcome, default=str).encode())
-    os._exit(0)
+    stdout = io.StringIO()
+    # What stands if the code ends the process its own way, such as sys.exit().
+    outcome = {"error": "the code exited before it finished"}
+    try:
+        outcome = execute(str(request.get("code") or ""), names, stdout)
+    finally:
+        outcome["stdout"] = stdout.getvalue()
+        os.write(report_fd, json.dumps(outcome, default=str).encode())
+        os._exit(0)
 
 
 if __name__ == "__main__":

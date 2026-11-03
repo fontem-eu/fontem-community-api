@@ -72,7 +72,8 @@ class TestWhatARunCanDo:
         assert "line 2" in _run(tmp_path, "x = 1\n1 / 0")["error"]
 
     def test_exiting_does_not_lose_the_report(self, tmp_path):
-        assert "SystemExit" in _run(tmp_path, "import sys\nsys.exit(0)")["error"]
+        assert "exited" in _run(tmp_path, "print('so far')\nimport sys\nsys.exit(0)")["error"]
+        assert _run(tmp_path, "print('so far')\nimport sys\nsys.exit(0)")["stdout"] == "so far\n"
 
 
 @needs_the_lock
