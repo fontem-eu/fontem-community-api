@@ -122,6 +122,11 @@ _REFUSED = (
 )
 
 
+class _FilterProgram(ctypes.Structure):
+    """struct sock_fprog."""
+    _fields_ = [("length", ctypes.c_ushort), ("filter", ctypes.c_void_p)]
+
+
 def _seccomp_program() -> bytes:
     """A classic BPF program, as the kernel reads it."""
     load_abs, jump_eq, jump_ge, jump_set, ret = 0x20, 0x15, 0x35, 0x45, 0x06
@@ -146,10 +151,9 @@ def _seccomp() -> None:
         raise OSError(errno.ENOSYS, "the syscall filter knows x86-64 only")
     code = _seccomp_program()
     filters = ctypes.create_string_buffer(code)
-    # struct sock_fprog: unsigned short len, then a pointer, naturally aligned.
-    prog = struct.pack("HxxxxxxQ", len(code) // 8, ctypes.addressof(filters))
+    prog = _FilterProgram(len(code) // 8, ctypes.cast(filters, ctypes.c_void_p))
     pr_set_seccomp, mode_filter = 22, 2
-    _checked(_libc.prctl(pr_set_seccomp, mode_filter, ctypes.c_char_p(prog), 0, 0), "seccomp")
+    _checked(_libc.prctl(pr_set_seccomp, mode_filter, ctypes.byref(prog), 0, 0), "seccomp")
 
 
 def _rlimits() -> None:
@@ -173,6 +177,8 @@ def confine(workdir: str) -> None:
 # ── the run ───────────────────────────────────────────────────────────
 #: Rows of a table in a result: enough to read, not a way to fill the context.
 _MAX_ROWS = 200
+#: The file name the code's tracebacks carry, to tell its frames from ours.
+_RUN_FILE = "<run>"
 
 
 def plain(value, depth: int = 0):  # pylint: disable=too-many-return-statements
@@ -213,15 +219,15 @@ def execute(code: str, names: dict) -> dict:
         tree = ast.parse(code)
         last = tree.body.pop() if tree.body and isinstance(tree.body[-1], ast.Expr) else None
         with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stdout):
-            exec(compile(tree, "<run>", "exec"), names)  # pylint: disable=exec-used  # noqa: S102
-            value = (eval(compile(ast.Expression(last.value), "<run>", "eval"), names)  # pylint: disable=eval-used  # noqa: S307
+            exec(compile(tree, _RUN_FILE, "exec"), names)  # pylint: disable=exec-used  # noqa: S102
+            value = (eval(compile(ast.Expression(last.value), _RUN_FILE, "eval"), names)  # pylint: disable=eval-used  # noqa: S307
                      if last is not None else names.get("result"))
         if value is not None:
             outcome["result"] = plain(value)
-    except BaseException as exc:  # pylint: disable=broad-exception-caught
+    except (Exception, SystemExit) as exc:  # pylint: disable=broad-exception-caught
         # SystemExit and MemoryError included: the report still has to go out.
         lines = traceback.format_exception_only(type(exc), exc)
-        frames = [f for f in traceback.extract_tb(exc.__traceback__) if f.filename == "<run>"]
+        frames = [f for f in traceback.extract_tb(exc.__traceback__) if f.filename == _RUN_FILE]
         where = f" (line {frames[-1].lineno})" if frames else ""
         outcome["error"] = "".join(lines).strip() + where
     outcome["stdout"] = stdout.getvalue()

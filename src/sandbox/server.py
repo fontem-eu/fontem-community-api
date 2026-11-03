@@ -40,7 +40,7 @@ MAX_BODY = 32 * 1024 * 1024
 MAX_CODE = 64 * 1024
 #: What a run may say. The model can't use more, and the server must not hold more.
 MAX_REPORT = 256 * 1024
-_FILE_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}")
+_FILE_NAME = re.compile(r"\w[\w.-]{0,63}", re.ASCII)
 _slots = asyncio.Semaphore(MAX_RUNS)
 
 
@@ -143,7 +143,7 @@ async def run(request: Request) -> JSONResponse:
         _slots.release()
 
 
-async def healthz(_request: Request) -> JSONResponse:
+def healthz(_request: Request) -> JSONResponse:
     return JSONResponse({"status": "ok"})
 
 
