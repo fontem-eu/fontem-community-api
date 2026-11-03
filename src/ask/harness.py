@@ -54,9 +54,11 @@ GENERATED_TOOLS = ("get_doc", "get_schema")
 ALLOWED = frozenset(DATA_TOOLS) | ASK_TOOLS | frozenset(GENERATED_TOOLS)
 
 #: Requests with every tool, then with only the answer's own: time to record
-#: the verdicts and draw the chart after the looking has stopped.
+#: the verdicts and draw the chart after the looking has stopped, with room for
+#: a chart that fails to be fixed: a real run spent three on a look-up it was
+#: refused and a chart with a typo, and ended without one.
 LOOKUPS = 12
-CLOSING_STEPS = 3
+CLOSING_STEPS = 5
 
 RECORD_VERDICTS_SPEC = {
     "type": "function",
@@ -220,7 +222,10 @@ schema prefix: `dataset` (code, label, source, dim_ids, dim_labels, which says \
 what each series means) and `observation` (dataset_code, geo_code, time, value, \
 dimensions as jsonb). Find the dataset by its label, read its dimension values \
 once, then query with every dimension filtered, or slices get added together. \
-`value` is double precision, so rounding needs a cast: ROUND(value::numeric, 1).
+`value` is double precision, so rounding needs a cast: ROUND(value::numeric, 1). \
+Money in the WID datasets is in each country's own currency (Sweden's is kronor): \
+divide by `xlceux` in `wid_macro`, local currency per euro, before adding \
+countries up or comparing them with a sum in euros.
 - Let the query do the arithmetic (MIN, MAX, percentile_cont): never copy a \
 column of numbers into `calculate`, which is for a single derived figure.
 - Look at the data before answering. Every figure about the world must come \
@@ -238,8 +243,9 @@ and should be checked. If you are not sure, say so, and give the result for the 
 reading you chose so the reader can correct it.
 - Call the `ask_` tools before you write the answer, and write nothing after it.
 - Answer the whole question. If it asks about every country, one query returns \
-them all: never work out one and scale it up with outside numbers. Do not call \
-data missing that you did not query; `ask_log_gap` is for what Dargle does not hold.
+them all (`length(geo_code) = 2`, not a list you typed; Greece is `EL`): never \
+work out one and scale it up with outside numbers. Do not call data missing that \
+you did not query; `ask_log_gap` is for what Dargle does not hold.
 - Start with the direct answer in one to three sentences. Then the evidence: \
 short headings, bullet points, a small table where it helps. Name the source \
 of each figure (the dataset, a TED notice number, a grant id).
