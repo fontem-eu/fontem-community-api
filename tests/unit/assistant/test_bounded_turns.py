@@ -313,10 +313,14 @@ async def test_sent_back_on_the_last_closing_step_it_can_still_call_the_required
     assert "the answer" in body
 
 
+def _short_reply(_ctx, text):
+    return "Write the whole answer." if len(text) < 30 else None
+
+
 @pytest.mark.asyncio
-async def test_a_reply_too_short_to_be_an_answer_is_sent_back_once():
+async def test_a_reply_a_check_refuses_is_sent_back_once():
     """Real runs stopped on "Now I'll add a chart and write the answer." """
-    steps = StepBudget(lookups=4, least_answer=30, short_notice="Write the whole answer.")
+    steps = StepBudget(lookups=4, reply_checks=(_short_reply,))
     calls = []
 
     async def stream_fn(messages, info):
@@ -330,8 +334,8 @@ async def test_a_reply_too_short_to_be_an_answer_is_sent_back_once():
 
 
 @pytest.mark.asyncio
-async def test_a_short_reply_that_is_all_there_is_still_gets_out():
-    steps = StepBudget(lookups=4, least_answer=20, short_notice="Write the whole answer.")
+async def test_a_reply_that_stays_short_still_gets_out():
+    steps = StepBudget(lookups=4, reply_checks=(_short_reply,))
     calls = []
 
     async def stream_fn(messages, info):
@@ -345,8 +349,24 @@ async def test_a_short_reply_that_is_all_there_is_still_gets_out():
 
 
 @pytest.mark.asyncio
+async def test_a_check_whose_notice_changes_still_sends_back_only_once():
+    def naming(_ctx, text):
+        return f"Figures in {text}"
+    steps = StepBudget(lookups=4, reply_checks=(naming,))
+    calls = []
+
+    async def stream_fn(messages, info):
+        del messages, info
+        calls.append(1)
+        yield f"reply {len(calls)}"
+
+    await _turn(_staged_agent(stream_fn, steps))
+    assert len(calls) == 2
+
+
+@pytest.mark.asyncio
 async def test_the_stream_says_a_reply_was_sent_back():
-    steps = StepBudget(lookups=4, least_answer=20, short_notice="Write the whole answer.")
+    steps = StepBudget(lookups=4, reply_checks=(_short_reply,))
     traced: list = []
 
     async def stream_fn(messages, info):
@@ -366,5 +386,5 @@ def test_a_queued_event_is_drained_as_it_is():
     assert pai.drain_traces([whole]) == [whole]
 
 
-def test_a_budget_without_a_least_answer_never_calls_a_reply_short():
+def test_a_budget_with_no_checks_finds_nothing_unfinished():
     assert not StepBudget().unfinished(None, "")

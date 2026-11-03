@@ -22,6 +22,8 @@ from __future__ import annotations
 import json
 import time
 
+from src.assistant.turn_files import TurnFiles
+
 #: Ceiling on a single tool result before it enters the conversation, for
 #: a model with the smallest budget. Larger models get more: see
 #: `per_result_cap`.
@@ -118,6 +120,18 @@ def cap_tool_result(result: str, remaining: int,
 PACING_THRESHOLD = 0.5
 
 
+class TurnBudget(list):
+    """The cell `new_turn_budget` describes, and what the turn has retrieved.
+
+    The one object every tool call of a turn already receives, whichever engine
+    is driving; `getattr(budget, "files", None)` is None for a plain list.
+    """
+
+    def __init__(self, cells: list) -> None:
+        super().__init__(cells)
+        self.files = TurnFiles()
+
+
 def new_turn_budget(total: int) -> list:
     """The per-turn cell every tool result is capped against.
 
@@ -131,7 +145,7 @@ def new_turn_budget(total: int) -> list:
     still pass ``[total]``, and `pacing_note` returns "" for those rather
     than guessing.
     """
-    return [total, total, time.monotonic()]
+    return TurnBudget([total, total, time.monotonic()])
 
 
 def attach_pacing(result: str, note: str) -> str:

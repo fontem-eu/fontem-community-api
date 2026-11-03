@@ -1,0 +1,130 @@
+{{- /*
+Where the model's Python runs (src/sandbox): the same image, none of its secrets.
+
+What a run prints goes back to the model and from there to whoever asked, so
+a run that can read a secret can publish it without a single socket. So this pod
+has nothing to read: no secret in its environment or on its disk, no service
+account token, no service links. It has no route out (NetworkPolicy below) and
+only the API can reach it. Each run is further confined by Landlock and seccomp
+(src/sandbox/child.py), which is why this needs no privilege of its own. Not
+meshed: a proxy would be one more thing a run could talk to.
+
+OFF BY DEFAULT, for the reason feedRefresh is: the chart and the image advance
+independently. Each environment turns it on once its image has src/sandbox.
+*/}}
+{{- if and .Values.sandbox .Values.sandbox.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: fontem-sandbox
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app: fontem-sandbox
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: fontem-sandbox
+  template:
+    metadata:
+      labels:
+        app: fontem-sandbox
+      annotations:
+        linkerd.io/inject: disabled
+    spec:
+      imagePullSecrets:
+        - name: regcred
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 5
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: sandbox
+          image: contribute.void42.internal/fontem/fontem-community-api:{{ .Values.version }}
+          imagePullPolicy: Always
+          command: ["python", "-m", "uvicorn", "src.sandbox.server:app",
+                    "--host", "0.0.0.0", "--port", "8002", "--no-access-log"]
+          env:
+            - name: SANDBOX_SCRATCH
+              value: /scratch
+          ports:
+            - containerPort: 8002
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 8002
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 8002
+            initialDelaySeconds: 10
+            periodSeconds: 20
+          resources:
+            requests:
+              cpu: "50m"
+              memory: "128Mi"
+            limits:
+              cpu: "1000m"
+              memory: "2Gi"
+          volumeMounts:
+            - name: scratch
+              mountPath: /scratch
+      volumes:
+        - name: scratch
+          emptyDir:
+            sizeLimit: 512Mi
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: fontem-sandbox
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app: fontem-sandbox
+spec:
+  selector:
+    app: fontem-sandbox
+  ports:
+    - port: 8002
+      targetPort: 8002
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: fontem-sandbox
+  namespace: {{ .Release.Namespace }}
+spec:
+  podSelector:
+    matchLabels:
+      app: fontem-sandbox
+  policyTypes: ["Ingress", "Egress"]
+  # Nothing out, not even DNS.
+  egress: []
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: fontem-community-api
+      ports:
+        - port: 8002
+{{- end }}

@@ -701,13 +701,12 @@ class AssistantService:
             "tool_chars": (self._tool_chars_for(req.local_model_id)
                            if model.context_tokens >= schema_context.SCHEMA_MIN_CONTEXT_TOKENS
                            else tool_budget.MAX_TOOL_RESULT_CHARS_PER_TURN),
-            "steps": StepBudget(lookups=harness.LOOKUPS, closing_tools=harness.ASK_TOOLS,
+            "steps": StepBudget(lookups=harness.LOOKUPS, closing_tools=harness.CLOSING_TOOLS,
                                 closing_steps=harness.CLOSING_STEPS,
                                 closing_directive=harness.closing_directive(route),
                                 required_tools=harness.required_tools(route),
                                 required_notice=harness.REQUIRED_NOTICE,
-                                least_answer=harness.LEAST_ANSWER,
-                                short_notice=harness.SHORT_NOTICE),
+                                reply_checks=harness.reply_checks(req.message)),
         }
         if req.credential and req.user_id is not None:
             # A signed-in user's own key, as in their chat turns.

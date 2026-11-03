@@ -30,6 +30,11 @@ testDataSweep:
   olderThanHours: 24
   timeoutSeconds: 1800
 
+# Where the model's Python runs (templates/sandbox.yaml). Off by default for the
+# same reason as feedRefresh; without it `calculate` is the small evaluator.
+sandbox:
+  enabled: false
+
 # The discussion moderation worker. Off by default for the same reason as
 # feedRefresh: the chart and the image advance independently, so each
 # environment turns it on once its image contains src/jobs/moderation_worker.

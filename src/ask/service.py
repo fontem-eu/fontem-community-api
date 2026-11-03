@@ -135,7 +135,7 @@ class _Turn:
     """What the page saw of the turn, kept for what comes after it."""
     #: The text since the last look-up, in stretches cut by the answer's own
     #: tools: a model can write its answer, then log a gap, then sign off ("The
-    #: gap is logged."), and the answer is the long stretch, not the last.
+    #: gap is logged."), and the answer is not the sign-off.
     stretches: list[list[str]] = field(default_factory=lambda: [[]])
     sources: list[str] = field(default_factory=list)
     verdicts: list[dict] = field(default_factory=list)
@@ -145,7 +145,11 @@ class _Turn:
 
     @property
     def answer(self) -> str:
-        return max(("".join(stretch) for stretch in self.stretches), key=len)
+        """The last stretch that is long enough to be an answer, so a corrected
+        answer beats a longer first go; failing that, the longest."""
+        texts = ["".join(stretch) for stretch in self.stretches]
+        whole = [t for t in texts if len(t.strip()) >= harness.LEAST_ANSWER]
+        return whole[-1] if whole else max(texts, key=len)
 
     def take(self, event: str, data: dict) -> None:
         if event == "chunk":

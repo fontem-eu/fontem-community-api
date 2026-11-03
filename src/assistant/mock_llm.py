@@ -537,6 +537,36 @@ def _ask_anonymous_step(messages: list[dict]) -> dict:
     return {"text": _ask_text(gap=False)}
 
 
+#: What the gate asks of the sandbox: read a look-up's file, and find the door
+#: locked. It reads no secret if the lock works, and says so if it does not.
+_SANDBOX_PROBE = """\
+import socket
+rows = pd.read_csv("q1.csv")
+try:
+    socket.socket()
+    network = "NETWORK-OPEN"
+except OSError:
+    network = "network-refused"
+try:
+    open("/proc/self/environ")
+    files = "FILES-OPEN"
+except OSError:
+    files = "files-refused"
+print(len(rows), network, files)
+"""
+
+
+def _ask_sandbox_step(messages: list[dict]) -> dict:
+    """The sandbox end to end: a look-up, its file read in Python, nothing else."""
+    done = _results_by_tool(messages)
+    if QUERY_GRAPH not in done:
+        return {"tool": QUERY_GRAPH, "args": {
+            "lang": "sql", "query": "SELECT code FROM dataset ORDER BY code LIMIT 3"}}
+    if CALCULATE not in done:
+        return {"tool": CALCULATE, "args": {"expression": _SANDBOX_PROBE}}
+    return {"text": f"MOCK-OK: the sandbox answered: {done[CALCULATE][-300:]}"}
+
+
 def _ask_check_step(messages: list[dict]) -> dict:
     """A fact check: the verdicts recorded, then the answer."""
     done = _results_by_tool(messages)
@@ -552,6 +582,7 @@ def _ask_check_step(messages: list[dict]) -> dict:
 SCRIPTS = {
     "ask-research": _ask_research_step,
     "ask-anonymous": _ask_anonymous_step,
+    "ask-sandbox": _ask_sandbox_step,
     "ask-check": _ask_check_step,
     "ask-revise": _ask_revise_step,
     "toolchain": _toolchain_step,
