@@ -21,6 +21,7 @@ from pydantic_ai.models.function import AgentInfo, DeltaToolCall, FunctionModel 
 from pydantic_ai.tools import Tool  # noqa: E402
 
 from src.assistant import pydantic_ai_client as pai  # noqa: E402
+from src.assistant.turn_steps import MAX_ITERATIONS, NO_MORE_TOOLS, StepBudget, repeated_call  # noqa: E402
 
 SCHEMA = {"type": "object", "properties": {"expr": {"type": "string"}},
           "required": ["expr"]}
@@ -73,7 +74,7 @@ async def test_new_arguments_run_until_the_step_budget_then_the_model_answers():
     body = await _turn(_agent(fn))
     # run_step counts from 1: the MAX_ITERATIONS-th request is the one
     # without tools, so the whole turn is MAX_ITERATIONS requests.
-    assert offered == [1] * (pai.MAX_ITERATIONS - 1) + [0]
+    assert offered == [1] * (MAX_ITERATIONS - 1) + [0]
     assert "the answer" in body
 
 
@@ -110,7 +111,203 @@ def test_repeats_are_counted_on_canonical_arguments():
     from pydantic_ai.messages import ModelResponse, ToolCallPart  # pylint: disable=import-outside-toplevel
     same = [ModelResponse(parts=[ToolCallPart(tool_name="calculate", args=a)])
             for a in ('{"b": 1, "a": 2}', {"a": 2, "b": 1}, '{"a":2,"b":1}')]
-    assert pai.repeated_call(same, 3)
-    assert not pai.repeated_call(same[:2], 3)
+    assert repeated_call(same, 3)
+    assert not repeated_call(same[:2], 3)
     other = same[:2] + [ModelResponse(parts=[ToolCallPart(tool_name="search", args={"a": 2, "b": 1})])]
-    assert not pai.repeated_call(other, 3)
+    assert not repeated_call(other, 3)
+
+
+# ── what the model is told, and which tools a stage keeps open ───────────────
+
+def _told(messages) -> list[str]:
+    return [part.content for message in messages for part in getattr(message, "parts", ())
+            if getattr(part, "part_kind", "") == "user-prompt" and isinstance(part.content, str)]
+
+
+def _staged_agent(stream_fn, steps) -> Agent:
+    # pylint: disable=protected-access
+    tools = []
+    for name in ("calculate", "record"):
+        tool = Tool.from_schema(function=_calc, name=name, description=name, json_schema=SCHEMA)
+        tool.prepare = steps.prepare
+        tools.append(tool)
+    agent = Agent(FunctionModel(stream_function=stream_fn), tools=tools,
+                  capabilities=[pai._stage_notices(steps)], retries=steps.retries)
+    pai._require_tools(agent, steps)
+    return agent
+
+
+@pytest.mark.asyncio
+async def test_the_request_without_tools_says_so_as_its_last_message():
+    seen = []
+
+    async def stream_fn(messages, info: AgentInfo):
+        seen.append(_told(messages))
+        if info.function_tools:
+            yield {0: DeltaToolCall(name="calculate", json_args=f'{{"expr": "x{len(seen)}"}}')}
+        else:
+            yield "the answer"
+
+    body = await _turn(_agent_told(stream_fn))
+    assert "the answer" in body
+    assert all(NO_MORE_TOOLS not in told for told in seen[:-1])
+    assert seen[-1][-1] == NO_MORE_TOOLS
+
+
+def _agent_told(stream_fn) -> Agent:
+    return _staged_agent(stream_fn, StepBudget())
+
+
+@pytest.mark.asyncio
+async def test_closing_steps_keep_only_the_tools_that_finish_the_work():
+    steps = StepBudget(lookups=3, closing_tools=frozenset({"record"}), closing_steps=2,
+                       closing_directive="Stop looking and record.")
+    offered, told = [], []
+
+    async def stream_fn(messages, info: AgentInfo):
+        offered.append(sorted(t.name for t in info.function_tools))
+        told.append(_told(messages)[-1])
+        if not info.function_tools:
+            yield "the answer"
+        else:
+            yield {0: DeltaToolCall(name=offered[-1][-1], json_args=f'{{"expr": "x{len(offered)}"}}')}
+
+    await _turn(_staged_agent(stream_fn, steps))
+    assert offered == [["calculate", "record"]] * 2 + [["record"]] * 2 + [[]]
+    assert told[1] == "total?"
+    assert told[2] == told[3] == "Stop looking and record."
+    assert told[4] == NO_MORE_TOOLS
+
+
+@pytest.mark.asyncio
+async def test_a_model_calling_a_closed_tool_still_reaches_the_request_without_tools():
+    """What ended MiniMax's turns before their closing steps were used."""
+    steps = StepBudget(lookups=2, closing_tools=frozenset({"record"}), closing_steps=2)
+    offered = []
+
+    async def stream_fn(messages, info: AgentInfo):
+        del messages
+        offered.append(len(info.function_tools))
+        if info.function_tools:
+            yield {0: DeltaToolCall(name="calculate", json_args=f'{{"expr": "x{len(offered)}"}}')}
+        else:
+            yield "the answer"
+
+    body = await _turn(_staged_agent(stream_fn, steps))
+    assert offered[-1] == 0 and "the answer" in body
+    assert pai.BUDGET_SPENT_REPLY not in body
+
+
+@pytest.mark.asyncio
+async def test_a_reply_without_the_required_tool_is_sent_back_once():
+    steps = StepBudget(required_tools=frozenset({"record"}), required_notice="Record first.")
+    replies = []
+
+    async def stream_fn(messages, info):
+        del info
+        retried = any("Record first." in told for told in _told(messages))
+        recorded = any(getattr(part, "tool_name", "") == "record"
+                       for message in messages for part in getattr(message, "parts", ()))
+        replies.append((retried, recorded))
+        if retried and not recorded:
+            yield {0: DeltaToolCall(name="record", json_args='{"expr": "x"}')}
+        else:
+            yield "the answer"
+
+    body = await _turn(_staged_agent(stream_fn, steps))
+    assert replies[0] == (False, False)
+    assert replies[-1][1] is True
+    assert "the answer" in body
+
+
+@pytest.mark.asyncio
+async def test_a_model_that_never_calls_it_still_gets_its_reply_out():
+    steps = StepBudget(required_tools=frozenset({"record"}), required_notice="Record first.")
+    calls = []
+
+    async def stream_fn(messages, info):
+        del messages, info
+        calls.append(1)
+        yield "the answer"
+
+    body = await _turn(_staged_agent(stream_fn, steps))
+    assert len(calls) == 2
+    assert "the answer" in body and pai.BUDGET_SPENT_REPLY not in body
+
+
+# ── a tool call written out as text never reaches the reader ─────────────────
+
+LEAK = 'Now the data. ]<]minimax[>[<tool_call>\n]<]minimax[>[<invoke name="q">'
+
+
+def _feed(*pieces: str) -> str:
+    gate = pai.MarkupGate()
+    return "".join(gate.feed(piece) for piece in pieces) + gate.flush()
+
+
+def test_the_gate_stops_at_the_markup():
+    assert _feed(LEAK) == "Now the data."
+
+
+@pytest.mark.parametrize("marker", pai.TOOL_MARKUP)
+def test_the_gate_stops_at_a_marker_split_across_pieces(marker):
+    assert _feed("Text ", marker[:3], marker[3:], " and the rest").strip() == "Text"
+
+
+@pytest.mark.parametrize("text", ["A list [1] and <b>bold</b>", "ends with ]", "ends with <"])
+def test_the_gate_lets_ordinary_text_through_whole(text):
+    assert _feed(text[:4], text[4:]) == text
+
+
+def test_a_new_part_starts_open_and_gets_what_the_last_one_held():
+    gate = pai.MarkupGate()
+    assert gate.feed("one <") == "one "
+    assert gate.next_part() == "<"
+    assert gate.feed(LEAK) == "Now the data."
+    assert gate.feed("more") == ""
+    assert gate.next_part() == ""
+    assert gate.feed("two") == "two"
+
+
+@pytest.mark.asyncio
+async def test_a_turn_ending_in_markup_shows_the_reader_none_of_it():
+    async def stream_fn(messages, info):
+        del messages, info
+        yield LEAK
+
+    body = await _turn(_staged_agent(stream_fn, StepBudget()))
+    assert "minimax" not in body and "invoke" not in body
+    assert "Now the data." in body
+
+
+@pytest.mark.asyncio
+async def test_a_turn_out_of_steps_says_so_to_the_reader_and_to_whoever_keeps_it():
+    async def stream_fn(messages, info):
+        del messages, info
+        yield {0: DeltaToolCall(name="nope", json_args='{"expr": "x"}')}
+
+    body = await _turn(_agent(stream_fn))
+    assert pai.BUDGET_SPENT_REPLY in body
+    assert '"phase":"spent"' in body.replace(" ", "")
+
+
+@pytest.mark.asyncio
+async def test_sent_back_on_the_last_closing_step_it_can_still_call_the_required_tool():
+    steps = StepBudget(lookups=2, closing_tools=frozenset({"record"}), closing_steps=1,
+                       required_tools=frozenset({"record"}), required_notice="Record first.")
+    offered = []
+
+    async def stream_fn(messages, info: AgentInfo):
+        del messages
+        offered.append([t.name for t in info.function_tools])
+        n = len(offered)
+        if n == 1:
+            yield {0: DeltaToolCall(name="calculate", json_args='{"expr": "x"}')}
+        elif n == 3:
+            yield {0: DeltaToolCall(name="record", json_args='{"expr": "y"}')}
+        else:
+            yield "the answer"
+
+    body = await _turn(_staged_agent(stream_fn, steps))
+    assert offered[1] == ["record"] and offered[2] == ["record"] and offered[3] == []
+    assert "the answer" in body

@@ -194,7 +194,8 @@ class AnswerRepository:
 
     async def owned(self, owner_id: str, limit: int,
                     before: datetime | None = None) -> list[AnswerModel]:
-        query = select(AnswerModel).where(AnswerModel.owner_id == owner_id)
+        query = select(AnswerModel).where(AnswerModel.owner_id == owner_id,
+                                          AnswerModel.revision > 0)
         if before is not None:
             query = query.where(AnswerModel.updated_at < before)
         result = await self._session.execute(

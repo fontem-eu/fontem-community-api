@@ -1,0 +1,145 @@
+"""How many model requests a turn may make, and what it is told as they run out.
+
+A turn is bounded by closing its tools: from some request on the model is
+offered none and has to answer with what it has. Closing them is not enough on
+its own. A model that is not told still wants the next look-up, and with no
+tools declared the provider has nothing to turn that into, so the call comes
+back as plain text and is taken for the answer. On 2026-11-03 every structured
+answer on MiniMax ended that way: nine rounds of looking, then
+`]<]minimax[>[<invoke name="mcp__gmr__query_graph">…` kept as the answer, with no
+verdict and no chart, because those tools had closed with the others.
+
+So each stage says what it allows, and a turn can keep the tools that finish
+its work open for a few requests after the look-ups close.
+"""
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+
+#: Matches the other engines so a comparison measures the loop, not a
+#: different budget. From this model request on, the turn's tools are
+#: withdrawn and the model has to answer with what it has.
+#:
+#: It was declared and never applied: pydantic-ai's own default is 50
+#: requests, and a 1.7B that repeats one call ran all 50 (~200 s) in the
+#: gates, on every engine-selected environment including production. The
+#: turn ended in an error the panel shows instead of an answer, or in an
+#: answer about the error (ASSIST-21/22/25, 2026-10-26..29).
+MAX_ITERATIONS = 10
+
+#: Byte-identical calls after which the tools close for the rest of the
+#: turn. tool_runtime already answers the third such call with "answer
+#: now" instead of running it, but a small model reads that and calls
+#: again; withdrawing the tools is what makes it answer.
+REPEATS_TO_CLOSE = 3
+
+OPEN = "open"
+CLOSING = "closing"
+FINAL = "final"
+
+#: What the model is told on the request that has no tools.
+NO_MORE_TOOLS = (
+    "No tools are available any more, and none will be for the rest of this "
+    "turn. Do not write a tool call: anything you write now reaches the reader "
+    "exactly as written. Write your complete reply now from what you have "
+    "already found, and say plainly what you could not check."
+)
+
+
+def _call_key(part) -> str:
+    """One tool call as a comparable string: name and canonical arguments."""
+    args = part.args
+    if isinstance(args, str):
+        try:
+            args = json.loads(args or "{}")
+        except ValueError:
+            pass
+    return part.tool_name + json.dumps(args, sort_keys=True, default=str)
+
+
+def repeated_call(messages, times: int) -> bool:
+    """Whether any byte-identical tool call occurs `times` times in the
+    turn's messages so far."""
+    seen: dict[str, int] = {}
+    for msg in messages or ():
+        for part in getattr(msg, "parts", ()):
+            if getattr(part, "part_kind", "") != "tool-call":
+                continue
+            key = _call_key(part)
+            seen[key] = seen.get(key, 0) + 1
+            if seen[key] >= times:
+                return True
+    return False
+
+
+@dataclass(frozen=True)
+class StepBudget:
+    """One turn's requests: `lookups` with every tool (run_step counts from 1,
+    so request `lookups` is the first without them), then `closing_steps` with
+    only `closing_tools`, then one with none."""
+    lookups: int = MAX_ITERATIONS
+    closing_tools: frozenset[str] = frozenset()
+    closing_steps: int = 0
+    closing_directive: str = ""
+    #: The tools a finished turn must have called, and what to tell a model
+    #: that writes its reply without them. It is told once: a reply without
+    #: them beats no reply.
+    required_tools: frozenset[str] = frozenset()
+    required_notice: str = ""
+
+    @property
+    def request_limit(self) -> int:
+        """The run's hard ceiling, two requests past the last with tools: room
+        for the answer once they are gone. A model that still asks for a tool
+        it is no longer offered gets a retry prompt from pydantic-ai, and this
+        is what ends that."""
+        return self.lookups + self.closing_steps + 2 + (1 if self.required_tools else 0)
+
+    @property
+    def retries(self) -> int:
+        """How many times pydantic-ai lets a model call a tool that is closed
+        before ending the run. One would end it before the closing steps are
+        used, so each of them gets one of its own."""
+        return 1 + self.closing_steps
+
+    def stage(self, ctx) -> str:
+        if repeated_call(ctx.messages, REPEATS_TO_CLOSE):
+            return FINAL
+        if ctx.run_step < self.lookups:
+            return OPEN
+        closes_at = self.lookups + self.closing_steps
+        if ctx.run_step < closes_at:
+            return CLOSING
+        # Sent back on the last closing step, it still needs the tool it was told to call.
+        return CLOSING if ctx.run_step == closes_at and self.still_required(ctx) else FINAL
+
+    def prepare(self, ctx, tool_def):
+        """pydantic-ai `prepare` hook shared by every tool of a turn. Plain,
+        not async: pydantic-ai (>= 2.63, requirements.txt) awaits a prepare
+        hook's result only when it is awaitable."""
+        stage = self.stage(ctx)
+        if stage == OPEN or (stage == CLOSING and tool_def.name in self.closing_tools):
+            return tool_def
+        return None
+
+    def still_required(self, ctx) -> bool:
+        """Whether the turn has not yet called every required tool."""
+        if not self.required_tools:
+            return False
+        called = {getattr(part, "tool_name", "")
+                  for message in ctx.messages or ()
+                  for part in getattr(message, "parts", ())
+                  if getattr(part, "part_kind", "") == "tool-call"}
+        return not self.required_tools <= called
+
+    def directive(self, ctx) -> str | None:
+        """What the model has to be told at this stage, if anything."""
+        stage = self.stage(ctx)
+        if stage == FINAL:
+            return NO_MORE_TOOLS
+        return (self.closing_directive or None) if stage == CLOSING else None
+
+
+#: Everything but a structured answer: all tools, then none.
+DEFAULT_STEPS = StepBudget()

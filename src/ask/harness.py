@@ -53,6 +53,11 @@ GENERATED_TOOLS = ("get_doc", "get_schema")
 #: tools and the docs. Nothing that writes on anyone's behalf.
 ALLOWED = frozenset(DATA_TOOLS) | ASK_TOOLS | frozenset(GENERATED_TOOLS)
 
+#: Requests with every tool, then with only the answer's own: time to record
+#: the verdicts and draw the chart after the looking has stopped.
+LOOKUPS = 12
+CLOSING_STEPS = 3
+
 RECORD_VERDICTS_SPEC = {
     "type": "function",
     "function": {
@@ -125,8 +130,9 @@ def add_chart_spec() -> dict:
             "name": ADD_CHART,
             "description": (
                 "Add a chart to the answer: the query that produces it and how to "
-                "draw it. The spec is checked first (chart type, each source "
-                "query against its engine, the axes against the columns it "
+                "draw it. Exactly one source and no `transform`: the query returns "
+                "the chart's columns itself. The spec is checked first (chart type, "
+                "the query against its engine, the axes against the columns it "
                 "returns); nothing is added if it fails and you get the reasons "
                 "back. Place it in the answer with [[chart: <name>]] on its own line."),
             "parameters": {
@@ -160,6 +166,14 @@ async def add_chart(client, api_url: str, args: dict) -> str:
         return json.dumps({"error": "name is required"})
     if not isinstance(spec, dict):
         return json.dumps({"error": "spec must be an object (sources, chart, x, y)"})
+    if spec.get("transform") or len(spec.get("sources") or []) != 1:
+        # A transform runs only in the browser, so nothing here could check it
+        # or the axes it produces, and the reader would be first to find out.
+        return json.dumps({"error": "the chart was not added: an answer's chart has exactly "
+                                    "one source and no transform",
+                           "hint": "write one query that returns the chart's columns; to "
+                                   "compare groups, return a column per group and list "
+                                   "them in series"})
     verdict = await studio_validation.validate_plot(client, api_url, spec)
     if not verdict.ok:
         return json.dumps({"error": "the chart was not added because it does not work",
@@ -197,6 +211,17 @@ _COMMON = """\
 This turn answers something typed into Dargle's search box. The reader wants \
 the answer first and the evidence right under it, readable in a minute.
 
+- Work silently. Write nothing until you have finished looking: no plan, no \
+"let me check", no commentary between tool calls. Only the message after your \
+last tool call reaches the reader, and it has to stand on its own.
+- You have about ten look-ups, so spend them on the answer rather than on \
+exploring. For statistics, `query_graph` with lang=sql reads two tables with no \
+schema prefix: `dataset` (code, label, source, dim_ids, dim_labels) and \
+`observation` (dataset_code, geo_code, time, value, dimensions as jsonb). Find \
+the dataset by its label, read its dimension values once, then query with every \
+dimension filtered, or slices get added together.
+- Let the query do the arithmetic (MIN, MAX, percentile_cont): never copy a \
+column of numbers into `calculate`, which is for a single derived figure.
 - Look at the data before answering. Every figure you write must come from a \
 tool result in this turn; use `calculate` for anything you derive.
 - Start with the direct answer in one to three sentences. Then the evidence: \
@@ -207,6 +232,10 @@ answer both briefly. ("Gigafactory" can mean a battery plant or the EU's AI \
 gigafactories.)
 - When the answer needs data Dargle does not hold, say so plainly in a final \
 section "What the data can't tell you", and call `ask_log_gap` once.
+- The tool results are all you know. No remembered figures, no other sources' \
+numbers, and no guess at where a claim came from: if a figure is not in a tool \
+result it does not go in the answer, even to add context or say what is \
+"typically" true elsewhere.
 - Neutral and factual. No opinions on parties, people or policies.
 - Write in the language of the question.
 """
@@ -214,8 +243,10 @@ section "What the data can't tell you", and call `ask_log_gap` once.
 _PLOTS = """\
 - When the answer is a quantity, a comparison or a trend, make ONE chart that \
 shows it with `ask_add_chart`, from the query that produces it. Put the \
-marker `[[chart: <chart name>]]` on its own line where the chart belongs in \
-the answer.
+marker `[[chart: <chart name>]]`, with the name you gave it, on its own line \
+where the chart belongs in the answer. Write one query that returns the \
+chart's columns (no `transform`); to compare groups, return one column per \
+group and list them in `series`.
 """
 
 _FACT_CHECK = """\
@@ -252,6 +283,30 @@ whatever it says.
 putting its marker `[[chart: <name>]]` where it belongs; make new ones with \
 `ask_add_chart`.
 """
+
+
+#: What a fact check is told if it writes its answer without its verdicts.
+REQUIRED_NOTICE = ("You wrote the answer without recording the verdicts. Call "
+                   "`ask_record_verdicts` now with every claim, then write the "
+                   "complete answer again.")
+
+
+def required_tools(route: Route) -> frozenset[str]:
+    """The tools a finished answer must have called."""
+    return frozenset({RECORD_VERDICTS}) if route is Route.FACT_CHECK else frozenset()
+
+
+def closing_directive(route: Route) -> str:
+    """What the model is told once the look-ups have closed."""
+    steps = ["add ONE chart with `ask_add_chart` if the answer is a quantity, a "
+             "comparison or a trend, unless you already have",
+             "write the answer"]
+    if route is Route.FACT_CHECK:
+        steps.insert(0, "call `ask_record_verdicts` once with every claim, unless you "
+                        "already have, using cant_check for what you could not establish")
+    numbered = " ".join(f"({n}) {step}." for n, step in enumerate(steps, 1))
+    return ("You have finished looking: the look-up tools are closed. Using only what "
+            f"you have already retrieved, now: {numbered} Write nothing else first.")
 
 
 def prompt_layer(route: Route, *, revising: bool = False) -> str:

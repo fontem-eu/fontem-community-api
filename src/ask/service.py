@@ -140,6 +140,10 @@ class _Turn:
     def take(self, event: str, data: dict) -> None:
         if event == "chunk":
             self.answer_parts.append(str(data.get("text") or ""))
+        elif event == "status" and data.get("phase") in ("tool_use", "spent"):
+            # Words before a tool call are the model working, not the answer,
+            # and a turn that ran out of steps has no answer to keep.
+            self.answer_parts.clear()
         elif event == "tool_result":
             self._tool_result(data)
 
@@ -191,6 +195,25 @@ def placed_charts(body: str) -> list[str]:
             if name and name not in names:
                 names.append(name)
     return names
+
+
+def named_markers(body: str, charts: list[dict]) -> str:
+    """The text with each chart placed by its name: a model given a chart's id
+    back sometimes places it by that, and a name is what the page looks up."""
+    for chart in charts:
+        if chart.get("id") and chart.get("name"):
+            body = body.replace(f"{_CHART_OPEN} {chart['id']}]]", f"{_CHART_OPEN} {chart['name']}]]")
+            body = body.replace(f"{_CHART_OPEN}{chart['id']}]]", f"{_CHART_OPEN} {chart['name']}]]")
+    return body
+
+
+def without_lost_charts(body: str, charts: list[dict]) -> str:
+    """The text without markers for charts it does not have: a chart that failed
+    its checks would otherwise hold its place on the page for good."""
+    kept = {c.get("name") for c in charts}
+    lines = [line for line in body.splitlines()
+             if not placed_charts(line) or placed_charts(line)[0] in kept]
+    return "\n".join(lines)
 
 
 def charts_for(body: str, made: list[dict], earlier: list[dict]) -> list[dict]:
@@ -327,14 +350,16 @@ class AskService:
                     provenance: _Provenance) -> AnswerRevisionModel | None:
         """Write the turn down as the answer's next revision. None when the
         turn wrote nothing: the answer keeps the revision it had."""
-        body = turn.answer.strip()
+        body = named_markers(turn.answer.strip(), list(turn.charts.values()))
         if not body:
             answer.status = "ready" if answer.revision else "failed"
             await self._answers.touch(answer)
             return None
+        charts = charts_for(body, list(turn.charts.values()), earlier)
+        body = without_lost_charts(body, charts)
         rev = await self._answers.add_revision(
             answer, body_md=body,
-            charts=charts_for(body, list(turn.charts.values()), earlier),
+            charts=charts,
             verdicts=turn.verdicts, gaps=turn.gaps,
             grounding=grounding.check(body, turn.sources).as_dict(),
             instruction=provenance.instruction, requested_by=provenance.requested_by,

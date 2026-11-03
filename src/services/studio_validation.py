@@ -116,7 +116,10 @@ async def validate_query(client, api_url: str, lang: str, query: str) -> Verdict
             f"({type(exc).__name__}); it was saved unchecked"])
 
     if resp.status_code < 400:
-        return _accepted(resp, lang)
+        verdict = _accepted(resp, lang)
+        if lang == "sql":
+            verdict.columns = await _sql_columns(client, url, query)
+        return verdict
 
     detail = _detail_of(resp)
     if resp.status_code in (502, 503, 504):
@@ -177,11 +180,28 @@ def _detail_of(resp) -> str:
     return _clip(json.dumps(body))
 
 
+async def _sql_columns(client, url: str, query: str) -> list[str]:
+    """The columns a SQL query returns, from the query itself with no rows.
+
+    Not from its EXPLAIN, whose one column is called "QUERY PLAN": checked
+    against that, every chart without a transform was refused for axes "not
+    among the columns", and the assistant's charts mostly never appeared.
+    Empty when this fails: the axes then go unchecked, as for a transform.
+    """
+    bare = query.strip().rstrip(";").rstrip()
+    try:
+        resp = await client.post(url, json={"query": f"SELECT * FROM ({bare}) AS q LIMIT 0"},
+                                 timeout=20.0)
+    except Exception:  # pylint: disable=broad-except
+        return []
+    return _columns_of(resp) if resp.status_code < 400 else []
+
+
 def _columns_of(resp) -> list[str]:
     """Column names from a successful run, when the engine reported any.
 
-    EXPLAIN returns none — the point is that nothing executed — so this is
-    normally empty for Cypher and SQL and populated for SPARQL.
+    EXPLAIN returns none for Cypher — the point is that nothing executed — so
+    this is normally empty there and populated for SPARQL.
     """
     try:
         body = resp.json()

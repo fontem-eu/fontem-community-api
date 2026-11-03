@@ -227,7 +227,7 @@ class _RecordingAgent:
 
     built: list = []
 
-    def __init__(self, model, system_prompt="", tools=(), model_settings=None):
+    def __init__(self, model, system_prompt="", tools=(), model_settings=None, **_):
         del model, system_prompt, model_settings
         _RecordingAgent.built.append(list(tools))
 

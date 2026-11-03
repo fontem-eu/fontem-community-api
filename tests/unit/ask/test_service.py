@@ -12,7 +12,8 @@ from src.ask.answers import Viewer
 from src.ask.question_check import CheckUnavailable
 from src.ask.routing import AskRouter, Route, RouteDecision
 from src.ask.service import (
-    AskRequest, AskService, AskStores, Refused, RevisionRequest, ask_model_for, charts_for, placed_charts,
+    _Turn, ask_model_for, AskRequest, AskService, AskStores, charts_for, named_markers,
+    placed_charts, Refused, RevisionRequest, without_lost_charts,
 )
 from src.assistant import local_models, mock_llm
 from src.assistant.tool_runtime import _sse as sse
@@ -188,6 +189,14 @@ class TestAnswer:
 
     def test_a_turn_that_writes_nothing_fails_the_answer(self):
         s = Setup([sse("error", {"message": "model down"})])
+        got = s.ask(user_id="u1")
+        assert (s.answer.status, s.answer.revision) == ("failed", 0)
+        assert dict(got)["ask_done"]["answered"] is False
+        assert run(s.svc.mine("u1")) == [], "nothing was written, so nothing is listed"
+
+    def test_a_turn_out_of_steps_fails_the_answer_rather_than_keeping_the_apology(self):
+        s = Setup([sse("chunk", {"text": "I could not finish this answer."}),
+                   sse("status", {"phase": "spent"})])
         got = s.ask(user_id="u1")
         assert (s.answer.status, s.answer.revision) == ("failed", 0)
         assert dict(got)["ask_done"]["answered"] is False
@@ -408,3 +417,62 @@ class TestModel:
         monkeypatch.setenv("ASK_ANON_MODEL_ID", mock_llm.MOCK_MODEL_ID)
         # Misconfigured: fails closed to the free local model, not a paid one.
         assert ask_model_for(None, anonymous=True) == local_models.anonymous_model_id()
+
+
+class TestWhatAnAnswerKeeps:
+    """Only what the reader should read, and only when the turn finished."""
+
+    @staticmethod
+    def _turn(*stream):
+        turn = _Turn()
+        for event, data in stream:
+            turn.take(event, data)
+        return turn
+
+    def test_words_before_a_tool_call_are_not_the_answer(self):
+        turn = self._turn(
+            ("chunk", {"text": "I'll check this. Let me look."}),
+            ("status", {"phase": "tool_use", "tool": "mcp__gmr__query_graph"}),
+            ("chunk", {"text": "Now let me compute."}),
+            ("status", {"phase": "tool_use", "tool": "mcp__gmr__calculate"}),
+            ("chunk", {"text": "**Not supported.** "}),
+            ("chunk", {"text": "The top 1% holds 25%."}),
+        )
+        assert turn.answer == "**Not supported.** The top 1% holds 25%."
+
+    def test_other_status_events_leave_the_text_alone(self):
+        turn = self._turn(("chunk", {"text": "The answer."}),
+                          ("status", {"phase": "streaming", "detail": "Writing response..."}))
+        assert turn.answer == "The answer."
+
+    def test_a_turn_out_of_steps_leaves_nothing_to_keep(self):
+        turn = self._turn(("chunk", {"text": "I could not finish this answer."}),
+                          ("status", {"phase": "spent"}))
+        assert turn.answer == ""
+
+
+class TestChartsPlacedById:
+    CHART = {"id": "chart-1", "name": "Top 1% by country", "spec": {"chart": "bar_h"}}
+
+    @pytest.mark.parametrize("marker", ["[[chart: chart-1]]", "[[chart:chart-1]]"])
+    def test_a_chart_placed_by_id_is_placed_by_name(self, marker):
+        body = named_markers(f"Before\n\n{marker}\n\nAfter", [self.CHART])
+        assert body == "Before\n\n[[chart: Top 1% by country]]\n\nAfter"
+        assert placed_charts(body) == ["Top 1% by country"]
+
+    def test_a_marker_for_a_chart_it_does_not_have_goes(self):
+        body = "Before\n\n[[chart: Failed]]\n\n[[chart: Top 1% by country]]\nAfter"
+        assert without_lost_charts(body, [self.CHART]) == (
+            "Before\n\n\n[[chart: Top 1% by country]]\nAfter")
+
+    def test_a_chart_placed_by_name_stays(self):
+        body = "[[chart: Top 1% by country]]"
+        assert named_markers(body, [self.CHART]) == body
+
+
+class TestScriptedNarration:
+    """The gate's scripted model says something before its tools, as real ones do."""
+
+    def test_a_research_step_says_something_on_the_way_to_its_tool(self):
+        step = mock_llm.SCRIPTS["ask-research"]([])
+        assert step["say"] == mock_llm.ASK_NARRATION and "tool" in step
