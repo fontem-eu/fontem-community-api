@@ -121,6 +121,14 @@ def test_the_language_directive_is_a_no_op_without_a_locale():
     assert not _language_directive(None)
 
 
+def test_the_language_directive_covers_english_too():
+    # A question about a French tax, asked in English on an English page, came
+    # back in French: with no directive the model goes by the topic.
+    assert "English" in _language_directive("en")
+    assert "français" in _language_directive("fr-FR")
+    assert not _language_directive("xx")
+
+
 def test_the_language_directive_names_the_language_when_there_is_one():
     out = _language_directive("pt")
     assert out, "a locale the platform ships must produce a directive"

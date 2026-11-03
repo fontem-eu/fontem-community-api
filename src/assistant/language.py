@@ -29,11 +29,11 @@ def _language_directive(locale: str | None) -> str:
 
     The platform's selected locale is the authority, not the question: a user
     reading the site in Portuguese who types an English place name still
-    wants a Portuguese answer.
+    wants a Portuguese answer. English too: a question about a French tax, asked
+    in English on an English page, came back in French.
     """
-    code = (locale or "").split("-")[0].lower()
-    name = _LOCALE_NAMES.get(code)
-    if not name or code == "en":
+    name = _LOCALE_NAMES.get((locale or "").split("-")[0].lower())
+    if not name:
         return ""
     return (f"\n\n## Language\n\n"
             f"The user is reading this platform in {name}. Write every reply "

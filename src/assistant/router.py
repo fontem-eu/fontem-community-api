@@ -326,6 +326,7 @@ async def chat_stream(
             # choose the model that answers it.
             has_editor=False,
             nav=body.nav,
+            locale=request.query_params.get("lang"),
         )
     else:
         # Resolved here, per request, and handed to the turn. The proxy client
@@ -359,6 +360,7 @@ async def chat_stream(
             # Ignored on the anonymous branch above, like has_editor: a
             # proposal needs an account to review it under.
             studio=body.studio.model_dump() if body.studio else None,
+            locale=request.query_params.get("lang"),
         )
 
     async def generator() -> AsyncGenerator[str, None]:

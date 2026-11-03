@@ -120,6 +120,23 @@ class TestStream:
         assert proxy.payloads == []
 
 
+class TestLanguage:
+    """The answer is written in the language the user has the platform in."""
+
+    def test_the_selected_language_reaches_the_turn(self, client, services, proxy):
+        route_as(services, Route.RESEARCH)
+        client.post("/ask/stream?lang=pt", json={"query": "How many contracts?"})
+        assert proxy.payloads[0]["locale"] == "pt"
+
+    def test_a_new_version_keeps_to_it(self, client, services, proxy):
+        route_as(services, Route.RESEARCH)
+        client.post("/ask/stream?lang=en", json={"query": "How many?"}, headers=AS_VISITOR)
+        answer = next(iter(services["answer_repo"].answers.values()))
+        client.post(f"/answers/{answer.id}/revise?lang=fr", headers=AS_VISITOR,
+                    json={"feedback": "Add the 2023 figures."})
+        assert proxy.payloads[-1]["locale"] == "fr"
+
+
 class TestAllowance:
     @pytest.mark.usefixtures("proxy")
     def test_a_visitor_has_three_a_day_and_lookups_are_free(self, client, services):

@@ -233,7 +233,8 @@ async def revise_answer(
         # marked as being revised, and the feedback check is a model call too.
         await spend_allowance(spends, request, REVISION)
     req = RevisionRequest(body.feedback, await viewer_of(user, authz, visitor_key),
-                          *await _settings_of(user, credentials, model_prefs))
+                          *await _settings_of(user, credentials, model_prefs),
+                          locale=request.query_params.get("lang"))
     try:
         answer = await service.start_revision(answer_id, req)
     except _REFUSALS as exc:

@@ -96,6 +96,8 @@ class AskRequest:
     user_id: str | None = None
     #: A visitor's key, hashed: what makes the answer theirs.
     visitor: str | None = None
+    #: The language to answer in: the one the user has the platform in.
+    locale: str | None = None
     #: Resolved by the router exactly as for a chat turn.
     credential: tuple[str, str, str | None] | None = None
     model_preference: str | None = None
@@ -123,6 +125,7 @@ class RevisionRequest:
     viewer: Viewer
     credential: tuple[str, str, str | None] | None = None
     model_preference: str | None = None
+    locale: str | None = None
 
 
 @dataclass
@@ -297,7 +300,7 @@ class AskService:
             user_id=req.user_id, conversation_key=f"answer:{answer.id}",
             message=harness.compose_message(req.query, req.quote, req.source_url),
             context_block="", has_editor=False, credential=req.credential,
-            local_model_id=model_id, ask_route=answer.route)
+            local_model_id=model_id, ask_route=answer.route, locale=req.locale)
         async for line in self._stream(chat, turn):
             yield line
         rev = await self._keep(answer, turn, [],
@@ -416,7 +419,8 @@ class AskService:
                 answer.question, answer.quote, previous.body_md if previous else "",
                 [c.get("name", "") for c in earlier], req.feedback),
             context_block="", has_editor=False, credential=req.credential,
-            local_model_id=model_id, ask_route=answer.route, ask_revising=True)
+            local_model_id=model_id, ask_route=answer.route, ask_revising=True,
+            locale=req.locale)
         async for line in self._stream(chat, turn):
             yield line
         rev = await self._keep(answer, turn, earlier, _Provenance(

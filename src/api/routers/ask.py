@@ -124,6 +124,7 @@ async def stream_answer(
 
     req = AskRequest(query=body.query, quote=body.quote, source_url=body.source_url,
                      user_id=user_id, visitor=visitor_hash(visitor_key),
+                     locale=request.query_params.get("lang"),
                      credential=credential, model_preference=preference)
 
     async def generator() -> AsyncGenerator[str, None]:
