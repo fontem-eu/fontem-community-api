@@ -202,6 +202,16 @@ class TestAnswer:
         assert dict(got)["ask_done"]["answered"] is False
 
 
+class TestGroundingOfAKeptAnswer:
+    def test_a_figure_from_the_question_is_not_called_untraced(self):
+        s = Setup([sse("chunk", {"text": "It is not 90%, and the data says 25%."}),
+                   sse("tool_result", {"tool": "mcp__gmr__query_graph",
+                                       "result": '{"rows": [[0.25]]}'})])
+        s.ask("Do they hold 90%?", user_id="u1")
+        view = run(s.svc.get(s.answer.id, Viewer(user_id="u1")))
+        assert not view["current"]["grounding"]["untraced"]
+
+
 class TestRevise:
     REVISED = [sse("chunk", {"text": "Now 1,235 contracts.\n\n[[chart: Contracts by year]]\n"})]
 

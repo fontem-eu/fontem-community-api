@@ -52,4 +52,4 @@ def test_a_negative_share_traces_whichever_minus_the_prose_used():
     source = ['{"rows": [["SE", -0.1087]]}']
     for prose in ("It holds −10.9% in Sweden.", "It holds 10.9% less than nothing."):
         report = check(prose, source)
-        assert report.untraced == [], prose
+        assert not report.untraced, prose

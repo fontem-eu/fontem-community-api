@@ -361,7 +361,10 @@ class AskService:
             answer, body_md=body,
             charts=charts,
             verdicts=turn.verdicts, gaps=turn.gaps,
-            grounding=grounding.check(body, turn.sources).as_dict(),
+            # What the question itself says is no untraced figure: "90%" in
+            # an answer about a claim of 90% came from whoever asked.
+            grounding=grounding.check(
+                body, [*turn.sources, answer.question, answer.quote or ""]).as_dict(),
             instruction=provenance.instruction, requested_by=provenance.requested_by,
             requested_as=provenance.requested_as, model=provenance.model)
         answer.summary = story_writer.abstract_of(body)
