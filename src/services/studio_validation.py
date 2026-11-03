@@ -61,6 +61,9 @@ _PATHS = QUERY_PATHS
 #: file, so the two cannot drift silently.
 CHART_TYPES = ("bar_h", "line", "corr_matrix", "stat", "atlas_map")
 
+#: The charts that draw `y` or `series` as numbers.
+_VALUE_CHARTS = ("bar_h", "line")
+
 #: How much of an engine error to pass on. Enough to act on, not enough to
 #: spend a turn's context on a stack trace.
 _MAX_DETAIL_CHARS = 600
@@ -77,6 +80,9 @@ class Verdict:
     #: Columns the query produces, when we learned them. Used by plot
     #: validation to tell an agent which names it could have meant.
     columns: list[str] = field(default_factory=list)
+    #: A few rows of those columns, when we read any: what plot validation
+    #: looks at to see whether the axes are the right way round.
+    sample: list[list] = field(default_factory=list)
 
     def as_dict(self) -> dict:
         out: dict[str, Any] = {"valid": self.ok, "checked": self.checked}
@@ -118,7 +124,7 @@ async def validate_query(client, api_url: str, lang: str, query: str) -> Verdict
     if resp.status_code < 400:
         verdict = _accepted(resp, lang)
         if lang == "sql":
-            verdict.columns = await _sql_columns(client, url, query)
+            verdict.columns, verdict.sample = await _sql_sample(client, url, query)
         return verdict
 
     detail = _detail_of(resp)
@@ -180,21 +186,32 @@ def _detail_of(resp) -> str:
     return _clip(json.dumps(body))
 
 
-async def _sql_columns(client, url: str, query: str) -> list[str]:
-    """The columns a SQL query returns, from the query itself with no rows.
+#: How many rows of a SQL source are read to see what its columns hold.
+_SAMPLE_ROWS = 5
 
-    Not from its EXPLAIN, whose one column is called "QUERY PLAN": checked
-    against that, every chart without a transform was refused for axes "not
-    among the columns", and the assistant's charts mostly never appeared.
-    Empty when this fails: the axes then go unchecked, as for a transform.
+
+async def _sql_sample(client, url: str, query: str) -> tuple[list[str], list[list]]:
+    """The columns a SQL query returns, and a few of its rows.
+
+    From the query itself, not from its EXPLAIN, whose one column is called
+    "QUERY PLAN": checked against that, every chart without a transform was
+    refused for axes "not among the columns", and the assistant's charts mostly
+    never appeared. Empty when this fails: the axes then go unchecked, as for a
+    transform.
     """
     bare = query.strip().rstrip(";").rstrip()
     try:
-        resp = await client.post(url, json={"query": f"SELECT * FROM ({bare}) AS q LIMIT 0"},
-                                 timeout=20.0)
+        resp = await client.post(
+            url, json={"query": f"SELECT * FROM ({bare}) AS q LIMIT {_SAMPLE_ROWS}"}, timeout=20.0)
     except Exception:  # pylint: disable=broad-except
-        return []
-    return _columns_of(resp) if resp.status_code < 400 else []
+        return [], []
+    if resp.status_code >= 400:
+        return [], []
+    try:
+        rows = resp.json().get("rows")
+    except (ValueError, TypeError, AttributeError):
+        rows = None
+    return _columns_of(resp), rows if isinstance(rows, list) else []
 
 
 def _columns_of(resp) -> list[str]:
@@ -289,6 +306,43 @@ def _axis_errors(spec: dict, columns: list[str]) -> list[str]:
     return errors
 
 
+def _is_number(value) -> bool:
+    if isinstance(value, bool):
+        return False
+    try:
+        float(value)
+    except (TypeError, ValueError):
+        return False
+    return True
+
+
+def _value_axis_errors(spec: dict, columns: list[str], sample: list[list]) -> list[str]:
+    """Value axes that hold text: a chart with its axes the wrong way round.
+
+    Every chart reads `y` (or `series`) as the values and `x` as the labels, and
+    a horizontal bar chart invites the opposite. Given text for values, it draws
+    a full row of identical bars labelled with the numbers, and looks fine to
+    every other check. Only for the charts that plot values, and only from a
+    single source's rows with no transform.
+    """
+    if spec.get("transform") or spec.get("chart") not in _VALUE_CHARTS or not sample:
+        return []
+    position = {c.lower(): i for i, c in enumerate(columns)}
+    errors = []
+    wanted = [("y", spec.get("y"))] + [("series", v) for v in spec.get("series") or []]
+    for label, name in wanted:
+        where = position.get(name.lower()) if isinstance(name, str) else None
+        if where is None:
+            continue
+        values = [row[where] for row in sample
+                  if isinstance(row, list) and where < len(row) and row[where] is not None]
+        if values and not any(_is_number(v) for v in values):
+            errors.append(
+                f"{label}={name!r} holds text (for example {values[0]!r}), but it is drawn as "
+                f"the values. x is the labels and y the numbers, for horizontal bars too.")
+    return errors
+
+
 async def validate_plot(client, api_url: str, spec: dict) -> Verdict:
     """Check a plot spec: its shape, its queries, and its axes.
 
@@ -307,8 +361,10 @@ async def validate_plot(client, api_url: str, spec: dict) -> Verdict:
 
     columns: list[str] = []
     warnings: list[str] = []
+    sample: list[list] = []
     checked = True
-    for i, src in enumerate(spec.get("sources") or []):
+    sources = spec.get("sources") or []
+    for i, src in enumerate(sources):
         verdict = await validate_query(client, api_url, src["lang"], src["query"])
         if verdict.errors:
             errors += [f"source {i} ({src.get('name')}): {e}"
@@ -317,11 +373,12 @@ async def validate_plot(client, api_url: str, spec: dict) -> Verdict:
                      for w in verdict.warnings]
         checked = checked and verdict.checked
         columns += verdict.columns
+        sample = verdict.sample if len(sources) == 1 else []
 
     if errors:
         return Verdict(ok=False, checked=checked, errors=errors,
                        warnings=warnings)
 
-    axis_errors = _axis_errors(spec, columns)
+    axis_errors = _axis_errors(spec, columns) or _value_axis_errors(spec, columns, sample)
     return Verdict(ok=not axis_errors, checked=checked, errors=axis_errors,
                    warnings=warnings, columns=columns)
