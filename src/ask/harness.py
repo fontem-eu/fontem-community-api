@@ -233,6 +233,9 @@ each step, and give a range where the method allows one. The terms of a law or \
 proposal the question names (its rate, its threshold) may come from what you \
 know when Dargle does not hold them: state them once, as an assumption, saying \
 they are not from Dargle's data. Call an estimate an estimate.
+- Answer the whole question. If it asks about every country, one query returns \
+them all: never work out one and scale it up with outside numbers. Do not call \
+data missing that you did not query; `ask_log_gap` is for what Dargle does not hold.
 - Start with the direct answer in one to three sentences. Then the evidence: \
 short headings, bullet points, a small table where it helps. Name the source \
 of each figure (the dataset, a TED notice number, a grant id).
@@ -247,8 +250,8 @@ query or a chart that failed. If a chart does not work out, leave it out.
 """
 
 _PLOTS = """\
-- When the answer is a quantity, a comparison or a trend, make ONE chart that \
-shows it with `ask_add_chart`, from the query that produces it. Put the \
+- When the answer is a quantity, a comparison or a trend, make ONE chart of the \
+answer itself (the result per country, not the inputs to it) with `ask_add_chart`, from the query that produces it. Put the \
 marker `[[chart: <chart name>]]`, with the name you gave it, on its own line \
 where the chart belongs in the answer. Write one query that returns the \
 chart's columns (no `transform`): `x` is the labels and `y` the numbers, for \

@@ -132,7 +132,10 @@ class RevisionRequest:
 @dataclass
 class _Turn:
     """What the page saw of the turn, kept for what comes after it."""
-    answer_parts: list[str] = field(default_factory=list)
+    #: The text since the last look-up, in stretches cut by the answer's own
+    #: tools: a model can write its answer, then log a gap, then sign off ("The
+    #: gap is logged."), and the answer is the long stretch, not the last.
+    stretches: list[list[str]] = field(default_factory=lambda: [[]])
     sources: list[str] = field(default_factory=list)
     verdicts: list[dict] = field(default_factory=list)
     gaps: list[dict] = field(default_factory=list)
@@ -141,17 +144,23 @@ class _Turn:
 
     @property
     def answer(self) -> str:
-        return "".join(self.answer_parts)
+        return max(("".join(stretch) for stretch in self.stretches), key=len)
 
     def take(self, event: str, data: dict) -> None:
         if event == "chunk":
-            self.answer_parts.append(str(data.get("text") or ""))
+            self.stretches[-1].append(str(data.get("text") or ""))
         elif event == "status" and data.get("phase") in ("tool_use", "spent"):
-            # Words before a tool call are the model working, not the answer,
-            # and a turn that ran out of steps has no answer to keep.
-            self.answer_parts.clear()
+            self._status(data)
         elif event == "tool_result":
             self._tool_result(data)
+
+    def _status(self, data: dict) -> None:
+        if data.get("phase") == "tool_use" and data.get("tool") in harness.ASK_TOOLS:
+            self.stretches.append([])
+            return
+        # Words before a look-up are the model working, not the answer, and a
+        # turn that ran out of steps has no answer to keep.
+        self.stretches = [[]]
 
     def _tool_result(self, data: dict) -> None:
         result = data.get("result") or ""
@@ -375,7 +384,9 @@ class AskService:
             events.append(sse("ask_grounding", rev.grounding))
         events.append(sse("ask_done", {
             **_answer_event(answer), "answered": rev is not None,
-            "charts": rev.charts if rev is not None else [], "gaps": turn.gaps}))
+            "charts": rev.charts if rev is not None else [], "gaps": turn.gaps,
+            # What was kept, which is what the page should end up showing.
+            "body": rev.body_md if rev is not None else ""}))
         return events
 
     # ── revising ──────────────────────────────────────────────

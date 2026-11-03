@@ -197,6 +197,11 @@ class TestAnswer:
         assert "ask_verdicts" not in names
         assert run(s.answers.revision(s.answer.id, 1)).charts == []
 
+    def test_the_end_of_the_stream_says_what_was_kept(self):
+        s = Setup(RESEARCH_TURN)
+        done = dict(s.ask(user_id="u1"))["ask_done"]
+        assert done["body"] == run(s.answers.revision(s.answer.id, 1)).body_md
+
     def test_a_turn_that_writes_nothing_fails_the_answer(self):
         s = Setup([sse("error", {"message": "model down"})])
         got = s.ask(user_id="u1")
@@ -560,6 +565,34 @@ class TestWhatAnAnswerKeeps:
             ("chunk", {"text": "The top 1% holds 25%."}),
         )
         assert turn.answer == "**Not supported.** The top 1% holds 25%."
+
+    def test_an_answer_written_before_its_gap_was_logged_is_still_the_answer(self):
+        """Kept as "The gap is logged." on a real run."""
+        answer = "**No.** The data shows 25%, country by country. " * 5
+        turn = self._turn(
+            ("status", {"phase": "tool_use", "tool": "mcp__gmr__query_graph"}),
+            ("chunk", {"text": answer}),
+            ("status", {"phase": "tool_use", "tool": harness.LOG_GAP}),
+            ("chunk", {"text": "The gap is logged."}),
+        )
+        assert turn.answer == answer
+
+    def test_words_before_the_answers_own_tools_are_not_the_answer_either(self):
+        turn = self._turn(
+            ("chunk", {"text": "Let me record that."}),
+            ("status", {"phase": "tool_use", "tool": harness.RECORD_VERDICTS}),
+            ("chunk", {"text": "**Not supported.** The top 1% holds about a quarter."}),
+        )
+        assert turn.answer == "**Not supported.** The top 1% holds about a quarter."
+
+    def test_a_look_up_after_the_answers_own_tools_starts_over(self):
+        turn = self._turn(
+            ("chunk", {"text": "A long first go at the answer, before looking again."}),
+            ("status", {"phase": "tool_use", "tool": harness.ADD_CHART}),
+            ("status", {"phase": "tool_use", "tool": "mcp__gmr__query_graph"}),
+            ("chunk", {"text": "The answer."}),
+        )
+        assert turn.answer == "The answer."
 
     def test_other_status_events_leave_the_text_alone(self):
         turn = self._turn(("chunk", {"text": "The answer."}),
