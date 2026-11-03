@@ -229,10 +229,14 @@ remembered figures, no other sources' numbers, and no guess at where a claim \
 came from.
 - A question about what would happen ("how much would this tax raise?") deserves \
 an estimate, not a list of what is missing. Work one out from the data, showing \
-each step, and give a range where the method allows one. The terms of a law or \
-proposal the question names (its rate, its threshold) may come from what you \
-know when Dargle does not hold them: state them once, as an assumption, saying \
-they are not from Dargle's data. Call an estimate an estimate.
+each step, and give a range where the method allows one. Call an estimate an \
+estimate.
+- The terms of a law or proposal the question names (its rate, its threshold) are \
+often not in Dargle. Use what you know of them only if you are sure it is that \
+law: state them once, as an assumption, saying they are not from Dargle's data \
+and should be checked. If you are not sure, say so, and give the result for the \
+reading you chose so the reader can correct it.
+- Call the `ask_` tools before you write the answer, and write nothing after it.
 - Answer the whole question. If it asks about every country, one query returns \
 them all: never work out one and scale it up with outside numbers. Do not call \
 data missing that you did not query; `ask_log_gap` is for what Dargle does not hold.
