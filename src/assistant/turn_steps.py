@@ -73,8 +73,12 @@ def repeated_call(messages, times: int) -> bool:
     return False
 
 
+#: The `status` phase of a reply that was not finished and is being redone.
+SENT_BACK = "sent_back"
+
+
 @dataclass(frozen=True)
-class StepBudget:
+class StepBudget:  # pylint: disable=too-many-instance-attributes
     """One turn's requests: `lookups` with every tool (run_step counts from 1,
     so request `lookups` is the first without them), then `closing_steps` with
     only `closing_tools`, then one with none."""
@@ -87,6 +91,10 @@ class StepBudget:
     #: them beats no reply.
     required_tools: frozenset[str] = frozenset()
     required_notice: str = ""
+    #: A reply shorter than this is sent back once, with `short_notice`. Models
+    #: stop on "Now I'll add a chart and write the answer." with steps to spare.
+    least_answer: int = 0
+    short_notice: str = ""
 
     @property
     def request_limit(self) -> int:
@@ -94,7 +102,8 @@ class StepBudget:
         for the answer once they are gone. A model that still asks for a tool
         it is no longer offered gets a retry prompt from pydantic-ai, and this
         is what ends that."""
-        return self.lookups + self.closing_steps + 2 + (1 if self.required_tools else 0)
+        return (self.lookups + self.closing_steps + 2
+                + (1 if self.required_tools else 0) + (1 if self.least_answer else 0))
 
     @property
     def retries(self) -> int:
@@ -132,6 +141,13 @@ class StepBudget:
                   for part in getattr(message, "parts", ())
                   if getattr(part, "part_kind", "") == "tool-call"}
         return not self.required_tools <= called
+
+    def unfinished(self, ctx, text: str) -> list[str]:
+        """What a model has to be told about a reply it thinks is finished."""
+        notices = [self.required_notice] if self.still_required(ctx) else []
+        if len((text or "").strip()) < self.least_answer:
+            notices.append(self.short_notice)
+        return notices
 
     def directive(self, ctx) -> str | None:
         """What the model has to be told at this stage, if anything."""

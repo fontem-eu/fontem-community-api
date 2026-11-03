@@ -214,6 +214,44 @@ async def _sql_sample(client, url: str, query: str) -> tuple[list[str], list[lis
     return _columns_of(resp), rows if isinstance(rows, list) else []
 
 
+#: What a plot shows, for whoever is about to write about it: a page of it.
+_SHOWN_ROWS = 60
+
+
+async def plot_rows(client, api_url: str, spec: dict) -> dict | None:
+    """The rows a plot draws and the sums of its value columns, or None.
+
+    The same request the page makes to draw it. None when that fails, or for a
+    plot with other than one source: nothing depends on this but the words.
+    """
+    sources = spec.get("sources") or []
+    if len(sources) != 1 or sources[0].get("lang") not in _PATHS:
+        return None
+    try:
+        resp = await client.post(api_url.rstrip("/") + _PATHS[sources[0]["lang"]],
+                                 json={"query": sources[0]["query"]}, timeout=20.0)
+        rows = resp.json().get("rows") if resp.status_code < 400 else None
+        columns = _columns_of(resp)
+    except Exception:  # pylint: disable=broad-except
+        return None
+    if not isinstance(rows, list) or not rows or not all(isinstance(r, list) for r in rows):
+        return None
+    return {"columns": columns, "row_count": len(rows), "rows": rows[:_SHOWN_ROWS],
+            "sum": _sums(spec, columns, rows)}
+
+
+def _sums(spec: dict, columns: list[str], rows: list[list]) -> dict:
+    """The total of each value column whose every value is a number."""
+    wanted = spec.get("y") if isinstance(spec.get("y"), list) else [spec.get("y")]
+    sums = {}
+    for name in wanted:
+        if name in columns:
+            values = [r[columns.index(name)] for r in rows if columns.index(name) < len(r)]
+            if values and all(_is_number(v) for v in values):
+                sums[name] = round(sum(float(v) for v in values), 2)
+    return sums
+
+
 def _columns_of(resp) -> list[str]:
     """Column names from a successful run, when the engine reported any.
 

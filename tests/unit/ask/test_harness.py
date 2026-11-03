@@ -49,6 +49,26 @@ class TestChart:
         assert out["name"] == "By year" and out["spec"] == SPEC
         assert out["id"].startswith("chart-") and "validation" not in out
 
+    def test_a_chart_says_what_it_shows_so_the_words_can_agree_with_it(self, monkeypatch):
+        """A real answer opened on "roughly 200 billion" above bars adding up to 92."""
+        async def valid(_client, _url, _spec):
+            return Verdict(ok=True)
+        async def shows(_client, _url, _spec):
+            return {"columns": ["c", "v"], "row_count": 1, "rows": [["FR", 20.55]],
+                    "sum": {"v": 20.55}}
+        monkeypatch.setattr(harness.studio_validation, "validate_plot", valid)
+        monkeypatch.setattr(harness.studio_validation, "plot_rows", shows)
+        out = json.loads(run(harness.add_chart(None, "http://api", {"name": "x", "spec": SPEC})))
+        assert out["shows"]["sum"] == {"v": 20.55}
+        assert "shows" in harness.prompt_layer(Route.RESEARCH)
+
+    def test_a_chart_is_still_a_chart_when_its_rows_cannot_be_read(self, monkeypatch):
+        async def valid(_client, _url, _spec):
+            return Verdict(ok=True)
+        monkeypatch.setattr(harness.studio_validation, "validate_plot", valid)
+        out = json.loads(run(harness.add_chart(None, "http://api", {"name": "x", "spec": SPEC})))
+        assert out["name"] == "x" and "shows" not in out
+
     def test_a_broken_chart_is_refused_with_the_reasons(self, monkeypatch):
         async def broken(_client, _url, _spec):
             return Verdict(ok=False, errors=["source 0 (s1): Unknown function 'SUMM'"])

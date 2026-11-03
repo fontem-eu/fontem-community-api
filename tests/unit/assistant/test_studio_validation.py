@@ -464,3 +464,41 @@ class TestSqlAxesAreCheckedAgainstTheQuerysColumns:
         spec = {"sources": [{"name": "s", "lang": "sql", "query": self.QUERY}],
                 "transform": "SELECT 1 AS a", "chart": "bar_h", "x": "value", "y": "geo_code"}
         assert asyncio.run(studio_validation.validate_plot(engine, "http://api", spec)).ok
+
+
+class TestPlotRows:
+    SPEC = {"chart": "bar_h", "x": "geo_code", "y": "value",
+            "sources": [{"name": "s", "lang": "sql", "query": "SELECT geo_code, value FROM t"}]}
+
+    def _rows(self, engine, spec=None):
+        return asyncio.run(studio_validation.plot_rows(engine, "http://api", spec or self.SPEC))
+
+    def test_says_what_the_plot_draws_and_what_it_adds_up_to(self):
+        out = self._rows(_SqlEngine())
+        assert out["rows"] == [["EE", 0.3496], ["HU", 0.3336]] and out["row_count"] == 2
+        assert out["sum"] == {"value": 0.68}
+
+    def test_it_runs_the_query_the_page_will(self):
+        engine = _SqlEngine()
+        self._rows(engine)
+        assert engine.sent == ["SELECT geo_code, value FROM t"]
+
+    def test_a_long_result_is_cut_but_the_sum_is_of_all_of_it(self):
+        out = self._rows(_SqlEngine(rows=[("X", 1)] * 100))
+        assert out["row_count"] == 100 and len(out["rows"]) == 60 and out["sum"] == {"value": 100.0}
+
+    def test_no_sum_of_a_column_with_text_in_it(self):
+        assert self._rows(_SqlEngine(rows=(("EE", "n/a"), ("HU", 1))))["sum"] == {}
+
+    def test_nothing_when_the_query_fails(self):
+        assert self._rows(_SqlEngine(status=500)) is None
+
+    def test_nothing_when_the_engine_cannot_be_reached(self):
+        class Down:
+            async def post(self, *_args, **_kwargs):
+                raise OSError("down")
+        assert self._rows(Down()) is None
+
+    def test_nothing_for_a_plot_with_two_sources(self):
+        spec = {**self.SPEC, "sources": self.SPEC["sources"] * 2}
+        assert self._rows(_SqlEngine(), spec) is None

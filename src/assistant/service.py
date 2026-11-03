@@ -705,7 +705,9 @@ class AssistantService:
                                 closing_steps=harness.CLOSING_STEPS,
                                 closing_directive=harness.closing_directive(route),
                                 required_tools=harness.required_tools(route),
-                                required_notice=harness.REQUIRED_NOTICE),
+                                required_notice=harness.REQUIRED_NOTICE,
+                                least_answer=harness.LEAST_ANSWER,
+                                short_notice=harness.SHORT_NOTICE),
         }
         if req.credential and req.user_id is not None:
             # A signed-in user's own key, as in their chat turns.

@@ -42,6 +42,7 @@ from src.ask.routing import ANSWERED, AskRouter, RouteDecision
 from src.assistant import local_models, mock_llm
 from src.assistant.service import AssistantService, ChatRequest
 from src.assistant.tool_runtime import _sse as sse
+from src.assistant.turn_steps import SENT_BACK
 from src.infra.postgres.models import AnswerModel, AnswerRevisionModel
 from src.services.exceptions import Conflict, NotFound, PermissionDenied
 
@@ -149,13 +150,14 @@ class _Turn:
     def take(self, event: str, data: dict) -> None:
         if event == "chunk":
             self.stretches[-1].append(str(data.get("text") or ""))
-        elif event == "status" and data.get("phase") in ("tool_use", "spent"):
+        elif event == "status" and data.get("phase") in ("tool_use", "spent", SENT_BACK):
             self._status(data)
         elif event == "tool_result":
             self._tool_result(data)
 
     def _status(self, data: dict) -> None:
-        if data.get("phase") == "tool_use" and data.get("tool") in harness.ASK_TOOLS:
+        if data.get("phase") == SENT_BACK or (
+                data.get("phase") == "tool_use" and data.get("tool") in harness.ASK_TOOLS):
             self.stretches.append([])
             return
         # Words before a look-up are the model working, not the answer, and a

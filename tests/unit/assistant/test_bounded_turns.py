@@ -311,3 +311,60 @@ async def test_sent_back_on_the_last_closing_step_it_can_still_call_the_required
     body = await _turn(_staged_agent(stream_fn, steps))
     assert offered[1] == ["record"] and offered[2] == ["record"] and offered[3] == []
     assert "the answer" in body
+
+
+@pytest.mark.asyncio
+async def test_a_reply_too_short_to_be_an_answer_is_sent_back_once():
+    """Real runs stopped on "Now I'll add a chart and write the answer." """
+    steps = StepBudget(lookups=4, least_answer=30, short_notice="Write the whole answer.")
+    calls = []
+
+    async def stream_fn(messages, info):
+        del info
+        calls.append(any("Write the whole answer." in told for told in _told(messages)))
+        yield "The whole answer, long enough to count." if calls[-1] else "Now I'll add a chart."
+
+    body = await _turn(_staged_agent(stream_fn, steps))
+    assert calls == [False, True]
+    assert "The whole answer" in body
+
+
+@pytest.mark.asyncio
+async def test_a_short_reply_that_is_all_there_is_still_gets_out():
+    steps = StepBudget(lookups=4, least_answer=20, short_notice="Write the whole answer.")
+    calls = []
+
+    async def stream_fn(messages, info):
+        del messages, info
+        calls.append(1)
+        yield "Twelve."
+
+    body = await _turn(_staged_agent(stream_fn, steps))
+    assert len(calls) == 2
+    assert "Twelve." in body and pai.BUDGET_SPENT_REPLY not in body
+
+
+@pytest.mark.asyncio
+async def test_the_stream_says_a_reply_was_sent_back():
+    steps = StepBudget(lookups=4, least_answer=20, short_notice="Write the whole answer.")
+    traced: list = []
+
+    async def stream_fn(messages, info):
+        del info
+        again = any("Write the whole answer." in told for told in _told(messages))
+        yield "The whole answer, long enough to count." if again else "Short."
+
+    agent = _staged_agent(stream_fn, steps)
+    agent._output_validators.clear()  # pylint: disable=protected-access
+    pai._require_tools(agent, steps, traced)  # pylint: disable=protected-access
+    await _turn(agent)
+    assert any('"sent_back"' in item for item in traced)
+
+
+def test_a_queued_event_is_drained_as_it_is():
+    whole = pai._sse("status", {"phase": "sent_back"})  # pylint: disable=protected-access
+    assert pai.drain_traces([whole]) == [whole]
+
+
+def test_a_budget_without_a_least_answer_never_calls_a_reply_short():
+    assert not StepBudget().unfinished(None, "")
