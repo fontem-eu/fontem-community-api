@@ -59,7 +59,7 @@ from src.assistant.tool_runtime import (
     ToolRuntime,
 )
 from src.assistant.language import _language_directive
-from src.assistant.turn_steps import DEFAULT_STEPS
+from src.assistant.turn_steps import DEFAULT_STEPS, SENT_BACK
 
 logger = logging.getLogger(__name__)
 
@@ -95,7 +95,9 @@ def drain_traces(traced: list | None) -> list[str]:
         return []
     out = []
     while traced:
-        out.append(_sse(tool_trace.EVENT, traced.pop(0)))
+        item = traced.pop(0)
+        # A whole event is queued as it is: see `_require_tools`.
+        out.append(item if isinstance(item, str) else _sse(tool_trace.EVENT, item))
     return out
 
 
@@ -227,18 +229,26 @@ def _stage_notices(steps):
     return StageNotices()
 
 
-def _require_tools(agent, steps) -> None:
-    """Send a model that finishes without the turn's required tools back once."""
-    if not steps.required_tools:
+def _require_tools(agent, steps, traced: list | None = None) -> None:
+    """Send a model whose reply is not finished back, once for each reason.
+
+    What it wrote has already gone out, so the stream says it was sent back
+    (`traced` is drained into the stream): what it writes next is not a
+    continuation of it.
+    """
+    if not steps.required_tools and not steps.least_answer:
         return
     from pydantic_ai import ModelRetry  # pylint: disable=import-outside-toplevel
 
-    told: list[bool] = []
+    told: list[str] = []
 
     def check(ctx, text):
-        if not told and steps.still_required(ctx):
-            told.append(True)
-            raise ModelRetry(steps.required_notice)
+        for notice in steps.unfinished(ctx, text):
+            if notice not in told:
+                told.append(notice)
+                if traced is not None:
+                    traced.append(_sse("status", {"phase": SENT_BACK}))
+                raise ModelRetry(notice)
         return text
     agent.output_validator(check)
 
@@ -483,7 +493,7 @@ class PydanticAIProxyClient:
                     model_settings=settings_cls(
                         max_tokens=_reply_ceiling(payload, system, message)),
                 )
-                _require_tools(agent, steps)
+                _require_tools(agent, steps, traced)
                 async for event in self._run(
                     agent, message, start, pending_nav, name_cache, traced,
                     request_limit=steps.request_limit,

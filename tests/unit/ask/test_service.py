@@ -594,6 +594,22 @@ class TestWhatAnAnswerKeeps:
         )
         assert turn.answer == "The answer."
 
+    def test_what_a_chart_shows_is_a_source_but_is_not_kept_with_it(self):
+        chart = {"id": "chart-1", "name": "By country", "spec": {"chart": "bar_h"},
+                 "shows": {"rows": [["FR", 20.55]], "sum": {"v": 92.25}}}
+        turn = self._turn(("tool_result", {"tool": harness.ADD_CHART, "args": {},
+                                           "result": json.dumps(chart)}))
+        assert "shows" not in turn.charts["chart-1"]
+        assert "92.25" in turn.sources[0]
+
+    def test_a_reply_sent_back_is_not_the_start_of_the_next_one(self):
+        turn = self._turn(
+            ("chunk", {"text": "Now I'll add a chart and write the answer."}),
+            ("status", {"phase": "sent_back"}),
+            ("chunk", {"text": "**The answer**, with everything it needs, country by country."}),
+        )
+        assert turn.answer == "**The answer**, with everything it needs, country by country."
+
     def test_other_status_events_leave_the_text_alone(self):
         turn = self._turn(("chunk", {"text": "The answer."}),
                           ("status", {"phase": "streaming", "detail": "Writing response..."}))

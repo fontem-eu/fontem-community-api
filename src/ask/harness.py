@@ -184,6 +184,11 @@ async def add_chart(client, api_url: str, args: dict) -> str:
     chart = {"id": f"chart-{uuid.uuid4().hex[:12]}", "name": name, "spec": spec}
     if verdict.warnings or not verdict.checked:
         chart["validation"] = verdict.as_dict()
+    # Read back, and not kept with the chart: a real answer opened on "roughly
+    # 200 billion", remembered, above a chart whose bars add up to 92.
+    shows = await studio_validation.plot_rows(client, api_url, spec)
+    if shows:
+        chart["shows"] = shows
     return json.dumps(chart)
 
 
@@ -260,6 +265,9 @@ query or a chart that failed. If a chart does not work out, leave it out.
 """
 
 _PLOTS = """\
+- `ask_add_chart` answers with what the chart `shows`: its rows and their `sum`. \
+Write the answer from those. A total is that sum and what you say of a country is \
+its row, even when you remember a published figure that differs.
 - When the answer is a quantity, a comparison or a trend, make ONE chart of the \
 answer itself (the result per country, not the inputs to it) with `ask_add_chart`, from the query that produces it. Put the \
 marker `[[chart: <chart name>]]`, with the name you gave it, on its own line \
@@ -311,6 +319,15 @@ putting its marker `[[chart: <name>]]` where it belongs; make new ones with \
 REQUIRED_NOTICE = ("You wrote the answer without recording the verdicts. Call "
                    "`ask_record_verdicts` now with every claim, then write the "
                    "complete answer again.")
+
+#: A reply shorter than this gets one more go. A short answer that is complete
+#: costs one more request, and two real runs of one question out of four ended
+#: on a sentence about what the model was going to do next.
+LEAST_ANSWER = 400
+SHORT_NOTICE = ("That is all the reader would see, and it is not an answer. Add the "
+                "chart if the answer needs one and you have not, then write the "
+                "complete answer now. If that was already the complete answer, "
+                "write it again.")
 
 
 def required_tools(route: Route) -> frozenset[str]:
