@@ -45,3 +45,11 @@ class TestCheck:
     def test_no_figures_no_claims(self):
         assert check("Dargle does not hold this data.", []).as_dict() == {
             "checked": 0, "traced": 0, "untraced": []}
+
+
+def test_a_negative_share_traces_whichever_minus_the_prose_used():
+    """Sweden's bottom half holds -10.9%: a real figure the page called untraced."""
+    source = ['{"rows": [["SE", -0.1087]]}']
+    for prose in ("It holds −10.9% in Sweden.", "It holds 10.9% less than nothing."):
+        report = check(prose, source)
+        assert not report.untraced, prose

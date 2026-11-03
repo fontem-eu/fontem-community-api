@@ -403,15 +403,16 @@ class TestTheToolRefusesRatherThanPretending:
 class _SqlEngine:
     """Answers as fontem-api does: EXPLAIN's one column is "QUERY PLAN"."""
 
-    def __init__(self, columns=("geo_code", "value"), status=200):
-        self.columns, self.status, self.sent = list(columns), status, []
+    def __init__(self, columns=("geo_code", "value"), status=200,
+                 rows=(("EE", 0.3496), ("HU", 0.3336))):
+        self.columns, self.status, self.sent, self.rows = list(columns), status, [], rows
 
     async def post(self, url, json=None, timeout=None):  # noqa: A002
         del url, timeout
         self.sent.append(json["query"])
         if json["query"].startswith("EXPLAIN"):
             return _Resp(200, {"columns": ["QUERY PLAN"], "rows": [["Scan"]]})
-        return _Resp(self.status, {"columns": self.columns, "rows": []})
+        return _Resp(self.status, {"columns": self.columns, "rows": [list(r) for r in self.rows]})
 
 
 class TestSqlAxesAreCheckedAgainstTheQuerysColumns:
@@ -430,7 +431,7 @@ class TestSqlAxesAreCheckedAgainstTheQuerysColumns:
         engine = _SqlEngine()
         self._plot(engine, x="geo_code", y="value")
         assert engine.sent[1] == ("SELECT * FROM (SELECT geo_code, value FROM observation) "
-                                  "AS q LIMIT 0")
+                                  "AS q LIMIT 5")
 
     def test_an_axis_the_query_does_not_return_is_refused_naming_what_it_does(self):
         verdict = self._plot(_SqlEngine(), x="country", y="value")
@@ -440,3 +441,26 @@ class TestSqlAxesAreCheckedAgainstTheQuerysColumns:
 
     def test_columns_that_cannot_be_read_leave_the_axes_unchecked(self):
         assert self._plot(_SqlEngine(status=500), x="anything", y="value").ok
+
+    def test_axes_the_wrong_way_round_are_refused_saying_which_way_is_right(self):
+        """Labels for numbers: a full row of identical bars that passed every check."""
+        verdict = self._plot(_SqlEngine(), x="value", y="geo_code")
+        assert not verdict.ok
+        assert "y='geo_code' holds text" in verdict.errors[0]
+        assert "x is the labels and y the numbers" in verdict.errors[0]
+
+    def test_a_series_of_text_is_refused_too(self):
+        verdict = self._plot(_SqlEngine(), x="value", series=["geo_code"])
+        assert not verdict.ok and "series='geo_code' holds text" in verdict.errors[0]
+
+    def test_numbers_written_as_strings_are_still_numbers(self):
+        assert self._plot(_SqlEngine(rows=(("EE", "0.35"),)), x="geo_code", y="value").ok
+
+    def test_no_rows_leave_the_values_unchecked(self):
+        assert self._plot(_SqlEngine(rows=()), x="value", y="geo_code").ok
+
+    def test_a_transform_is_not_second_guessed(self):
+        engine = _SqlEngine()
+        spec = {"sources": [{"name": "s", "lang": "sql", "query": self.QUERY}],
+                "transform": "SELECT 1 AS a", "chart": "bar_h", "x": "value", "y": "geo_code"}
+        assert asyncio.run(studio_validation.validate_plot(engine, "http://api", spec)).ok

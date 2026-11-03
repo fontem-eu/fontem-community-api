@@ -133,7 +133,9 @@ def data_numbers(sources: list[str]) -> list[float]:
     for text in sources:
         for raw in _NUMBER_IN_DATA.findall(text or ""):
             try:
-                out.append(float(raw))
+                # Unsigned: prose writes a negative share with a minus sign of
+                # its own ("−10.9%") or in words, and the size is what's traced.
+                out.append(abs(float(raw)))
             except ValueError:
                 continue
     return out
