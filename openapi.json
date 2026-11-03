@@ -4320,6 +4320,171 @@
     ]
    }
   },
+  "/answers/anonymous": {
+   "get": {
+    "description": "What visitors have asked, newest first, whatever its visibility.",
+    "operationId": "anonymous_answers_answers_anonymous_get",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "limit",
+      "required": false,
+      "schema": {
+       "default": 50,
+       "maximum": 100,
+       "minimum": 1,
+       "title": "Limit",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "query",
+      "name": "before",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "format": "date-time",
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Before"
+      }
+     },
+     {
+      "in": "query",
+      "name": "lang",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "pattern": "^[a-z]{2}$",
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Lang"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "additionalProperties": true,
+         "title": "Response Anonymous Answers Answers Anonymous Get",
+         "type": "object"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "403": {
+      "description": "Administrators only."
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Anonymous Answers",
+    "tags": [
+     "answers"
+    ]
+   }
+  },
+  "/answers/claim": {
+   "post": {
+    "description": "What the caller asked before signing in, made their account's.",
+    "operationId": "claim_answers_answers_claim_post",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "lang",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "pattern": "^[a-z]{2}$",
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Lang"
+      }
+     },
+     {
+      "in": "header",
+      "name": "X-Visitor-Key",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "maxLength": 128,
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Visitor-Key"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "additionalProperties": true,
+         "title": "Response Claim Answers Answers Claim Post",
+         "type": "object"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Claim Answers",
+    "tags": [
+     "answers"
+    ]
+   }
+  },
   "/answers/held": {
    "get": {
     "description": "Answers the question check held for an administrator.",
@@ -4395,7 +4560,7 @@
   },
   "/answers/mine": {
    "get": {
-    "description": "The caller's questions and answers, most recently changed first.",
+    "description": "The caller's questions and answers, most recently changed first: their\naccount's, or those of the visitor key they hold.",
     "operationId": "my_answers_answers_mine_get",
     "parameters": [
      {
@@ -4443,6 +4608,23 @@
        ],
        "title": "Lang"
       }
+     },
+     {
+      "in": "header",
+      "name": "X-Visitor-Key",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "maxLength": 128,
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Visitor-Key"
+      }
      }
     ],
     "responses": {
@@ -4469,11 +4651,6 @@
       "description": "Validation Error"
      }
     },
-    "security": [
-     {
-      "HTTPBearer": []
-     }
-    ],
     "summary": "My Answers",
     "tags": [
      "answers"
@@ -4593,6 +4770,23 @@
        ],
        "title": "Lang"
       }
+     },
+     {
+      "in": "header",
+      "name": "X-Visitor-Key",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "maxLength": 128,
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Visitor-Key"
+      }
      }
     ],
     "responses": {
@@ -4624,11 +4818,6 @@
       "description": "The question check is unavailable."
      }
     },
-    "security": [
-     {
-      "HTTPBearer": []
-     }
-    ],
     "summary": "Delete Answer",
     "tags": [
      "answers"
@@ -4680,6 +4869,23 @@
         }
        ],
        "title": "Lang"
+      }
+     },
+     {
+      "in": "header",
+      "name": "X-Visitor-Key",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "maxLength": 128,
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Visitor-Key"
       }
      }
     ],
@@ -4762,6 +4968,23 @@
        ],
        "title": "Lang"
       }
+     },
+     {
+      "in": "header",
+      "name": "X-Visitor-Key",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "maxLength": 128,
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Visitor-Key"
+      }
      }
     ],
     "responses": {
@@ -4802,11 +5025,6 @@
       "description": "The question check is unavailable."
      }
     },
-    "security": [
-     {
-      "HTTPBearer": []
-     }
-    ],
     "summary": "Publish Answer",
     "tags": [
      "answers"
@@ -4989,7 +5207,7 @@
   },
   "/answers/{answer_id}/revise": {
    "post": {
-    "description": "Ask the assistant for a new version of the answer, with feedback. The\nowner, or an administrator; nobody for a visitor's answer but an\nadministrator.",
+    "description": "Ask the assistant for a new version of the answer, with feedback: its\nowner, or an administrator. A visitor spends one of their allowance.",
     "operationId": "revise_answer_answers__answer_id__revise_post",
     "parameters": [
      {
@@ -5017,6 +5235,23 @@
         }
        ],
        "title": "Lang"
+      }
+     },
+     {
+      "in": "header",
+      "name": "X-Visitor-Key",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "maxLength": 128,
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Visitor-Key"
       }
      }
     ],
@@ -5062,11 +5297,6 @@
       "description": "The question check is unavailable."
      }
     },
-    "security": [
-     {
-      "HTTPBearer": []
-     }
-    ],
     "summary": "Revise Answer",
     "tags": [
      "answers"
@@ -5103,6 +5333,23 @@
         }
        ],
        "title": "Lang"
+      }
+     },
+     {
+      "in": "header",
+      "name": "X-Visitor-Key",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "maxLength": 128,
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Visitor-Key"
       }
      }
     ],
@@ -5144,11 +5391,6 @@
       "description": "The question check is unavailable."
      }
     },
-    "security": [
-     {
-      "HTTPBearer": []
-     }
-    ],
     "summary": "Unpublish Answer",
     "tags": [
      "answers"
@@ -5157,7 +5399,7 @@
   },
   "/ask/allowance": {
    "get": {
-    "description": "What is left of the caller's answers for the current window.",
+    "description": "What is left of a visitor's questions. Signed-in users have no quota.",
     "operationId": "allowance_ask_allowance_get",
     "parameters": [
      {
@@ -5294,6 +5536,23 @@
         }
        ],
        "title": "Lang"
+      }
+     },
+     {
+      "in": "header",
+      "name": "X-Visitor-Key",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "maxLength": 128,
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Visitor-Key"
       }
      }
     ],

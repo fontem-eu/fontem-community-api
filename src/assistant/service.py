@@ -115,6 +115,9 @@ class ChatRequest:
     ask_route: str | None = None
     #: An answer turn that writes a new version of an earlier answer.
     ask_revising: bool = False
+    #: The language the user has the platform in (`?lang=`, on every request
+    #: fontem-web makes), which the reply is written in. See language.py.
+    locale: str | None = None
 
 
 #: How long a signed-out visitor's message may be.
@@ -391,6 +394,7 @@ class AssistantService:
         payload: dict = {
             "system": system_prompt,
             "message": req.message,
+            "locale": req.locale,
             "nav": req.nav,
             # The assistant is on every page now, so the tool surface has
             # to follow the user: propose_edit means nothing without an
@@ -638,6 +642,7 @@ class AssistantService:
         payload = {
             "system": system_prompt,
             "message": req.message,
+            "locale": req.locale,
             "nav": req.nav,
             # Nothing to propose into, and no account to propose for.
             "has_editor": False,
@@ -687,6 +692,7 @@ class AssistantService:
         payload = {
             "system": system_prompt,
             "message": req.message,
+            "locale": req.locale,
             "nav": None,
             "has_editor": False,
             "anonymous": req.user_id is None,

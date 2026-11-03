@@ -141,7 +141,7 @@ class TestHowAnAnswerIsAskedToFinish:
     def test_the_prompt_rules_out_narration_and_figures_from_memory(self):
         layer = harness.prompt_layer(Route.RESEARCH)
         assert "Work silently" in layer
-        assert "tool results are all you know" in layer
+        assert "No remembered figures" in " ".join(layer.split())
 
 
 class TestAnAnswersChartIsOneCheckedQuery:
@@ -170,3 +170,20 @@ class TestAnAnswersChartIsOneCheckedQuery:
 
     def test_no_source_is_refused(self):
         assert "exactly one source" in self._add({"chart": "bar", "x": "a", "y": "b"})["error"]
+
+
+class TestWhatTheAnswerIsAskedFor:
+    LAYER = harness.prompt_layer(Route.RESEARCH)
+
+    def test_a_what_if_gets_an_estimate_with_its_assumptions_labelled(self):
+        assert "deserves an estimate" in " ".join(self.LAYER.split())
+        assert "as an assumption" in " ".join(self.LAYER.split())
+
+    def test_how_it_was_made_stays_out_of_the_answer(self):
+        assert "Say nothing about how the answer was made" in self.LAYER
+
+    def test_rounding_a_value_is_written_the_way_postgres_takes_it(self):
+        assert "ROUND(value::numeric, 1)" in self.LAYER
+
+    def test_the_language_is_left_to_the_platforms_setting(self):
+        assert "language of the question" not in self.LAYER

@@ -88,12 +88,17 @@ class Refused(Exception):
         super().__init__(self.reason)
 
 
+# What one question arrives with: a dataclass of fields, not a design to split.
 @dataclass(frozen=True)
-class AskRequest:
+class AskRequest:  # pylint: disable=too-many-instance-attributes
     query: str
     quote: str = ""
     source_url: str = ""
     user_id: str | None = None
+    #: A visitor's key, hashed: what makes the answer theirs.
+    visitor: str | None = None
+    #: The language to answer in: the one the user has the platform in.
+    locale: str | None = None
     #: Resolved by the router exactly as for a chat turn.
     credential: tuple[str, str, str | None] | None = None
     model_preference: str | None = None
@@ -121,6 +126,7 @@ class RevisionRequest:
     viewer: Viewer
     credential: tuple[str, str, str | None] | None = None
     model_preference: str | None = None
+    locale: str | None = None
 
 
 @dataclass
@@ -229,14 +235,6 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def _starting_visibility(verdict) -> str:
-    """A signed-in user's answer starts private (no verdict: not checked); a
-    visitor's is public, or pending when the check held its question."""
-    if verdict is None:
-        return PRIVATE
-    return PUBLIC if verdict.verdict == "ok" else PENDING
-
-
 def _answer_event(answer: AnswerModel) -> dict:
     return {"answer_id": answer.id, "path": f"/answers/{answer.id}",
             "visibility": answer.visibility, "anonymous": answer.owner_id is None,
@@ -273,17 +271,17 @@ class AskService:
             yield sse("ask_done", {"ask_id": log.id, "answered": False})
             return
 
-        # A visitor's answer is public the moment it is written: the
-        # question is read first.
+        # A visitor's question is read first: it runs a model on our account.
         verdict, refusal = await self._screen(req, log.id) if anonymous else (None, [])
         for event in refusal:
             yield event
         if refusal:
             return
         answer = await self._answers.create(
-            owner_id=req.user_id, question=req.query, quote=req.quote,
+            owner_id=req.user_id, visitor_key_hash=None if req.user_id else req.visitor,
+            question=req.query, quote=req.quote,
             source_url=req.source_url, route=decision.route.value,
-            visibility=_starting_visibility(verdict),
+            visibility=PRIVATE,
             status="answering", check_verdict=verdict.verdict if verdict else None,
             check_reason=verdict.reason if verdict else "",
             check_categories=verdict.categories if verdict else [])
@@ -303,7 +301,7 @@ class AskService:
             user_id=req.user_id, conversation_key=f"answer:{answer.id}",
             message=harness.compose_message(req.query, req.quote, req.source_url),
             context_block="", has_editor=False, credential=req.credential,
-            local_model_id=model_id, ask_route=answer.route)
+            local_model_id=model_id, ask_route=answer.route, locale=req.locale)
         async for line in self._stream(chat, turn):
             yield line
         rev = await self._keep(answer, turn, [],
@@ -316,18 +314,15 @@ class AskService:
 
     async def _screen(self, req: AskRequest, ask_id: str):
         """The question check for a visitor's question: (verdict, []) to go
-        on, or (None, the events that refuse it)."""
+        on, or (None, the events that refuse it). The answer starts private, so
+        a question the check would hold still gets one, and so does any question
+        while the check is down: the check that protects the public runs when
+        someone publishes."""
         try:
             verdict = await self._check.check(req.query, req.quote)
         except CheckUnavailable as exc:
             logger.warning("ask: question check unavailable: %s", exc)
-            await self._queries.finish(ask_id, status="check_failed")
-            await self._queries.commit()
-            return None, [
-                sse("ask_refused", {"reason": "unavailable", "message": (
-                    "Dargle can't check questions right now, so it can't publish an answer. "
-                    "Try again in a few minutes, or sign in to get a private answer.")}),
-                sse("ask_done", {"ask_id": ask_id, "answered": False, "refused": True})]
+            return None, []
         if verdict.verdict == "block":
             await self._queries.finish(ask_id, status="refused")
             await self._queries.commit()
@@ -415,7 +410,7 @@ class AskService:
         viewer = req.viewer
         previous = await self._answers.revision(answer.id, answer.revision)
         earlier = list(previous.charts or []) if previous is not None else []
-        model_id = ask_model_for(req.model_preference, anonymous=False)
+        model_id = ask_model_for(req.model_preference, anonymous=viewer.user_id is None)
         yield sse("ask_answer", _answer_event(answer))
         yield sse("ask_started", {"answer_id": answer.id, "model": model_id, "revising": True})
         turn = _Turn()
@@ -425,7 +420,8 @@ class AskService:
                 answer.question, answer.quote, previous.body_md if previous else "",
                 [c.get("name", "") for c in earlier], req.feedback),
             context_block="", has_editor=False, credential=req.credential,
-            local_model_id=model_id, ask_route=answer.route, ask_revising=True)
+            local_model_id=model_id, ask_route=answer.route, ask_revising=True,
+            locale=req.locale)
         async for line in self._stream(chat, turn):
             yield line
         rev = await self._keep(answer, turn, earlier, _Provenance(
@@ -531,16 +527,38 @@ class AskService:
         view["shown_revision"] = current.n if current is not None else 0
         return view
 
-    async def mine(self, user_id: str, limit: int = 50,
+    async def mine(self, viewer: Viewer, limit: int = 50,
                    before: datetime | None = None) -> list[dict]:
-        return [rules.summary_view(a) for a in await self._answers.owned(user_id, limit, before)]
+        """The viewer's answers: their account's, or those of the key they hold."""
+        if viewer.user_id:
+            rows = await self._answers.owned(viewer.user_id, limit, before)
+        elif viewer.visitor:
+            rows = await self._answers.of_visitor(viewer.visitor, limit, before)
+        else:
+            rows = []
+        return [rules.summary_view(a) for a in rows]
+
+    async def claim(self, viewer: Viewer) -> int:
+        """A visitor signed in: what they asked becomes their account's."""
+        if not viewer.user_id or not viewer.visitor:
+            return 0
+        claimed = await self._answers.claim(viewer.visitor, viewer.user_id)
+        await self._answers.commit()
+        return claimed
+
+    async def anonymous(self, viewer: Viewer, limit: int = 50,
+                        before: datetime | None = None) -> list[dict]:
+        """What visitors have asked, for an administrator."""
+        if not viewer.admin:
+            raise PermissionDenied("Only an administrator can browse visitors' answers.")
+        return [rules.summary_view(a) for a in await self._answers.anonymous(limit, before)]
 
     async def public(self, limit: int = 50, before: datetime | None = None) -> list[dict]:
         return [rules.summary_view(a)
                 for a in await self._answers.with_visibility(PUBLIC, limit, before)]
 
     async def held(self, viewer: Viewer, limit: int = 50) -> list[dict]:
-        """Answers waiting for an administrator: what the check held."""
+        """Answers waiting for an administrator: published, and held by the check."""
         if not viewer.admin:
             raise PermissionDenied("Only an administrator can see held answers.")
         return [rules.summary_view(a)

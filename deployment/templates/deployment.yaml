@@ -157,15 +157,15 @@ spec:
               value: {{ .Values.rateLimitMultiplier | default "1" | quote }}
             # Ask Dargle (src/ask): which model answers search-bar questions,
             # for signed-in users and for visitors, and how many a visitor
-            # gets a day. Empty means the code's defaults (MiniMax, 3/day);
+            # gets ("day,week,month"). Empty means the code's defaults (MiniMax, 3,10,20);
             # testing and staging point the visitor model at the scripted one
             # so the e2e gate can follow a signed-out answer.
             - name: ASK_MODEL_ID
               value: {{ .Values.ask.modelId | default "" | quote }}
             - name: ASK_ANON_MODEL_ID
               value: {{ .Values.ask.anonModelId | default "" | quote }}
-            - name: ASK_ANON_LIMIT
-              value: {{ .Values.ask.anonLimit | default "" | quote }}
+            - name: ASK_ANON_LIMITS
+              value: {{ .Values.ask.anonLimits | default "" | quote }}
             # The router's optional small-model layer; empty leaves it off.
             - name: ASK_ROUTER_LLM_URL
               value: {{ .Values.ask.routerLlmUrl | default "" | quote }}

@@ -17,9 +17,10 @@ def test_names_the_language_in_its_own_language():
     assert "French" not in out
 
 
-def test_english_needs_no_directive():
-    """The default costs tokens in every turn and buys nothing."""
-    assert _language_directive("en") == ""
+def test_english_is_named_too():
+    """With no directive the model goes by the topic: a question about a French
+    tax, asked in English on an English page, came back in French."""
+    assert "English" in _language_directive("en")
 
 
 def test_unknown_or_missing_locale_is_silent():

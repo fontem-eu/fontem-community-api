@@ -343,6 +343,16 @@ def recording(services):
     return proxy, repo
 
 
+def test_the_selected_language_reaches_a_chat_turn(client, recording):
+    """It was read by the engines and set by nobody, so no language setting ever
+    reached the model."""
+    proxy, _ = recording
+    resp = client.post("/assist/chat/stream?lang=pt", json={
+        "message": "Olá", "conversation_key": "c1", "context_block": ""})
+    assert resp.status_code == 200
+    assert proxy.payloads[0]["locale"] == "pt"
+
+
 def _anon_post(client, **extra):
     body = {"message": "where do I find companies?",
             "conversation_key": "standalone:x", "context_block": ""}

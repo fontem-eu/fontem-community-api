@@ -18,7 +18,7 @@ from slowapi import Limiter
 from slowapi.util import get_remote_address
 
 
-def _client_ip(request: Request) -> str:
+def client_ip(request: Request) -> str:
     """Resolve the real client IP behind the gmr-web reverse proxy.
 
     Without this, ``slowapi.util.get_remote_address`` returns
@@ -48,7 +48,7 @@ def _client_ip(request: Request) -> str:
     return get_remote_address(request)
 
 
-limiter = Limiter(key_func=_client_ip)
+limiter = Limiter(key_func=client_ip)
 
 #: Multiplies every per-IP limit in this service. 1 in production, where the
 #: limits are sized for a crowd of real users. testing, staging and dast set
@@ -80,7 +80,7 @@ def scaled_count(count: int) -> int:
 #: decorator counts every call to the route, and the route also serves
 #: signed-in users — including the smoke suite, which runs a whole battery
 #: of assistant turns from one address. Rate-limiting them by IP is how
-#: STORY-12 broke (see `_client_ip`); this is checked in the handler, on
+#: STORY-12 broke (see `client_ip`); this is checked in the handler, on
 #: the anonymous branch only.
 #:
 #: The number is set by what an anonymous turn actually costs: a turn on the
@@ -104,52 +104,16 @@ def anonymous_assist_allowed(request: Request) -> bool:
     # start, for a value that is only read on an anonymous request.
     from limits import parse  # pylint: disable=import-outside-toplevel
     return limiter.limiter.hit(
-        parse(scaled(ANONYMOUS_ASSIST_LIMIT)), "anon-assist", _client_ip(request),
+        parse(scaled(ANONYMOUS_ASSIST_LIMIT)), "anon-assist", client_ip(request),
     )
 
 
-#: What one address may ask the search bar to answer, signed out. A real
-#: model run on the platform's account (MiniMax by default), so a handful a
-#: day: enough to see what Dargle does, too few to be worth a script. Lookups
-#: are free; only an answered route spends it.
-ASK_ANON_LIMIT = os.environ.get("ASK_ANON_LIMIT") or "3/day"
-
-#: A signed-in user's ceiling. Not a quota on use; a stop on a runaway client.
-ASK_USER_LIMIT = os.environ.get("ASK_USER_LIMIT") or "30/hour"
-
 #: Routing a query is an embedding and a lookup; this only stops a flood.
 ASK_ROUTE_LIMIT = "120/minute"
-
-
-def _ask_window(request: Request, user_id: str | None) -> tuple[str, str, str]:
-    """(limit, namespace, key) for one caller's answers."""
-    if user_id:
-        return ASK_USER_LIMIT, "user-ask", user_id
-    return ASK_ANON_LIMIT, "anon-ask", _client_ip(request)
-
-
-def ask_allowed(request: Request, user_id: str | None) -> bool:
-    """Spend one answer from the caller's allowance; False when there is none."""
-    if not limiter.enabled:
-        return True
-    from limits import parse  # pylint: disable=import-outside-toplevel
-    limit, namespace, key = _ask_window(request, user_id)
-    return limiter.limiter.hit(parse(scaled(limit)), namespace, key)
-
-
-def ask_allowance(request: Request, user_id: str | None) -> dict:
-    """What is left of the caller's allowance, for the page to show."""
-    from limits import parse  # pylint: disable=import-outside-toplevel
-    limit, namespace, key = _ask_window(request, user_id)
-    item = parse(scaled(limit))
-    if not limiter.enabled:
-        return {"limit": item.amount, "remaining": item.amount, "reset_at": None}
-    reset_at, remaining = limiter.limiter.get_window_stats(item, namespace, key)
-    return {"limit": item.amount, "remaining": max(0, remaining), "reset_at": int(reset_at)}
 
 
 def ask_route_allowed(request: Request) -> bool:
     if not limiter.enabled:
         return True
     from limits import parse  # pylint: disable=import-outside-toplevel
-    return limiter.limiter.hit(parse(scaled(ASK_ROUTE_LIMIT)), "ask-route", _client_ip(request))
+    return limiter.limiter.hit(parse(scaled(ASK_ROUTE_LIMIT)), "ask-route", client_ip(request))

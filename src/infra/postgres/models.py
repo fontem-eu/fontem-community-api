@@ -1670,15 +1670,31 @@ class AskQueryModel(Base):
     finished_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
 
 
+class AskAllowanceSpendModel(Base):
+    """One question or new version a visitor spent (src/ask/allowance.py)."""
+
+    __tablename__ = "ask_allowance_spends"
+    __table_args__ = (
+        Index("ix_ask_allowance_subject_spent", "subject", "spent_at"),
+        Index("ix_ask_allowance_spent", "spent_at"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    #: A keyed hash of the address, never the address.
+    subject: Mapped[str] = mapped_column(Text, nullable=False)
+    kind: Mapped[str] = mapped_column(Text, nullable=False)
+    spent_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True), nullable=False, server_default=text("now()"))
+
+
 class AnswerModel(Base):
     """A structured answer: a question answered by the assistant, and kept.
 
     Written by the assistant alone. Its asker can publish it, unpublish it,
-    and ask for a revision with feedback; nobody edits its text. A visitor's
-    answer has no owner: it is public from the start (once its question has
-    passed the check), nobody can ask for a revision of it, and only an
-    administrator can take it down. See src/ask/answers.py for who may do
-    what, and AnswerRevisionModel for the text itself.
+    and ask for a revision with feedback; nobody edits its text. It starts
+    private. A visitor's answer has no owner: it belongs to whoever holds the
+    key behind `visitor_key_hash`. See src/ask/answers.py for who may do what,
+    and AnswerRevisionModel for the text itself.
 
     The id is a random UUID (version 4): the permanent address of the answer,
     /answers/<id>, and unguessable, which is what keeps a private answer
@@ -1689,15 +1705,22 @@ class AnswerModel(Base):
     __table_args__ = (
         Index("ix_answers_owner_updated", "owner_id", "updated_at"),
         Index("ix_answers_visibility_published", "visibility", "published_at"),
+        Index("ix_answers_visitor_updated", "visitor_key_hash", "updated_at",
+              postgresql_where=text("visitor_key_hash IS NOT NULL")),
+        Index("ix_answers_anonymous_created", "created_at",
+              postgresql_where=text("owner_id IS NULL")),
         CheckConstraint("visibility IN ('private', 'pending', 'public', 'removed')",
                         name="ck_answers_visibility"),
     )
 
     id: Mapped[str] = mapped_column(UUID(as_uuid=False), primary_key=True, default=_new_uuid)
-    #: None for a visitor's answer: public, and nobody's.
+    #: None for a visitor's answer.
     owner_id: Mapped[str | None] = mapped_column(
         UUID(as_uuid=False), ForeignKey("users.id", ondelete="CASCADE"), nullable=True,
     )
+    #: A visitor's answer: the hash of the key their browser holds, which is
+    #: all that makes it theirs. Cleared when they claim it by signing in.
+    visitor_key_hash: Mapped[str | None] = mapped_column(Text, nullable=True)
     question: Mapped[str] = mapped_column(Text, nullable=False)
     quote: Mapped[str] = mapped_column(Text, nullable=False, default="")
     source_url: Mapped[str] = mapped_column(Text, nullable=False, default="")

@@ -5,13 +5,17 @@ import asyncio
 
 import pytest
 
-from src.api.rate_limit import limiter
+from src.ask.answers import visitor_hash
 from src.ask.routing import AskRouter, Route, RouteDecision
 from src.assistant.context import TurnLimits
 from src.assistant.repository import InMemoryAssistRepository
 from src.assistant.service import AssistantService
 from tests.conftest import make_headers, seed_user
 from tests.ask_fakes import FakeCheck, InMemoryAnswerRepository, InMemoryAskRepository
+
+
+KEY = "k" * 40
+AS_VISITOR = {"X-Visitor-Key": KEY}
 
 
 class _Proxy:
@@ -59,9 +63,9 @@ class TestRoute:
 
 
 class TestStream:
-    def test_a_visitor_gets_a_public_answer_of_their_own_address(self, client, services, proxy):
+    def test_a_visitor_gets_a_private_answer_at_its_own_address(self, client, services, proxy):
         route_as(services, Route.RESEARCH)
-        resp = client.post("/ask/stream", json={"query": "How many contracts?"})
+        resp = client.post("/ask/stream", json={"query": "How many contracts?"}, headers=AS_VISITOR)
         assert resp.status_code == 200
         body = resp.text
         assert "event: ask_route" in body and "event: ask_done" in body
@@ -71,9 +75,16 @@ class TestStream:
         assert payload["anonymous"] is True and payload["ask_mode"] == "research"
         answer = next(iter(services["answer_repo"].answers.values()))
         assert f'"path":"/answers/{answer.id}"' in body
-        assert (answer.owner_id, answer.visibility, answer.revision) == (None, "public", 1)
+        assert (answer.owner_id, answer.visibility, answer.revision) == (None, "private", 1)
+        assert answer.visitor_key_hash == visitor_hash(KEY)
+        assert KEY not in answer.visitor_key_hash
         # The visitor's answer was the anonymous one: no user, no conversation.
         assert services["question_check"].calls == [("How many contracts?", "", "")]
+        # Theirs by the key, and nobody else's.
+        assert client.get(f"/answers/{answer.id}", headers=AS_VISITOR).json()["mine"] is True
+        assert client.get(f"/answers/{answer.id}").status_code == 404
+        assert client.get(f"/answers/{answer.id}",
+                          headers={"X-Visitor-Key": "z" * 40}).status_code == 404
 
     def test_a_signed_in_answer_is_private_and_kept_nowhere_else(self, client, services, proxy):
         asyncio.get_event_loop().run_until_complete(seed_user(services["user_repo"], "user-1"))
@@ -109,17 +120,26 @@ class TestStream:
         assert proxy.payloads == []
 
 
-class TestAllowance:
-    @pytest.fixture(autouse=True)
-    def _enabled(self):
-        limiter.enabled = True
-        limiter.reset()
-        yield
-        limiter.reset()
-        limiter.enabled = False
+class TestLanguage:
+    """The answer is written in the language the user has the platform in."""
 
+    def test_the_selected_language_reaches_the_turn(self, client, services, proxy):
+        route_as(services, Route.RESEARCH)
+        client.post("/ask/stream?lang=pt", json={"query": "How many contracts?"})
+        assert proxy.payloads[0]["locale"] == "pt"
+
+    def test_a_new_version_keeps_to_it(self, client, services, proxy):
+        route_as(services, Route.RESEARCH)
+        client.post("/ask/stream?lang=en", json={"query": "How many?"}, headers=AS_VISITOR)
+        answer = next(iter(services["answer_repo"].answers.values()))
+        client.post(f"/answers/{answer.id}/revise?lang=fr", headers=AS_VISITOR,
+                    json={"feedback": "Add the 2023 figures."})
+        assert proxy.payloads[-1]["locale"] == "fr"
+
+
+class TestAllowance:
     @pytest.mark.usefixtures("proxy")
-    def test_a_visitor_has_three_answers_a_day_and_lookups_are_free(self, client, services):
+    def test_a_visitor_has_three_a_day_and_lookups_are_free(self, client, services):
         route_as(services, Route.LOOKUP)
         for _ in range(5):
             assert client.post("/ask/stream", json={"query": "Siemens AG"}).status_code == 200
@@ -129,6 +149,46 @@ class TestAllowance:
             assert client.post("/ask/stream", json={"query": "How many?"}).status_code == 200
         refused = client.post("/ask/stream", json={"query": "How many?"})
         assert refused.status_code == 429
-        assert refused.json()["detail"]["reason"] == "ask_allowance"
-        assert client.get("/ask/allowance").json() | {"reset_at": None} == {
-            "signed_in": False, "limit": 3, "remaining": 0, "reset_at": None}
+        detail = refused.json()["detail"]
+        assert detail["reason"] == "ask_allowance" and detail["window"] == "day"
+        assert detail["reset_at"] > 0
+        left = client.get("/ask/allowance").json()
+        assert (left["signed_in"], left["window"], left["limit"], left["remaining"]) == (
+            False, "day", 3, 0)
+        assert [w["remaining"] for w in left["windows"]] == [0, 7, 17]
+
+    @pytest.mark.usefixtures("proxy")
+    def test_a_lost_key_does_not_buy_more(self, client, services):
+        route_as(services, Route.RESEARCH)
+        for n in range(3):
+            assert client.post("/ask/stream", json={"query": "How many?"}, headers={
+                "X-Visitor-Key": str(n) * 40}).status_code == 200
+        assert client.post("/ask/stream", json={"query": "How many?"}, headers={
+            "X-Visitor-Key": "9" * 40}).status_code == 429
+
+    @pytest.mark.usefixtures("proxy")
+    def test_a_new_version_spends_one_too(self, client, services):
+        route_as(services, Route.RESEARCH)
+        assert client.post("/ask/stream", json={"query": "How many?"},
+                           headers=AS_VISITOR).status_code == 200
+        answer = next(iter(services["answer_repo"].answers.values()))
+        body = {"feedback": "Add the 2023 figures."}
+        for _ in range(2):
+            assert client.post(f"/answers/{answer.id}/revise", json=body,
+                               headers=AS_VISITOR).status_code == 200
+        assert client.get("/ask/allowance").json()["remaining"] == 0
+        refused = client.post(f"/answers/{answer.id}/revise", json=body, headers=AS_VISITOR)
+        assert refused.status_code == 429
+        assert answer.revision == 3
+
+    @pytest.mark.usefixtures("proxy")
+    def test_a_signed_in_user_has_no_quota(self, client, services):
+        asyncio.get_event_loop().run_until_complete(seed_user(services["user_repo"], "user-1"))
+        headers = make_headers("user-1")
+        route_as(services, Route.RESEARCH)
+        for _ in range(25):
+            assert client.post("/ask/stream", json={"query": "How many?"},
+                               headers=headers).status_code == 200
+        assert client.get("/ask/allowance", headers=headers).json() == {
+            "signed_in": True, "unlimited": True}
+        assert not services.get("allowance_repo") or not services["allowance_repo"].spends

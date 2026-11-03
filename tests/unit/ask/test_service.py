@@ -26,6 +26,7 @@ CHART = {"id": "chart-1", "name": "Contracts by year",
 
 OWNER, OTHER, ADMIN = Viewer("u1"), Viewer("u2"), Viewer("a1", admin=True)
 VISITOR = Viewer()
+KEY_HOLDER, OTHER_KEY = Viewer(visitor="hash-of-my-key"), Viewer(visitor="hash-of-other-key")
 
 
 def run(coro):
@@ -87,9 +88,11 @@ class Setup:
         self.svc = AskService(self.assistant, AskStores(self.queries, self.answers),
                               AskRouter(None, None), self.check)
 
-    def ask(self, question="How many contracts?", user_id=None, decision=RESEARCH, quote=""):
+    # pylint: disable-next=too-many-arguments,too-many-positional-arguments
+    def ask(self, question="How many contracts?", user_id=None, decision=RESEARCH, quote="",
+            visitor="hash-of-my-key"):
         return events(collect(self.svc.answer(
-            AskRequest(question, quote=quote, user_id=user_id), decision)))
+            AskRequest(question, quote=quote, user_id=user_id, visitor=visitor), decision)))
 
     @property
     def answer(self):
@@ -130,19 +133,25 @@ class TestAnswer:
         assert not s.check.calls
         assert next(iter(s.queries.rows.values())).answer_id == answer.id
 
-    def test_a_visitors_answer_is_public_and_nobodys(self):
+    def test_a_visitors_answer_is_private_and_theirs_by_key(self):
         s = Setup(RESEARCH_TURN)
         s.ask()
         assert s.check.calls == [("How many contracts?", "", "")]
         answer = s.answer
-        assert (answer.owner_id, answer.visibility) == (None, "public")
-        assert answer.published_at is not None
+        assert (answer.owner_id, answer.visibility) == (None, "private")
+        assert answer.visitor_key_hash == "hash-of-my-key"
+        assert answer.published_at is None
         assert s.assistant.requests[0].user_id is None
 
-    def test_a_question_the_check_holds_is_answered_but_waits(self):
+    def test_a_signed_in_answer_keeps_no_visitor_key(self):
+        s = Setup(RESEARCH_TURN)
+        s.ask(user_id="u1")
+        assert (s.answer.owner_id, s.answer.visitor_key_hash) == ("u1", None)
+
+    def test_a_question_the_check_holds_is_answered_privately(self):
         s = Setup(RESEARCH_TURN, check=FakeCheck("review", "A person must see this first."))
         s.ask()
-        assert (s.answer.visibility, s.answer.check_verdict) == ("pending", "review")
+        assert (s.answer.visibility, s.answer.check_verdict) == ("private", "review")
         assert s.answer.published_at is None
 
     def test_a_blocked_question_gets_no_answer(self):
@@ -155,11 +164,12 @@ class TestAnswer:
         assert s.answer is None and not s.assistant.requests
         assert next(iter(s.queries.rows.values())).status == "refused"
 
-    def test_no_check_means_no_public_answer(self):
+    def test_with_the_check_down_a_visitor_still_gets_a_private_answer(self):
         s = Setup(RESEARCH_TURN, check=FakeCheck(unavailable=True))
         got = s.ask()
-        assert dict(got)["ask_refused"]["reason"] == "unavailable"
-        assert s.answer is None and not s.assistant.requests
+        assert "ask_refused" not in dict(got)
+        assert (s.answer.visibility, s.answer.check_verdict) == ("private", None)
+        assert s.answer.revision == 1
 
     def test_a_fact_check_reports_its_verdicts(self):
         claims = [{"claim": "X", "verdict": "cant_check", "summary": "no data"}]
@@ -192,7 +202,7 @@ class TestAnswer:
         got = s.ask(user_id="u1")
         assert (s.answer.status, s.answer.revision) == ("failed", 0)
         assert dict(got)["ask_done"]["answered"] is False
-        assert run(s.svc.mine("u1")) == [], "nothing was written, so nothing is listed"
+        assert run(s.svc.mine(OWNER)) == [], "nothing was written, so nothing is listed"
 
     def test_a_turn_out_of_steps_fails_the_answer_rather_than_keeping_the_apology(self):
         s = Setup([sse("chunk", {"text": "I could not finish this answer."}),
@@ -239,16 +249,33 @@ class TestRevise:
         s.revise(OWNER)
         assert run(s.answers.revision(s.answer.id, 2)).charts == []
 
-    def test_nobody_revises_a_visitors_answer_but_an_administrator(self):
+    def test_a_visitor_revises_their_own_answer_and_an_administrator_can_too(self):
+        s = Setup(RESEARCH_TURN, self.REVISED, self.REVISED)
+        s.ask()
+        for stranger in (OWNER, OTHER_KEY):
+            with pytest.raises(NotFound):
+                run(s.svc.start_revision(s.answer.id, RevisionRequest("Fix it.", stranger)))
+        s.revise(KEY_HOLDER)
+        rev = run(s.answers.revision(s.answer.id, 2))
+        assert rev.requested_as == "owner" and rev.requested_by is None
+        s.revise(ADMIN)
+        assert run(s.answers.revision(s.answer.id, 3)).requested_as == "admin"
+        # Private: neither is run past the check, only the question was.
+        assert len(s.check.calls) == 1
+
+    def test_a_visitor_revises_on_the_visitors_model(self, monkeypatch):
+        monkeypatch.setenv("ASK_ANON_MODEL_ID", "qwen3-1.7b")
+        monkeypatch.setenv("ASK_MODEL_ID", "minimax-m3")
         s = Setup(RESEARCH_TURN, self.REVISED)
         s.ask()
-        with pytest.raises(PermissionDenied):
-            run(s.svc.start_revision(s.answer.id, RevisionRequest("Fix it.", OWNER)))
-        s.revise(ADMIN)
-        rev = run(s.answers.revision(s.answer.id, 2))
-        assert rev.requested_as == "admin"
-        # An administrator's feedback is not run past the check.
-        assert len(s.check.calls) == 1
+        s.revise(KEY_HOLDER)
+        assert s.assistant.requests[-1].local_model_id == "qwen3-1.7b"
+
+    def test_an_administrator_cannot_revise_a_users_private_answer(self):
+        s = Setup(RESEARCH_TURN)
+        s.ask(user_id="u1")
+        with pytest.raises(NotFound):
+            run(s.svc.start_revision(s.answer.id, RevisionRequest("Fix it.", ADMIN)))
 
     def test_feedback_on_a_public_answer_is_checked(self):
         s = Setup(RESEARCH_TURN, self.REVISED)
@@ -316,9 +343,11 @@ class TestPublish:
     def test_only_the_owner_publishes_and_unpublishes(self):
         s = Setup(RESEARCH_TURN)
         s.ask(user_id="u1")
-        with pytest.raises(PermissionDenied):
+        with pytest.raises(NotFound):
             run(s.svc.publish(s.answer.id, ADMIN))
         run(s.svc.publish(s.answer.id, OWNER))
+        with pytest.raises(PermissionDenied):
+            run(s.svc.publish(s.answer.id, ADMIN))
         with pytest.raises(PermissionDenied):
             run(s.svc.unpublish(s.answer.id, OTHER))
         assert run(s.svc.unpublish(s.answer.id, OWNER))["visibility"] == "private"
@@ -328,51 +357,97 @@ class TestPublish:
 class TestModerate:
     def test_an_administrator_removes_and_restores(self):
         s = Setup(RESEARCH_TURN)
-        s.ask()
+        s.ask(user_id="u1")
+        run(s.svc.publish(s.answer.id, OWNER))
         with pytest.raises(PermissionDenied):
             run(s.svc.remove(s.answer.id, OWNER, "no"))
         view = run(s.svc.remove(s.answer.id, ADMIN, "Spam."))
         assert view["visibility"] == "removed" and view["removed_reason"] == "Spam."
         with pytest.raises(NotFound):
             run(s.svc.get(s.answer.id, VISITOR))
+        assert run(s.svc.get(s.answer.id, OWNER))["removed_reason"] == "Spam."
         assert run(s.svc.restore(s.answer.id, ADMIN))["visibility"] == "public"
         assert run(s.svc.get(s.answer.id, VISITOR))["visibility"] == "public"
 
+    def test_a_private_answer_has_nothing_to_remove(self):
+        s = Setup(RESEARCH_TURN)
+        s.ask()
+        with pytest.raises(PermissionDenied):
+            run(s.svc.remove(s.answer.id, ADMIN, "Spam."))
+
     def test_the_owner_and_administrators_delete(self):
-        s = Setup(RESEARCH_TURN, RESEARCH_TURN)
+        s = Setup(RESEARCH_TURN, RESEARCH_TURN, RESEARCH_TURN)
         s.ask(user_id="u1")
         first = s.answer.id
-        with pytest.raises(NotFound):
-            run(s.svc.delete(first, OTHER))
+        for stranger in (OTHER, ADMIN):
+            with pytest.raises(NotFound):
+                run(s.svc.delete(first, stranger))
         run(s.svc.delete(first, OWNER))
         assert first not in s.answers.answers and not run(s.answers.revisions(first))
         s.ask()  # a visitor's
-        with pytest.raises(PermissionDenied):
+        with pytest.raises(NotFound):
             run(s.svc.delete(s.answer.id, OWNER))
         run(s.svc.delete(s.answer.id, ADMIN))
+        assert not s.answers.answers
+        s.ask()
+        run(s.svc.delete(s.answer.id, KEY_HOLDER))
         assert not s.answers.answers
 
 
 class TestRead:
-    def test_a_private_answer_is_its_owners_and_the_administrators(self):
+    def test_a_users_private_answer_is_theirs_alone_not_even_an_administrators(self):
         s = Setup(RESEARCH_TURN)
         s.ask(user_id="u1")
-        for viewer in (VISITOR, OTHER):
+        for viewer in (VISITOR, OTHER, ADMIN, KEY_HOLDER):
             with pytest.raises(NotFound):
                 run(s.svc.get(s.answer.id, viewer))
         mine = run(s.svc.get(s.answer.id, OWNER))
         assert mine["mine"] is True and mine["can"]["publish"] is True
         assert mine["check"]["verdict"] is None
-        admin = run(s.svc.get(s.answer.id, ADMIN))
-        assert admin["mine"] is False and admin["can"]["remove"] is True
 
-    def test_a_held_visitor_answer_is_read_by_its_link_and_listed_nowhere(self):
+    def test_an_administrator_sees_a_users_answer_once_its_owner_puts_it_forward(self):
         s = Setup(RESEARCH_TURN, check=FakeCheck("review", "A person decides."))
+        s.ask(user_id="u1")
+        assert run(s.svc.publish(s.answer.id, OWNER))["visibility"] == "pending"
+        view = run(s.svc.get(s.answer.id, ADMIN))
+        assert view["can"]["restore"] is True and view["check"]["verdict"] == "review"
+        run(s.svc.unpublish(s.answer.id, OWNER))
+        with pytest.raises(NotFound):
+            run(s.svc.get(s.answer.id, ADMIN))
+
+    def test_a_visitors_answer_is_theirs_and_the_administrators(self):
+        s = Setup(RESEARCH_TURN)
         s.ask()
-        view = run(s.svc.get(s.answer.id, VISITOR))
-        assert view["visibility"] == "pending" and view["listed"] is False
-        assert "check" not in view  # the reason is for the people who act on it
-        assert not run(s.svc.public())
+        for viewer in (VISITOR, OTHER, OTHER_KEY):
+            with pytest.raises(NotFound):
+                run(s.svc.get(s.answer.id, viewer))
+        mine = run(s.svc.get(s.answer.id, KEY_HOLDER))
+        assert mine["mine"] is True and mine["anonymous"] is True
+        assert mine["can"] == {"revise": True, "publish": True, "unpublish": False,
+                               "remove": False, "restore": False, "delete": True}
+        admin = run(s.svc.get(s.answer.id, ADMIN))
+        assert admin["mine"] is False
+        assert admin["can"] == {"revise": True, "publish": False, "unpublish": False,
+                                "remove": False, "restore": False, "delete": True}
+
+    def test_an_answer_with_no_key_is_nobodys_but_the_administrators(self):
+        s = Setup(RESEARCH_TURN)
+        s.ask(visitor=None)
+        with pytest.raises(NotFound):
+            run(s.svc.get(s.answer.id, VISITOR))
+        assert run(s.svc.get(s.answer.id, ADMIN))["mine"] is False
+
+    def test_a_visitor_publishes_their_answer_for_everyone_and_takes_it_back(self):
+        s = Setup(RESEARCH_TURN)
+        s.ask()
+        with pytest.raises(NotFound):
+            run(s.svc.publish(s.answer.id, OTHER_KEY))
+        assert run(s.svc.publish(s.answer.id, KEY_HOLDER))["visibility"] == "public"
+        assert run(s.svc.get(s.answer.id, VISITOR))["listed"] is True
+        assert [a["id"] for a in run(s.svc.public())] == [s.answer.id]
+        assert run(s.svc.unpublish(s.answer.id, KEY_HOLDER))["visibility"] == "private"
+        with pytest.raises(NotFound):
+            run(s.svc.get(s.answer.id, VISITOR))
 
     def test_an_earlier_revision_stays_readable_at_its_number(self):
         s = Setup(RESEARCH_TURN, [sse("chunk", {"text": "Second."})])
@@ -386,14 +461,50 @@ class TestRead:
             run(s.svc.get(s.answer.id, OWNER, revision=3))
 
     def test_lists(self):
-        s = Setup(RESEARCH_TURN, RESEARCH_TURN, RESEARCH_TURN)
+        s = Setup(RESEARCH_TURN, RESEARCH_TURN, RESEARCH_TURN, RESEARCH_TURN)
         s.ask("mine?", user_id="u1")
         s.ask("theirs?", user_id="u2")
         s.ask("a visitor's?")
-        assert [a["question"] for a in run(s.svc.mine("u1"))] == ["mine?"]
-        assert [a["question"] for a in run(s.svc.public())] == ["a visitor's?"]
+        s.ask("another visitor's?", visitor="hash-of-other-key")
+        assert [a["question"] for a in run(s.svc.mine(OWNER))] == ["mine?"]
+        assert [a["question"] for a in run(s.svc.mine(KEY_HOLDER))] == ["a visitor's?"]
+        assert run(s.svc.mine(VISITOR)) == []
+        assert run(s.svc.public()) == []
         with pytest.raises(PermissionDenied):
             run(s.svc.held(OWNER))
+
+    def test_administrators_browse_what_visitors_asked_and_only_that(self):
+        s = Setup(RESEARCH_TURN, RESEARCH_TURN)
+        s.ask("a user's?", user_id="u1")
+        s.ask("a visitor's?")
+        assert [a["question"] for a in run(s.svc.anonymous(ADMIN))] == ["a visitor's?"]
+        for viewer in (OWNER, KEY_HOLDER, VISITOR):
+            with pytest.raises(PermissionDenied):
+                run(s.svc.anonymous(viewer))
+
+
+class TestClaim:
+    def test_signing_in_makes_a_visitors_answers_the_accounts(self):
+        s = Setup(RESEARCH_TURN, RESEARCH_TURN)
+        s.ask("mine?")
+        s.ask("someone else's?", visitor="hash-of-other-key")
+        signed_in = Viewer("u1", visitor="hash-of-my-key")
+        assert run(s.svc.claim(signed_in)) == 1
+        assert [a["question"] for a in run(s.svc.mine(OWNER))] == ["mine?"]
+        mine = next(a for a in s.answers.answers.values() if a.question == "mine?")
+        assert (mine.owner_id, mine.visitor_key_hash) == ("u1", None)
+        # Now it is a user's private answer: closed to the key and the administrators.
+        for viewer in (KEY_HOLDER, ADMIN):
+            with pytest.raises(NotFound):
+                run(s.svc.get(mine.id, viewer))
+        assert [a["question"] for a in run(s.svc.anonymous(ADMIN))] == ["someone else's?"]
+
+    def test_nothing_to_claim_without_both_a_user_and_a_key(self):
+        s = Setup(RESEARCH_TURN)
+        s.ask()
+        assert run(s.svc.claim(KEY_HOLDER)) == 0
+        assert run(s.svc.claim(OWNER)) == 0
+        assert s.answer.owner_id is None
 
 
 class TestCharts:
