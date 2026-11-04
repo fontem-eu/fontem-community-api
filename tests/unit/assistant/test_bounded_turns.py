@@ -381,9 +381,34 @@ async def test_the_stream_says_a_reply_was_sent_back():
     assert any('"sent_back"' in item for item in traced)
 
 
-def test_a_queued_event_is_drained_as_it_is():
+@pytest.mark.asyncio
+async def test_the_next_replys_first_words_come_after_it_was_sent_back():
+    """Ahead of it, they count as the end of the reply sent back, and a corrected
+    answer loses its opening."""
+    steps = StepBudget(lookups=4, reply_checks=(_short_reply,))
+    traced: list = []
+
+    async def stream_fn(messages, info):
+        del info
+        again = any("Write the whole answer." in told for told in _told(messages))
+        yield "The whole answer, long enough to count." if again else "Short."
+
+    agent = _staged_agent(stream_fn, steps)
+    agent._output_validators.clear()  # pylint: disable=protected-access
+    pai._require_tools(agent, steps, traced)  # pylint: disable=protected-access
+    client = pai.PydanticAIProxyClient(local_url="http://llm")
+    # pylint: disable-next=protected-access
+    body = "".join([e async for e in client._run(agent, "total?", 0.0, traced=traced)])
+    assert body.index('"sent_back"') < body.index("The whole answer")
+    assert body.index("Short.") < body.index('"sent_back"')
+
+
+def test_only_finished_events_are_taken_from_the_queue():
     whole = pai._sse("status", {"phase": "sent_back"})  # pylint: disable=protected-access
-    assert pai.drain_traces([whole]) == [whole]
+    traced = [whole, {"tool": "x"}]
+    assert pai.drain_whole_events(traced) == [whole]
+    assert traced == [{"tool": "x"}]
+    assert pai.drain_whole_events(None) == []
 
 
 def test_a_budget_with_no_checks_finds_nothing_unfinished():

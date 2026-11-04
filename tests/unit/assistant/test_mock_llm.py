@@ -573,3 +573,34 @@ def test_a_tool_step_can_say_something_first():
     assert any("tool_calls" in chunk for chunk in chunks[1:])
     plain = mock_llm.stream_chunks({"tool": "t", "args": {}}, "m")
     assert "content" not in plain[0]
+
+
+@pytest.mark.asyncio
+async def test_a_reply_sent_back_stays_on_its_script():
+    """Through pydantic-ai itself, so this breaks if it changes how it words one."""
+    from pydantic_ai import Agent, ModelRetry  # pylint: disable=import-outside-toplevel
+    from pydantic_ai.models.function import FunctionModel  # pylint: disable=import-outside-toplevel
+    scenarios = []
+
+    async def stream_fn(messages, info):
+        del info
+        as_dicts = [{"role": "user", "content": str(part.model_response())}
+                    for message in messages for part in message.parts
+                    if hasattr(part, "model_response")]
+        as_dicts += [{"role": "user", "content": str(part.content)}
+                     for message in messages for part in message.parts
+                     if type(part).__name__ == "UserPromptPart"]
+        scenarios.append(mock_llm.scenario_of(as_dicts))
+        yield "short" if len(scenarios) == 1 else "long enough now"
+
+    agent = Agent(FunctionModel(stream_function=stream_fn))
+
+    def check(_ctx, text):
+        if text == "short":
+            raise ModelRetry("Write the whole answer.")
+        return text
+    agent.output_validator(check)
+    async with agent.run_stream_events("E2E-SCENARIO: ask-research how many?") as events:
+        async for _ in events:
+            pass
+    assert scenarios == ["ask-research", "ask-research"]

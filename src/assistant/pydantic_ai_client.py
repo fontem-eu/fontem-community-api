@@ -95,10 +95,17 @@ def drain_traces(traced: list | None) -> list[str]:
         return []
     out = []
     while traced:
-        item = traced.pop(0)
-        # A whole event is queued as it is: see `_require_tools`.
-        out.append(item if isinstance(item, str) else _sse(tool_trace.EVENT, item))
+        out.append(_sse(tool_trace.EVENT, traced.pop(0)))
     return out
+
+
+def drain_whole_events(traced: list | None) -> list[str]:
+    """The finished SSE events among the traces: see `_require_tools`."""
+    if not traced:
+        return []
+    whole = [item for item in traced if isinstance(item, str)]
+    traced[:] = [item for item in traced if not isinstance(item, str)]
+    return whole
 
 
 def drain_navigations(pending_nav: list | None) -> list[str]:
@@ -561,6 +568,10 @@ class PydanticAIProxyClient:
                   if limits_cls else {})
         async with agent.run_stream_events(message, **kwargs) as events:
             async for ev in events:
+                # Ahead of the event: a reply sent back is known about before
+                # the first words of the next, which must not count as its end.
+                for out in drain_whole_events(traced):
+                    yield out
                 for out in self._translate(ev, state, start):
                     yield out
                 # Traces before navigations: the panel draws the tool
