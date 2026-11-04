@@ -9,7 +9,7 @@ carry the schema in prefill is too small to choose among twenty tools.
 # pylint: disable=missing-function-docstring
 from __future__ import annotations
 
-from src.assistant import engine_tools, schema_context
+from src.assistant import calc_tools, engine_tools, schema_context
 from src.assistant.engine_tools import compact_for, turn_tool_specs
 
 ROUTES = [{"path": "/map", "description": "Atlas"}]
@@ -82,3 +82,20 @@ def test_the_two_tiers_share_one_boundary():
     assert engine_tools.compact_for(
         {"local_model_id": "qwen3-1.7b"}) == (
         32_768 < schema_context.SCHEMA_MIN_CONTEXT_TOKENS)
+
+
+def _calculate(specs):
+    return next(t["function"] for t in specs if t["function"]["name"] == calc_tools.CALC_TOOL_NAME)
+
+
+def test_only_a_model_off_the_compact_surface_is_told_about_python(monkeypatch):
+    monkeypatch.setattr(calc_tools, "SANDBOX_URL", "http://sandbox:8002")
+    small = engine_tools.turn_tool_specs([], False, [], compact=True)
+    large = engine_tools.turn_tool_specs([], False, [], compact=False)
+    assert "read_csv" not in _calculate(small)["description"]
+    assert "read_csv" in _calculate(large)["description"]
+
+
+def test_without_the_sandbox_no_model_is(monkeypatch):
+    monkeypatch.setattr(calc_tools, "SANDBOX_URL", "")
+    assert "read_csv" not in _calculate(engine_tools.turn_tool_specs([], False, []))["description"]

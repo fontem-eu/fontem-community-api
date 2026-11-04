@@ -20,11 +20,7 @@ to have more than one.
 from __future__ import annotations
 
 from src.assistant import (
-    generated_tools,
-    local_models,
-    mock_llm,
-    navigation,
-    schema_context,
+    calc_tools, generated_tools, local_models, mock_llm, navigation, schema_context,
     studio_tools,
 )
 from src.ask import harness
@@ -293,6 +289,9 @@ def turn_tool_specs(gen_tools: list[dict], has_editor: bool,
         specs.append(studio_tools.PROPOSE_QUERY_TOOL)
     if nav_routes:
         specs = [navigation.navigate_tool_schema()] + specs
+    if not compact and calc_tools.SANDBOX_URL:
+        specs = [calc_tools.python_tool() if t["function"]["name"] == calc_tools.CALC_TOOL_NAME
+                 else t for t in specs]
     docs = [t for t in gen_tools
             if t["function"]["name"] in OFFERED_GENERATED]
     return specs + docs

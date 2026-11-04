@@ -300,7 +300,8 @@ class LangGraphProxyClient:
                 # field (and the anonymous turn, which never sets it).
                 budget = tool_budget.new_turn_budget(
                     payload.get("tool_chars")
-                    or tool_budget.MAX_TOOL_RESULT_CHARS_PER_TURN)
+                    or tool_budget.MAX_TOOL_RESULT_CHARS_PER_TURN,
+                    python=not engine_tools.compact_for(payload))
                 traced: list = []
                 # Navigate emits queue here; the tool closures cannot yield.
                 pending_nav: list = []
