@@ -19,6 +19,10 @@ depends_on: Union[str, Sequence[str], None] = None
 
 
 def upgrade() -> None:
+    # Guarded like 032, 034 and 036: revision ids collide across branches, and a
+    # replay over a table that is already there must not fail the deploy.
+    if sa.inspect(op.get_bind()).has_table("assist_daily_spend"):
+        return
     op.create_table(
         "assist_daily_spend",
         sa.Column("user_id", UUID(as_uuid=False),
@@ -29,4 +33,5 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    op.drop_table("assist_daily_spend")
+    if sa.inspect(op.get_bind()).has_table("assist_daily_spend"):
+        op.drop_table("assist_daily_spend")

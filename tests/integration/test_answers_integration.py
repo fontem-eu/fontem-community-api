@@ -245,7 +245,7 @@ def test_the_migration_leaves_no_visitor_answer_public_and_goes_both_ways(url):
         _alembic(url, "upgrade", "head")
         with engine.connect() as conn:
             rows = {str(r[0]): (r[1], r[2] is None) for r in conn.execute(sa.text(
-                "SELECT id, visibility, published_at FROM answers WHERE id = ANY(:i)"),
+                "SELECT id, visibility, published_at FROM answers WHERE id::text = ANY(:i)"),
                 {"i": list(ids.values())})}
             columns = {c["name"] for c in sa.inspect(conn).get_columns("answers")}
     finally:
