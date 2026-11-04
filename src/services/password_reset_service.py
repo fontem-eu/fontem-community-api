@@ -58,7 +58,7 @@ def _hash(token: str) -> str:
 
 
 def _base_url() -> str:
-    return os.environ.get("APP_BASE_URL", "https://fontem.eu").rstrip("/")
+    return os.environ.get("APP_BASE_URL", "https://dargle.eu").rstrip("/")
 
 
 class PasswordResetService:
