@@ -44,7 +44,7 @@ def _base_url() -> str:
     # The user-facing origin the verification link points at. Per-env
     # (staging vs prod) — injected via APP_BASE_URL. Trailing slash
     # stripped so we don't build `//verify-email`.
-    return os.environ.get("APP_BASE_URL", "https://fontem.eu").rstrip("/")
+    return os.environ.get("APP_BASE_URL", "https://dargle.eu").rstrip("/")
 
 
 class EmailVerificationService:

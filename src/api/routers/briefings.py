@@ -27,7 +27,7 @@ from src.services.briefing_service import BriefingService
 
 router = APIRouter(tags=["briefings"], responses=RESOURCE_RESPONSES)
 
-SITE_URL = "https://fontem.eu"
+SITE_URL = "https://dargle.eu"
 
 
 class WatchRequest(BaseModel):

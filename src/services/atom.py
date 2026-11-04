@@ -33,7 +33,7 @@ def _entry_id(base_url: str, item) -> str:
     stable for the life of the item and unique across briefings — which is
     exactly the guarantee item_id already carries.
     """
-    host = base_url.split("://", 1)[-1].split("/", 1)[0] or "fontem.eu"
+    host = base_url.split("://", 1)[-1].split("/", 1)[0] or "dargle.eu"
     return f"tag:{host},2026:feed-item/{item.query_id}/{item.item_id}"
 
 

@@ -208,7 +208,7 @@ spec:
             - name: MAIL_REPLY_TO
               value: {{ .Values.mailReplyTo | default "team@dargle.eu" | quote }}
             - name: APP_BASE_URL
-              value: {{ .Values.appBaseUrl | default "https://fontem.eu" | quote }}
+              value: {{ .Values.appBaseUrl | default "https://dargle.eu" | quote }}
             # ClamAV daemon for the upload pipeline's final gate. The
             # file_security service degrades to "scan skipped with a
             # warning log" if CLAMAV_HOST is empty — so omitting this
