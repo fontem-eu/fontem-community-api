@@ -1115,12 +1115,7 @@ class ToolRuntime:
             return result, 0
 
         files = getattr(budget, "files", None)
-        if name == calc_tools.CALC_TOOL_NAME:
-            raw = await calc_tools.run(client, args, files)
-        else:
-            raw = _with_at_block(await self.execute_tool(client, name, args), at_block)
-        if not (raw or "").strip():
-            raw = EMPTY_RESULT
+        raw = await self._looked_up(client, name, args, files, at_block)
         # Keep the id->name mapping fresh from every result, so the status
         # line says "Investigating Siemens Energy AG/ADR" rather than a UUID.
         # Read from the FULL result, before the budget cap truncates it.
@@ -1134,6 +1129,15 @@ class ToolRuntime:
         if files is not None and calc_tools.SANDBOX_URL and _returns_data(name):
             capped = files.add(raw, capped)
         return capped, len(raw)
+
+    async def _looked_up(self, client: httpx.AsyncClient, name: str, args: dict,
+                         files, at_block) -> str:
+        """What a tool answered, and never nothing: see EMPTY_RESULT."""
+        if name == calc_tools.CALC_TOOL_NAME:
+            raw = await calc_tools.run(client, args, files)
+        else:
+            raw = _with_at_block(await self.execute_tool(client, name, args), at_block)
+        return raw if (raw or "").strip() else EMPTY_RESULT
 
     async def _search_entities(self, client: httpx.AsyncClient, args: dict) -> str:
         """Find entities by name, through the hybrid search store.
