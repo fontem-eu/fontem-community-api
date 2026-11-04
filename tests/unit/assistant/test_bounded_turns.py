@@ -471,3 +471,30 @@ async def test_a_turn_stopped_by_its_budget_still_reports_what_it_spent():
     assert pai.BUDGET_SPENT_REPLY in body
     usage = next(block for block in body.split("\n\n") if block.startswith("event: usage"))
     assert json.loads(usage.split("data: ", 1)[1])["input_tokens"] > 0
+
+
+@pytest.mark.asyncio
+async def test_a_turn_that_fails_partway_still_reports_what_it_spent():
+    # pylint: disable=protected-access
+    calls = {"n": 0}
+
+    async def stream_fn(messages, info):
+        del messages, info
+        calls["n"] += 1
+        if calls["n"] > 1:
+            raise RuntimeError("the provider went away")
+        yield {0: DeltaToolCall(name="calculate", json_args='{"expr": "y"}')}
+
+    live_usage: dict = {}
+    steps = StepBudget()
+    tool = Tool.from_schema(function=_calc, name="calculate", description="calculate",
+                            json_schema=SCHEMA)
+    agent = Agent(FunctionModel(stream_function=stream_fn), tools=[tool],
+                  capabilities=[pai._stage_notices(steps, live_usage)], retries=steps.retries)
+    client = pai.PydanticAIProxyClient.__new__(pai.PydanticAIProxyClient)
+    out = []
+    with pytest.raises(RuntimeError):
+        async for chunk in client._run(agent, "q", 0.0, live_usage=live_usage):
+            out.append(chunk)
+    usage = next(block for block in out if block.startswith("event: usage"))
+    assert json.loads(usage.split("data: ", 1)[1])["input_tokens"] > 0

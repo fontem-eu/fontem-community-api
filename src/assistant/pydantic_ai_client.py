@@ -535,8 +535,6 @@ class PydanticAIProxyClient:
         except (httpx.HTTPError, ValueError, TypeError, KeyError,
                 RuntimeError) as exc:
             yield _sse("error", {"error": f"{type(exc).__name__}: {exc}"})
-            if live_usage:
-                yield _sse("usage", _usage_counts(live_usage["usage"]))
         except Exception as exc:  # pylint: disable=broad-exception-caught
             # Anything not anticipated above used to escape this generator
             # and close the SSE stream with no error event and no log — a
@@ -546,8 +544,6 @@ class PydanticAIProxyClient:
             # client and log loudly", never "vanish".
             logger.exception("pydantic-ai stream died unexpectedly")
             yield _sse("error", {"error": f"{type(exc).__name__}: {exc}"})
-            if live_usage:
-                yield _sse("usage", _usage_counts(live_usage["usage"]))
         yield _sse("done", {})
 
     async def _run(self, agent, message: str, start: float,
@@ -573,11 +569,14 @@ class PydanticAIProxyClient:
                                           pending_nav, traced):
                 yield out
         except Exception as exc:  # pylint: disable=broad-exception-caught
-            if not budget_spent(exc, limit_exceeded, unexpected):
-                raise
-            spent = True
+            # A run that ended this way has no result to read the usage from, and
+            # its tokens were still paid for.
             if live_usage:
                 state["usage"] = _usage_counts(live_usage["usage"])
+            if not budget_spent(exc, limit_exceeded, unexpected):
+                yield _sse("usage", state["usage"])
+                raise
+            spent = True
             state["text_len"] += len(BUDGET_SPENT_REPLY)
             yield _sse("chunk", {"text": BUDGET_SPENT_REPLY})
             yield _sse("status", {"phase": "spent", "detail": BUDGET_SPENT_REPLY,
