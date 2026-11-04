@@ -1,7 +1,7 @@
 """The figures in an answer, traced to the tool results (src/ask/grounding.py)."""
 from __future__ import annotations
 
-from src.ask.grounding import check, figures
+from src.ask.grounding import as_source, check, figures
 
 
 def values(text):
@@ -84,3 +84,20 @@ class TestWhatTheCalculatorPrints:
 
     def test_a_list_of_numbers_is_not_a_thousands_comma_mistake(self):
         assert self._traced("It reached 234.", "[1,234,567]")
+
+
+class TestAsSource:
+    def test_a_figure_traced_once_stays_traced_however_it_is_written(self):
+        source = as_source("It came to €11.9 billion, and 1,234 contracts.")
+        for text in ("About 11.9 billion euros.", "There were 1,234 contracts."):
+            assert not check(text, [source]).untraced
+
+    def test_keeping_an_untraced_figure_does_not_trace_it(self):
+        source = as_source("It was 63.2%, and 22.1% before.", leave_out=["63.2%"])
+        report = check("It was 63.2%, and 22.1% before.", [source])
+        assert report.untraced == ["63.2%"] and report.traced == 1
+
+    def test_prose_alone_would_not_have_traced_it(self):
+        assert check("Foram 1.234,5 toneladas.", ["Foram 1.234,5 toneladas."]).untraced
+        assert not check("Foram 1.234,5 toneladas.",
+                         [as_source("Foram 1.234,5 toneladas.")]).untraced

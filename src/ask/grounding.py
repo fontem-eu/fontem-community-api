@@ -198,6 +198,18 @@ def _traced(figure: Figure, numbers: list[float], bare: list[float]) -> bool:
     return any(abs(n - value) <= figure.bare_tolerance for value in figure.bare for n in bare)
 
 
+def as_source(answer: str, leave_out: list[str] | tuple[str, ...] = ()) -> str:
+    """An answer's figures, written the way a source holds them, for its next version.
+
+    A figure traced in one version is traced in the next, without looking it up
+    again. As numbers, because prose doesn't always read as data: not "1.234,5", the
+    way half of Europe writes it. `leave_out` is what could not be traced: keeping a
+    figure doesn't make it traced.
+    """
+    return " ".join(f"{value:f}" for figure in figures(answer)
+                    if figure.raw not in leave_out for value in figure.values)
+
+
 def check(answer: str, sources: list[str]) -> GroundingReport:
     numbers = data_numbers(sources)
     bare = _bare_numbers(sources)

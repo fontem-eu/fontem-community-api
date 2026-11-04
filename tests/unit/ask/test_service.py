@@ -245,8 +245,60 @@ class TestRevise:
         req = s.assistant.requests[1]
         assert req.ask_revising and req.ask_route == "research"
         assert "<<<ANSWER\nThere were **1,234** contracts." in req.message
-        assert "Charts of the earlier answer: Contracts by year" in req.message
+        assert "Contracts by year" in req.message
         assert req.message.rstrip().endswith("Recount with the corrections.")
+
+    def test_each_version_sees_every_request_before_it_and_the_latest_text(self):
+        second = [sse("chunk", {"text": "Now 1,235 contracts, shorter."})]
+        third = [sse("chunk", {"text": "Now 1,235 contracts in a table."})]
+        s = Setup(RESEARCH_TURN, second, third)
+        s.ask(user_id="u1")
+        s.revise(OWNER, "Make it shorter.")
+        s.revise(OWNER, "Use a table.")
+        second_edit = s.assistant.requests[2]
+        assert "already asked" not in s.assistant.requests[1].message
+        assert "1. Make it shorter." in second_edit.message
+        assert "Now 1,235 contracts, shorter." in second_edit.message
+        assert "There were **1,234**" not in second_edit.message
+        assert second_edit.message.rstrip().endswith("Use a table.")
+
+    def test_a_figure_it_keeps_stays_traced_with_nothing_looked_up(self):
+        """Editing shouldn't cost the page its provenance."""
+        s = Setup(RESEARCH_TURN, [sse("chunk", {"text": "There were **1,234** contracts."})])
+        s.ask(user_id="u1")
+        s.revise(OWNER, "Make it shorter.")
+        rev = run(s.answers.revision(s.answer.id, 2))
+        assert rev.grounding == {"checked": 1, "traced": 1, "untraced": []}
+        assert s.assistant.requests[1].ask_known_figures
+
+    def test_a_figure_that_was_never_traced_stays_flagged(self):
+        s = Setup(RESEARCH_TURN, [sse("chunk", {"text": "There were 777 contracts."})],
+                  [sse("chunk", {"text": "There were 777 contracts, briefly."})])
+        s.ask(user_id="u1")
+        s.revise(OWNER, "Make it shorter.")
+        s.revise(OWNER, "Shorter still.")
+        assert run(s.answers.revision(s.answer.id, 3)).grounding["untraced"] == ["777"]
+
+    def test_a_number_in_a_request_is_the_readers_own(self):
+        s = Setup(RESEARCH_TURN, [sse("chunk", {"text": "Against the 500 you named, 1,234."})])
+        s.ask(user_id="u1")
+        s.revise(OWNER, "Compare it with 500.")
+        assert run(s.answers.revision(s.answer.id, 2)).grounding["untraced"] == []
+
+    def test_a_turn_that_records_no_verdicts_does_not_lose_them(self):
+        claim = {"claim": "c", "verdict": "supported", "summary": "s"}
+        s = Setup(RESEARCH_TURN, [sse("chunk", {"text": "Shorter."})])
+        s.ask(user_id="u1")
+        run(s.answers.revision(s.answer.id, 1)).verdicts = [claim]
+        got = dict(s.revise(OWNER, "Make it shorter."))
+        assert run(s.answers.revision(s.answer.id, 2)).verdicts == [claim]
+        assert got["ask_verdicts"]["claims"] == [claim]
+        assert s.assistant.requests[1].ask_revising
+
+    def test_a_chart_redone_under_its_name_replaces_the_earlier_one(self):
+        first, second = {**CHART, "id": "new-1"}, {**CHART, "id": "new-2"}
+        kept = charts_for("[[chart: Contracts by year]]", [first, second], [CHART])
+        assert kept == [second]
 
     def test_a_chart_the_new_text_drops_is_not_kept(self):
         s = Setup(RESEARCH_TURN, [sse("chunk", {"text": "No chart this time."})])
