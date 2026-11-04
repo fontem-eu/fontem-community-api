@@ -34,36 +34,37 @@ def _without_key(monkeypatch):
 # --- what the picker offers -------------------------------------------------
 
 def test_hosted_models_are_hidden_without_a_key(without_key):  # pylint: disable=unused-argument
-    offered = [m["id"] for m in local_models.as_dicts()]
-    assert "gpt-oss-120b" not in offered
-    assert "qwen3-30b" not in offered
-    assert offered == ["qwen3-1.7b"]
+    assert [m["id"] for m in local_models.as_dicts()] == ["qwen3-1.7b"]
 
 
-def test_hosted_models_are_offered_with_a_key(with_key):  # pylint: disable=unused-argument
-    offered = [m["id"] for m in local_models.as_dicts()]
-    assert "gpt-oss-120b" in offered
-    assert "qwen3-30b" in offered
+def test_with_a_key_the_list_is_the_local_model_and_deepseek(with_key):  # pylint: disable=unused-argument
+    """The owner's choice, 2026-11-04: nothing else hosted in the assistant."""
+    assert [m["id"] for m in local_models.as_dicts()] == ["qwen3-1.7b", "deepseek-v4.1-flash"]
 
 
 def test_labels_name_the_provider(with_key):  # pylint: disable=unused-argument
     labels = {m["id"]: m["label"] for m in local_models.as_dicts()}
-    assert labels["gpt-oss-120b"] == "GPT-OSS 120B [nebius]"
-    assert labels["qwen3-30b"] == "Qwen3 30B A3B [nebius]"
+    assert labels["deepseek-v4.1-flash"] == "DeepSeek V4.1 Flash [nebius]"
 
 
 def test_hosted_flag_is_exposed_so_the_ui_need_not_parse_the_label(with_key):  # pylint: disable=unused-argument
     by_id = {m["id"]: m for m in local_models.as_dicts()}
-    assert by_id["gpt-oss-120b"]["hosted"] is True
+    assert by_id["deepseek-v4.1-flash"]["hosted"] is True
     assert by_id["qwen3-1.7b"]["hosted"] is False
 
 
 def test_an_unconfigured_hosted_id_cannot_be_stored(without_key):  # pylint: disable=unused-argument
-    assert local_models.is_known("gpt-oss-120b") is False
+    assert local_models.is_known("deepseek-v4.1-flash") is False
 
 
 def test_a_configured_hosted_id_can_be_stored(with_key):  # pylint: disable=unused-argument
-    assert local_models.is_known("gpt-oss-120b") is True
+    assert local_models.is_known("deepseek-v4.1-flash") is True
+
+
+@pytest.mark.parametrize("retired", ["minimax-m3", "glm-5.1", "gpt-oss-120b", "qwen3-30b",
+                                     "qwen3.5-397b", "kimi-k3"])
+def test_a_model_off_the_list_cannot_be_chosen(with_key, retired):  # pylint: disable=unused-argument
+    assert local_models.is_known(retired) is False
 
 
 # --- where the turn actually goes -------------------------------------------

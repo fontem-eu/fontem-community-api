@@ -7,7 +7,7 @@ take the assistant's model selector down with it.
 """
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.assistant.local_models import DEFAULT_MODEL_ID, is_known
+from src.assistant.local_models import default_for_people, is_known
 from src.infra.postgres.models import AssistantModelPrefModel
 
 
@@ -25,7 +25,7 @@ class ModelPreferenceRepository:
         """
         row = await self._session.get(AssistantModelPrefModel, user_id)
         if row is None or not is_known(row.model_id):
-            return DEFAULT_MODEL_ID
+            return default_for_people()
         return row.model_id
 
     async def set(self, user_id: str, model_id: str) -> str:

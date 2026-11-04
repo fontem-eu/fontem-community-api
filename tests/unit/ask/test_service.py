@@ -527,7 +527,7 @@ class TestModel:
     def test_configuration_names_the_model(self, monkeypatch):
         monkeypatch.delenv("ASK_MODEL_ID", raising=False)
         monkeypatch.delenv("ASK_ANON_MODEL_ID", raising=False)
-        assert ask_model_for("qwen3-1.7b", anonymous=False) == "minimax-m3"
+        assert ask_model_for("qwen3-1.7b", anonymous=False) == "deepseek-v4.1-flash"
         monkeypatch.setenv("ASK_MODEL_ID", "glm-5.1")
         assert ask_model_for(None, anonymous=True) == "glm-5.1"
         monkeypatch.setenv("ASK_ANON_MODEL_ID", "qwen3-30b")
@@ -538,7 +538,7 @@ class TestModel:
         monkeypatch.setenv("ASSIST_MOCK_MODEL", "1")
         assert ask_model_for(mock_llm.MOCK_MODEL_ID, anonymous=False) == mock_llm.MOCK_MODEL_ID
         # A visitor cannot pick it: their preference is never read.
-        assert ask_model_for(mock_llm.MOCK_MODEL_ID, anonymous=True) == "minimax-m3"
+        assert ask_model_for(mock_llm.MOCK_MODEL_ID, anonymous=True) == "deepseek-v4.1-flash"
         monkeypatch.setenv("ASSIST_MOCK_MODEL", "")
         monkeypatch.setenv("ASK_ANON_MODEL_ID", mock_llm.MOCK_MODEL_ID)
         # Misconfigured: fails closed to the free local model, not a paid one.

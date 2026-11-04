@@ -93,6 +93,11 @@ spec:
             # id selectable, the URL is where a turn asking for it is sent.
             # Empty in production — see src/assistant/mock_llm.py for why the
             # code ships there anyway and what stops it being reachable.
+            # The assistant's default model for a signed-in user (local_models.py).
+            # Empty means the code's choice. Testing and staging name the local
+            # model, so the e2e suite's accounts don't spend money by default.
+            - name: ASSIST_DEFAULT_MODEL_ID
+              value: {{ .Values.assistDefaultModel | default "" | quote }}
             - name: ASSIST_MOCK_MODEL
               value: {{ .Values.assistMockModel | default "" | quote }}
             - name: ASSIST_MOCK_URL
