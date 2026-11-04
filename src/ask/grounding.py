@@ -35,6 +35,17 @@ _FIGURE = re.compile(
     r"(?:\s?(%|" + "|".join(re.escape(w) for w in _SCALE_WORDS) + r")(?![\w]))?",
     re.IGNORECASE)
 _NUMBER_IN_DATA = re.compile(r"-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?")
+#: What `calculate` prints for a reader: "EUR 65.51 billion", "14,657.2bn". The
+#: figure is written from that, and is not the bare 65.51 the pattern above sees.
+_WRITTEN_IN_DATA = re.compile(
+    r"(?<![\w.,])(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)"
+    r"(?:\s?(" + "|".join(re.escape(w) for w in _SCALE_WORDS) + r")(?!\w))?",
+    re.IGNORECASE)
+_SCALE_AFTER = re.compile(
+    r"\s?(?:" + "|".join(re.escape(w) for w in _SCALE_WORDS) + r")(?!\w)", re.IGNORECASE)
+#: A figure with fewer than this is not traced to a bare number by its digits
+#: alone: "200 billion" must not trace to a `limit` of 200.
+_DIGITS_TO_MATCH_BARE = 3
 #: Things in an answer that hold digits but are not figures.
 _NOT_PROSE = re.compile(r"\[\[chart[^\]]*\]\]|`[^`]*`|\(https?://[^)]*\)|https?://\S+")
 
@@ -48,6 +59,9 @@ class Figure:
     #: Half the size of its last written digit: the rounding it may hide.
     tolerance: float
     percent: bool = False
+    #: The same readings before their scale word, for a table already in billions.
+    bare: tuple[float, ...] = ()
+    bare_tolerance: float = 0.0
 
 
 @dataclass
@@ -110,10 +124,20 @@ def _figure(match: re.Match) -> Figure | None:
         if (digits.isdigit() and 1900 <= first <= 2100) or first < 10:
             return None
     scale = _SCALES.get(unit, 1.0)
+    tolerance = max(t for _, t in readings)
+    in_a_table = scale > 1 and _significant_digits(digits) >= _DIGITS_TO_MATCH_BARE
     return Figure(raw=match.group(0).strip(),
                   values=tuple(v * scale for v, _ in readings),
-                  tolerance=max(t for _, t in readings) * scale,
-                  percent=unit == "%")
+                  tolerance=tolerance * scale,
+                  percent=unit == "%",
+                  bare=tuple(v for v, _ in readings) if in_a_table else (),
+                  bare_tolerance=tolerance)
+
+
+def _significant_digits(digits: str) -> int:
+    """How much of a written number says something: 65.5 has three, 200 one."""
+    written = re.sub(r"\D", "", digits).lstrip("0")
+    return len(written if re.search(r"[.,]\d{1,2}$", digits) else written.rstrip("0"))
 
 
 def figures(answer: str) -> list[Figure]:
@@ -138,10 +162,31 @@ def data_numbers(sources: list[str]) -> list[float]:
                 out.append(abs(float(raw)))
             except ValueError:
                 continue
+        out.extend(_written_numbers(text or ""))
     return out
 
 
-def _traced(figure: Figure, numbers: list[float]) -> bool:
+def _written_numbers(text: str) -> list[float]:
+    """The numbers written for a reader: with a scale word, or thousands commas."""
+    out = []
+    for match in _WRITTEN_IN_DATA.finditer(text):
+        digits, unit = match.group(1), match.group(2)
+        if unit or "," in digits:
+            out.append(float(digits.replace(",", "")) * _SCALES.get((unit or "").lower(), 1.0))
+    return out
+
+
+def _bare_numbers(sources: list[str]) -> list[float]:
+    """The numbers with no scale word of their own: "92.3 million" is not 92.3."""
+    out: list[float] = []
+    for text in sources:
+        for match in _NUMBER_IN_DATA.finditer(text or ""):
+            if not _SCALE_AFTER.match(text, match.end()):
+                out.append(abs(float(match.group(0))))
+    return out
+
+
+def _traced(figure: Figure, numbers: list[float], bare: list[float]) -> bool:
     for value in figure.values:
         tolerance = max(figure.tolerance, abs(value) * 1e-9)
         for n in numbers:
@@ -150,15 +195,16 @@ def _traced(figure: Figure, numbers: list[float]) -> bool:
             # A share stored as a fraction, written as a percentage.
             if figure.percent and abs(n * 100 - value) <= tolerance:
                 return True
-    return False
+    return any(abs(n - value) <= figure.bare_tolerance for value in figure.bare for n in bare)
 
 
 def check(answer: str, sources: list[str]) -> GroundingReport:
     numbers = data_numbers(sources)
+    bare = _bare_numbers(sources)
     report = GroundingReport()
     for figure in figures(answer):
         report.checked += 1
-        if _traced(figure, numbers):
+        if _traced(figure, numbers, bare):
             report.traced += 1
         elif figure.raw not in report.untraced:
             report.untraced.append(figure.raw)
