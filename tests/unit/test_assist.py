@@ -13,12 +13,13 @@ from __future__ import annotations
 
 import asyncio
 import json
+from datetime import datetime, timezone
 
 import pytest
 
 from src.api.di import _DEFAULT_SYSTEM_PROMPT
 from src.api.rate_limit import ANONYMOUS_ASSIST_LIMIT, limiter
-from src.assistant import local_models, navigation, schema_context, tool_budget
+from src.assistant import local_models, navigation, schema_context, spending, tool_budget
 from src.assistant.context import TurnLimits
 from src.assistant.engine_tools import ANONYMOUS_TOOLS, turn_tool_specs
 from src.assistant.repository import InMemoryAssistRepository
@@ -29,6 +30,7 @@ from src.assistant.service import (
     _document_under_edit,
 )
 from src.assistant.tool_runtime import ToolRuntime
+from tests.ask_fakes import InMemorySpendRepository
 from tests.conftest import make_headers, seed_user
 
 
@@ -63,6 +65,16 @@ def fake_assistant(services):
     services["assistant_service"] = service
     services["assist_repo"] = repo
     yield repo
+
+
+class _ChosenModel:
+    """A user whose model preference is `model`."""
+
+    def __init__(self, model: str) -> None:
+        self.model = model
+
+    async def get(self, _user_id: str) -> str:
+        return self.model
 
 
 class TestAssistRouter:
@@ -205,6 +217,27 @@ class TestAssistRouter:
             headers=make_headers("user-1"),
         )
         assert resp.status_code == 422
+
+    @pytest.mark.parametrize(("model", "status"), [
+        ("deepseek-v4.1-flash", 429), ("qwen3-1.7b", 200),
+    ])
+    @pytest.mark.usefixtures("fake_assistant")
+    def test_at_the_cap_only_the_model_we_pay_for_is_refused(
+            self, client, services, model, status):
+        services["model_pref_repository"] = _ChosenModel(model)
+        user_id = asyncio.get_event_loop().run_until_complete(
+            seed_user(services["user_repo"], "user-1")
+        ).id
+        services["spend_repo"] = InMemorySpendRepository(
+            {(user_id, datetime.now(timezone.utc).date()): spending.cap_micro_eur()})
+        resp = client.post(
+            "/assist/chat/stream",
+            json={"message": "hello", "conversation_key": "k", "context_block": ""},
+            headers=make_headers("user-1"),
+        )
+        assert resp.status_code == status
+        if status == 429:
+            assert resp.json()["detail"]["reason"] == "spend_cap"
 
     def test_usage_starts_at_zero(self, client, services, fake_assistant):
         asyncio.get_event_loop().run_until_complete(

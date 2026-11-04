@@ -125,6 +125,31 @@ class InMemoryAnswerRepository:
         self.commits += 1
 
 
+class InMemorySpendRepository:
+    """src/assistant/spending.py SpendRepository, in memory."""
+
+    def __init__(self, spent=None, fails=False) -> None:
+        self.spent = dict(spent or {})
+        self.fails = fails
+        self.forgotten: list = []
+        self.commits = 0
+
+    async def spent_on(self, user_id, day):
+        return self.spent.get((user_id, day), 0)
+
+    async def add(self, user_id, day, micro_eur):
+        if self.fails:
+            raise RuntimeError("database gone")
+        key = (user_id, day)
+        self.spent[key] = self.spent.get(key, 0) + micro_eur
+
+    async def forget_before(self, user_id, day):
+        self.forgotten.append((user_id, day))
+
+    async def commit(self):
+        self.commits += 1
+
+
 class InMemoryAllowanceRepository:
     """src/ask/allowance.py AllowanceRepository, in memory."""
 

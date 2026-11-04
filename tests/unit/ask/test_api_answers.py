@@ -2,14 +2,16 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime, timezone
 
 import pytest
 
+from src.assistant import spending
 from src.assistant.context import TurnLimits
 from src.assistant.repository import InMemoryAssistRepository
 from src.assistant.service import AssistantService
 from src.ask.answers import visitor_hash
-from tests.ask_fakes import FakeCheck, InMemoryAnswerRepository
+from tests.ask_fakes import FakeCheck, InMemoryAnswerRepository, InMemorySpendRepository
 from tests.conftest import _stable_uuid, make_headers, seed_user
 
 
@@ -216,6 +218,18 @@ class TestRevise:
         assert "There were 1,234 contracts." in message and "Recount" in message
         history = client.get(f"/answers/{answer.id}", headers=H1).json()["revisions"]
         assert [(r["n"], r["requested_as"]) for r in history] == [(1, "asker"), (2, "owner")]
+
+    def test_at_the_cap_a_new_version_is_refused_and_the_answer_left_alone(
+            self, client, services, proxy):
+        answer = make_answer(services, owner="user-1")
+        services["spend_repo"] = InMemorySpendRepository(
+            {(_stable_uuid("user-1"), datetime.now(timezone.utc).date()): spending.cap_micro_eur()})
+        refused = client.post(f"/answers/{answer.id}/revise", headers=H1,
+                              json={"feedback": "Recount with the corrections."})
+        assert refused.status_code == 429
+        assert refused.json()["detail"]["reason"] == "spend_cap"
+        assert not proxy.payloads
+        assert answer.revision == 1
 
     @pytest.mark.usefixtures("proxy")
     def test_a_visitor_revises_their_own_answer_and_nobody_elses(self, client, services):

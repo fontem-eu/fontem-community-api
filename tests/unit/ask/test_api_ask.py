@@ -2,16 +2,20 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime, timezone
 
 import pytest
 
 from src.ask.answers import visitor_hash
 from src.ask.routing import AskRouter, Route, RouteDecision
+from src.assistant import spending
 from src.assistant.context import TurnLimits
 from src.assistant.repository import InMemoryAssistRepository
 from src.assistant.service import AssistantService
-from tests.conftest import make_headers, seed_user
-from tests.ask_fakes import FakeCheck, InMemoryAnswerRepository, InMemoryAskRepository
+from tests.conftest import _stable_uuid, make_headers, seed_user
+from tests.ask_fakes import (
+    FakeCheck, InMemoryAnswerRepository, InMemoryAskRepository, InMemorySpendRepository,
+)
 
 
 KEY = "k" * 40
@@ -135,6 +139,40 @@ class TestLanguage:
         client.post(f"/answers/{answer.id}/revise?lang=fr", headers=AS_VISITOR,
                     json={"feedback": "Add the 2023 figures."})
         assert proxy.payloads[-1]["locale"] == "fr"
+
+
+class TestSpendCap:
+    @staticmethod
+    def _at_the_cap(services):
+        services["spend_repo"] = InMemorySpendRepository(
+            {(_stable_uuid("user-1"), datetime.now(timezone.utc).date()): spending.cap_micro_eur()})
+
+    def test_at_the_cap_an_answer_is_refused_before_it_costs_anything(
+            self, client, services, proxy):
+        asyncio.get_event_loop().run_until_complete(seed_user(services["user_repo"], "user-1"))
+        self._at_the_cap(services)
+        route_as(services, Route.RESEARCH)
+        refused = client.post("/ask/stream", json={"query": "How many contracts?"},
+                              headers=make_headers("user-1"))
+        assert refused.status_code == 429
+        detail = refused.json()["detail"]
+        assert detail["reason"] == "spend_cap" and detail["reset_at"] > 0
+        assert not proxy.payloads
+
+    def test_a_lookup_costs_nothing_and_is_not_refused(self, client, services, proxy):
+        asyncio.get_event_loop().run_until_complete(seed_user(services["user_repo"], "user-1"))
+        self._at_the_cap(services)
+        route_as(services, Route.LOOKUP)
+        resp = client.post("/ask/stream", json={"query": "Siemens AG"},
+                           headers=make_headers("user-1"))
+        assert resp.status_code == 200
+        assert not proxy.payloads
+
+    def test_a_visitor_is_not_counted_against_any_account(self, client, services, proxy):
+        self._at_the_cap(services)
+        route_as(services, Route.RESEARCH)
+        assert client.post("/ask/stream", json={"query": "How many?"}).status_code == 200
+        assert proxy.payloads
 
 
 class TestAllowance:

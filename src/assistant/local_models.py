@@ -123,6 +123,10 @@ class LocalModel:  # pylint: disable=too-many-instance-attributes
     #: service chooses (ASK_MODEL_ID, ASK_ANON_MODEL_ID): the price of a model is
     #: a decision about who spends it, and the panel's list is open to everyone.
     in_chat: bool = True
+    #: Dollars per million tokens, as (input, cached input, output), from Nebius's
+    #: model list. None for a model that costs us nothing per token. What the daily
+    #: cap counts (src/assistant/spending.py); a test requires it on every hosted one.
+    price_usd: tuple[float, float, float] | None = None
 
     @property
     def hosted(self) -> bool:
@@ -159,7 +163,7 @@ LOCAL_MODELS: tuple[LocalModel, ...] = (
     LocalModel(
         id="qwen3-30b", label="Qwen3 30B A3B [nebius]",
         served_name="Qwen/Qwen3-30B-A3B-Instruct-2507",
-        provider=NEBIUS_PROVIDER,
+        provider=NEBIUS_PROVIDER, price_usd=(0.1, 0.1, 0.3),
         # Hosted throughput is not ours to measure and varies with their load.
         # The figure is indicative, not a promise like the local ones.
         tokens_per_second=60, context_tokens=131072,
@@ -169,7 +173,7 @@ LOCAL_MODELS: tuple[LocalModel, ...] = (
     LocalModel(
         id="gpt-oss-120b", label="GPT-OSS 120B [nebius]",
         served_name="openai/gpt-oss-120b",
-        provider=NEBIUS_PROVIDER,
+        provider=NEBIUS_PROVIDER, price_usd=(0.15, 0.1, 0.6),
         tokens_per_second=45, context_tokens=131072,
         in_chat=False,
         note="Hosted by Nebius. Fastest of these, and the least reliable at "
@@ -178,7 +182,7 @@ LOCAL_MODELS: tuple[LocalModel, ...] = (
     LocalModel(
         id="qwen3.5-397b", label="Qwen3.5 397B A17B [nebius]",
         served_name="Qwen/Qwen3.5-397B-A17B",
-        provider=NEBIUS_PROVIDER,
+        provider=NEBIUS_PROVIDER, price_usd=(0.6, 0.12, 3.6),
         tokens_per_second=40, context_tokens=131072,
         reasoning=True, eval_max_rounds=12, eval_max_tokens=4000,
         reply_max_tokens=32_000,
@@ -189,7 +193,7 @@ LOCAL_MODELS: tuple[LocalModel, ...] = (
     LocalModel(
         id="minimax-m3", label="MiniMax M3 [nebius]",
         served_name="MiniMaxAI/MiniMax-M3",
-        provider=NEBIUS_PROVIDER,
+        provider=NEBIUS_PROVIDER, price_usd=(0.3, 0.06, 1.2),
         # 1M, not the 131072 this said until 2026-09-01. Read back from
         # the provider (GET /v1/models?verbose=true reports
         # context_length 1048576 for MiniMaxAI/MiniMax-M3, a 428B MoE
@@ -206,7 +210,7 @@ LOCAL_MODELS: tuple[LocalModel, ...] = (
     LocalModel(
         id=HOSTED_DEFAULT_ID, label="DeepSeek V4.1 Flash [nebius]",
         served_name="deepseek-ai/DeepSeek-V4.1-Flash-1017",
-        provider=NEBIUS_PROVIDER,
+        provider=NEBIUS_PROVIDER, price_usd=(0.3, 0.006, 1.2),
         tokens_per_second=40, context_tokens=1048576,
         reasoning=True, eval_max_rounds=12, eval_max_tokens=4000,
         reply_max_tokens=32_000,
@@ -215,7 +219,7 @@ LOCAL_MODELS: tuple[LocalModel, ...] = (
     LocalModel(
         id="kimi-k3", label="Kimi K3 [nebius]",
         served_name="moonshotai/Kimi-K3",
-        provider=NEBIUS_PROVIDER,
+        provider=NEBIUS_PROVIDER, price_usd=(3.0, 0.3, 15.0),
         tokens_per_second=40, context_tokens=1048576,
         reasoning=True, eval_max_rounds=12, eval_max_tokens=4000,
         reply_max_tokens=32_000, in_chat=False,
@@ -224,7 +228,7 @@ LOCAL_MODELS: tuple[LocalModel, ...] = (
     LocalModel(
         id="glm-5.1", label="GLM 5.1 [nebius]",
         served_name="zai-org/GLM-5.1",
-        provider=NEBIUS_PROVIDER,
+        provider=NEBIUS_PROVIDER, price_usd=(1.4, 0.26, 4.4),
         tokens_per_second=25, context_tokens=131072,
         reasoning=True, eval_max_rounds=12, eval_max_tokens=4000,
         reply_max_tokens=32_000,

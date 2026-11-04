@@ -238,7 +238,10 @@ class AssistantService:
         #: that fits the conversation and leaves nothing to answer with fails
         #: the same way an overflow does, one step later.
         reply_tokens: int = 4_000,
+        #: DailySpend (or None): counts what a signed-in user's turns cost us.
+        spend=None,
     ) -> None:
+        self._spend = spend
         self._repo = repo
         self._proxy = proxy_client
         self._base_prompt = base_system_prompt
@@ -505,7 +508,7 @@ class AssistantService:
             }
 
         try:
-            async for line in self._proxy.stream(payload):
+            async for line in self._charged(payload, req):
                 yield line
                 parsed = _parse_sse_line(line)
                 if parsed is None:
@@ -667,6 +670,19 @@ class AssistantService:
         async for line in self._proxy.stream(payload):
             yield line
 
+    async def _charged(self, payload: dict, req: ChatRequest) -> AsyncIterator[str]:
+        """The model's stream, with what it cost charged to whoever asked. On the
+        usage event, which comes after every tool has finished: nothing else is
+        using this request's session by then."""
+        async for line in self._proxy.stream(payload):
+            if self._spend is not None and req.user_id is not None:
+                parsed = _parse_sse_line(line)
+                usage = parse_sse_usage(*parsed) if parsed else None
+                if usage is not None:
+                    await self._spend.charge(
+                        req.user_id, req.credential, req.local_model_id, usage)
+            yield line
+
     async def answer_turn(self, req: ChatRequest) -> AsyncIterator[str]:
         """One turn writing a structured answer (src/ask), for anyone.
 
@@ -716,7 +732,7 @@ class AssistantService:
             }
             payload["tool_chars"] = self._budget_for_context(
                 schema_context.SCHEMA_MIN_CONTEXT_TOKENS).tool_chars
-        async for line in self._proxy.stream(payload):
+        async for line in self._charged(payload, req):
             yield line
 
     async def _roll_summary(
@@ -757,7 +773,7 @@ class AssistantService:
 
         buf: list[str] = []
         try:
-            async for line in self._proxy.stream(payload):
+            async for line in self._charged(payload, req):
                 parsed = _parse_sse_line(line)
                 if parsed is None:
                     continue

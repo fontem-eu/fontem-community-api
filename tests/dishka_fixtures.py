@@ -15,8 +15,10 @@ from dishka import Provider, Scope, provide, make_async_container
 
 from tests.ask_fakes import (
     FakeCheck, InMemoryAllowanceRepository, InMemoryAnswerRepository, InMemoryAskRepository,
+    InMemorySpendRepository,
 )
 from src.ask.allowance import Allowance
+from src.assistant.spending import DailySpend
 from src.ask.answers import AnswerRepository
 from src.ask.routing import AskRouter
 from src.ask.service import AskService, AskStores
@@ -358,6 +360,10 @@ class InMemoryProvider(Provider):  # pylint: disable=too-many-public-methods
     @provide(scope=Scope.REQUEST)
     def answer_repository(self) -> AnswerRepository:
         return self._svc.setdefault("answer_repo", InMemoryAnswerRepository())
+
+    @provide(scope=Scope.REQUEST)
+    def daily_spend(self) -> DailySpend:
+        return DailySpend(self._svc.setdefault("spend_repo", InMemorySpendRepository()))
 
     @provide(scope=Scope.REQUEST)
     def ask_allowance(self) -> Allowance:

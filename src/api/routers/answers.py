@@ -27,13 +27,14 @@ from pydantic import BaseModel, Field
 
 from src.api.auth import get_current_user, get_optional_user
 from src.api.openapi_responses import RESOURCE_RESPONSES, UuidPath
-from src.api.routers.ask import VisitorKey, spend_allowance, turn_settings
+from src.api.routers.ask import VisitorKey, refuse_over_cap, spend_allowance, turn_settings
 from src.ask.allowance import REVISION, Allowance
 from src.ask.answers import MAX_PAGE, Viewer, visitor_hash
 from src.ask.question_check import CheckUnavailable
 from src.ask.service import AskService, Refused, RevisionRequest
 from src.assistant.credential_repository import CredentialRepository
 from src.assistant.model_prefs import ModelPreferenceRepository
+from src.assistant.spending import DailySpend
 from src.domain.user import User
 from src.services.authz import Action, AuthorizationService
 from src.services.exceptions import Conflict, NotFound, PermissionDenied
@@ -70,9 +71,15 @@ class RemoveBody(BaseModel):
 
 
 async def _settings_of(user: User | None, credentials: CredentialRepository,
-                       model_prefs: ModelPreferenceRepository):
-    """(credential, model preference) for a turn; a visitor has neither."""
-    return await turn_settings(user.id, credentials, model_prefs) if user else (None, None)
+                       model_prefs: ModelPreferenceRepository, spend: DailySpend):
+    """(credential, model preference) for a turn; a visitor has neither. Refuses a
+    signed-in user at today's spending cap, for the same reason as the allowance:
+    a refusal after start_revision would leave the answer marked as being revised."""
+    if user is None:
+        return None, None
+    credential, preference = await turn_settings(user.id, credentials, model_prefs)
+    await refuse_over_cap(spend, user.id, credential, preference)
+    return credential, preference
 
 
 async def viewer_of(user: User | None, authz: AuthorizationService,
@@ -207,7 +214,7 @@ async def get_answer(
         **ACTION_RESPONSES,
         200: {"description": "Server-sent event stream of the new version.",
               "content": {"text/event-stream": {}}},
-        429: {"description": "The caller's allowance of answers is spent."},
+        429: {"description": "The caller's allowance or daily spending cap is reached."},
     },
 )
 @inject
@@ -223,6 +230,7 @@ async def revise_answer(
     spends: FromDishka[Allowance],
     credentials: FromDishka[CredentialRepository],
     model_prefs: FromDishka[ModelPreferenceRepository],
+    spend: FromDishka[DailySpend],
     user: Annotated[User | None, Depends(get_optional_user)],
     visitor_key: VisitorKey = None,
 ):
@@ -233,7 +241,7 @@ async def revise_answer(
         # marked as being revised, and the feedback check is a model call too.
         await spend_allowance(spends, request, REVISION)
     req = RevisionRequest(body.feedback, await viewer_of(user, authz, visitor_key),
-                          *await _settings_of(user, credentials, model_prefs),
+                          *await _settings_of(user, credentials, model_prefs, spend),
                           locale=request.query_params.get("lang"))
     try:
         answer = await service.start_revision(answer_id, req)

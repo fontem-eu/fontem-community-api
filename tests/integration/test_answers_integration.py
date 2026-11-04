@@ -8,7 +8,7 @@ import os
 import subprocess
 import sys
 import uuid
-from datetime import timedelta
+from datetime import date, timedelta
 
 import pytest
 import sqlalchemy as sa
@@ -16,10 +16,12 @@ from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from testcontainers.postgres import PostgresContainer
 
 from src.ask.allowance import QUESTION, Allowance, AllowanceRepository, Window
+from src.assistant.spending import SpendRepository
 from src.ask.answers import AnswerRepository
 from src.ask.repository import AskRepository
 from src.infra.postgres.models import (
     AnswerModel, AnswerRevisionModel, AskAllowanceSpendModel, AskQueryModel,
+    AssistDailySpendModel, UserModel,
 )
 from tests.integration.images import POSTGRES_IMAGE
 
@@ -41,7 +43,7 @@ def _url():
 
 
 @pytest.mark.parametrize("model", [AskQueryModel, AnswerModel, AnswerRevisionModel,
-                                   AskAllowanceSpendModel])
+                                   AskAllowanceSpendModel, AssistDailySpendModel])
 def test_the_migration_builds_the_models_columns(url, model):
     engine = sa.create_engine(url)
     try:
@@ -253,3 +255,37 @@ def test_the_migration_leaves_no_visitor_answer_public_and_goes_both_ways(url):
     assert rows[ids["removed"]][0] == "removed"
     assert rows[ids["users"]] == ("public", False), "a user's published answer stays published"
     assert "visitor_key_hash" in columns
+
+
+def test_two_turns_finishing_together_both_count(url):
+    """The upsert has to add to the row, in the database, or one is lost."""
+    user_id = str(uuid.uuid4())
+    day = date(2026, 11, 4)
+
+    async def scenario():
+        engine = create_async_engine(_asyncpg(url))
+
+        async def charge(micro_eur):
+            async with AsyncSession(engine, expire_on_commit=False) as session:
+                repo = SpendRepository(session)
+                await repo.add(user_id, day, micro_eur)
+                await repo.forget_before(user_id, date(2026, 10, 4))
+                await repo.commit()
+
+        try:
+            async with AsyncSession(engine, expire_on_commit=False) as session:
+                session.add(UserModel(id=user_id, email=f"{user_id}@example.org"))
+                await session.flush()
+                session.add(AssistDailySpendModel(user_id=user_id, day=date(2026, 9, 1),
+                                                  micro_eur=9))
+                await session.commit()
+            await asyncio.gather(*[charge(1000) for _ in range(8)])
+            async with AsyncSession(engine, expire_on_commit=False) as session:
+                repo = SpendRepository(session)
+                return (await repo.spent_on(user_id, day),
+                        await repo.spent_on(user_id, date(2026, 9, 1)),
+                        await repo.spent_on(user_id, date(2026, 11, 5)))
+        finally:
+            await engine.dispose()
+
+    assert asyncio.run(scenario()) == (8000, 0, 0)

@@ -22,6 +22,7 @@ import pytest
 from src.assistant.context import TurnLimits
 from src.assistant.repository import InMemoryAssistRepository
 from src.assistant.service import AssistantService, ChatRequest
+from src.assistant.tokens import TokenUsage
 
 
 NOW = datetime(2026, 4, 11, 12, 0, 0, tzinfo=timezone.utc)
@@ -53,6 +54,29 @@ class FakeProxyClient:
 
 
 # ── Fixture helpers ────────────────────────────────────────────
+
+class _FakeSpend:
+    """Records what DailySpend was asked to charge."""
+
+    def __init__(self) -> None:
+        self.charges: list[tuple] = []
+
+    async def charge(self, *args) -> None:
+        self.charges.append(args)
+
+
+def _charging_service(proxy: FakeProxyClient) -> tuple[AssistantService, list[tuple]]:
+    spend = _FakeSpend()
+    service = AssistantService(
+        repo=InMemoryAssistRepository(now_provider=lambda: NOW),
+        proxy_client=proxy,
+        base_system_prompt="You are a research assistant.",
+        turn_limits=TurnLimits(max_turns=10, max_chars=5000),
+        context_char_budget=3000,
+        spend=spend,
+    )
+    return service, spend.charges
+
 
 def _make_service(proxy: FakeProxyClient | None = None) -> AssistantService:
     repo = InMemoryAssistRepository(now_provider=lambda: NOW)
@@ -190,6 +214,38 @@ class TestTurn:
         msgs = await service._repo.list_messages(conv.id)  # pylint: disable=protected-access
         assert msgs[0].tokens_in == 100
         assert msgs[1].tokens_out == 50
+
+    async def test_a_turn_charges_what_the_provider_reported(self):
+        proxy = FakeProxyClient(scripted_events=[
+            "event: chunk\ndata: {\"text\": \"Hi\"}\n\n",
+            'event: usage\ndata: {"input_tokens": 100, "output_tokens": 50, "cached_tokens": 40}\n\n',
+            "event: done\ndata: {}\n\n",
+        ])
+        service, charges = _charging_service(proxy)
+        request = ChatRequest(user_id="u1", conversation_key="k", message="q", context_block="",
+                              local_model_id="deepseek-v4.1-flash")
+        async for _ in service.turn(request):
+            pass
+        assert charges == [("u1", None, "deepseek-v4.1-flash",
+                            TokenUsage(input_tokens=100, output_tokens=50, cached_tokens=40))]
+
+    async def test_a_turn_with_no_usage_charges_nothing(self):
+        service, charges = _charging_service(FakeProxyClient())
+        request = ChatRequest(user_id="u1", conversation_key="k", message="q", context_block="")
+        async for _ in service.turn(request):
+            pass
+        assert not charges
+
+    async def test_a_visitors_turn_has_no_account_to_charge(self):
+        proxy = FakeProxyClient(scripted_events=[
+            'event: usage\ndata: {"input_tokens": 100, "output_tokens": 50}\n\n',
+            "event: done\ndata: {}\n\n",
+        ])
+        service, charges = _charging_service(proxy)
+        request = ChatRequest(user_id=None, conversation_key="k", message="q", context_block="")
+        async for _ in service.turn(request):
+            pass
+        assert not charges
 
     async def test_realistic_proxy_stream_all_events(self):
         # Mirrors the actual claude-proxy.py event sequence: status at start,
