@@ -5,7 +5,7 @@ metadata:
   namespace: {{ .Release.Namespace }}
   {{- if .Values.chaos }}{{- if .Values.chaos.enabled }}
   # kube-monkey reads these from the Deployment's own labels. They lived on
-  # the pod template for months, where kube-monkey never looks, so nothing was
+  # the pod template for months, where it doesn't read them, so nothing was
   # ever eligible — the chaos monkey looked armed and killed nothing.
   #
   # Gated, and off unless a values file turns it on. Production must never
@@ -34,6 +34,12 @@ spec:
     metadata:
       labels:
         app: fontem-community-api
+        {{- if .Values.chaos }}{{- if .Values.chaos.enabled }}
+        # kube-monkey picks its Deployments from the labels above, then finds
+        # the pods to kill by this one. Without it every kill logged "has no
+        # running pods" and nothing died.
+        kube-monkey/identifier: fontem-community-api
+        {{- end }}{{- end }}
     spec:
       imagePullSecrets:
         - name: regcred
