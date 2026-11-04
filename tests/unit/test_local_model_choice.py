@@ -5,6 +5,12 @@ stored preference has to survive us re-quantising or renaming the weights,
 and the id travels from a browser, so "serve whatever the caller names"
 would let anyone load an arbitrary file out of the model directory.
 """
+import asyncio
+from types import SimpleNamespace
+
+import pytest
+
+from src.assistant.model_prefs import ModelPreferenceRepository
 from src.assistant import local_models
 from src.assistant.local_models import (
     DEFAULT_MODEL_ID,
@@ -61,8 +67,8 @@ def test_a_known_id_resolves_to_its_served_name():
 
 def test_the_only_local_model_on_offer_is_the_1_7b():
     """The 4B and 8B were taken off the menu on 2026-10-14: they share one
-    integrated GPU with discussion moderation. Signed-in users default to the
-    same model a visitor gets, and pick a hosted one for more."""
+    integrated GPU with discussion moderation. An id we don't know resolves to
+    the same model a visitor gets, which costs nothing and is always there."""
     assert [m.id for m in LOCAL_MODELS if not m.hosted] == ["qwen3-1.7b"]
     assert DEFAULT_MODEL_ID == "qwen3-1.7b"
 
@@ -133,8 +139,55 @@ def test_the_offered_list_says_nothing_about_whether_it_applies():
 def test_a_model_only_the_service_chooses_is_not_in_the_panels_list(monkeypatch):
     monkeypatch.setenv("NEBIUS_API_KEY", "x")
     offered = {m.id for m in local_models.offered()}
-    assert "minimax-m3" in offered
-    assert "kimi-k3" not in offered and "deepseek-v4.1-flash" not in offered
+    assert offered == {"qwen3-1.7b", "deepseek-v4.1-flash"}
+
+
+class _Session:
+    """What ModelPreferenceRepository needs of a session: one row, or none."""
+
+    def __init__(self, stored=None):
+        self.stored = stored
+
+    async def get(self, _model, _user_id):
+        return SimpleNamespace(model_id=self.stored) if self.stored else None
+
+
+def _preference(stored=None) -> str:
+    return asyncio.run(ModelPreferenceRepository(_Session(stored)).get("u1"))
+
+
+class TestWhatASignedInUserGets:
+    @pytest.fixture(autouse=True)
+    def _a_deployment_with_a_key(self, monkeypatch):
+        monkeypatch.setenv("NEBIUS_API_KEY", "x")
+        monkeypatch.delenv(local_models.DEFAULT_ENV, raising=False)
+
+    def test_with_no_choice_deepseek(self):
+        assert _preference() == "deepseek-v4.1-flash"
+
+    def test_a_saved_choice_of_a_model_off_the_list_moves_to_deepseek(self):
+        """Two accounts on prod had MiniMax saved."""
+        assert _preference("minimax-m3") == "deepseek-v4.1-flash"
+
+    def test_a_saved_choice_of_the_local_model_stays(self):
+        assert _preference("qwen3-1.7b") == "qwen3-1.7b"
+
+    def test_a_deployment_can_name_another_default(self, monkeypatch):
+        """Testing and staging: the e2e accounts must not spend money by default."""
+        monkeypatch.setenv(local_models.DEFAULT_ENV, "qwen3-1.7b")
+        assert _preference() == "qwen3-1.7b"
+        assert _preference("minimax-m3") == "qwen3-1.7b"
+
+    def test_a_setting_naming_something_not_on_offer_is_the_local_model(self, monkeypatch):
+        monkeypatch.setenv(local_models.DEFAULT_ENV, "minimax-m3")
+        assert _preference() == "qwen3-1.7b"
+
+    def test_with_no_key_the_local_model(self, monkeypatch):
+        monkeypatch.delenv("NEBIUS_API_KEY")
+        assert _preference() == "qwen3-1.7b"
+
+    def test_a_visitors_assistant_stays_local(self):
+        assert local_models.anonymous_model_id() == "qwen3-1.7b"
 
 
 def test_the_service_can_still_use_it():

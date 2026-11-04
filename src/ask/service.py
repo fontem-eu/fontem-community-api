@@ -50,7 +50,7 @@ logger = logging.getLogger(__name__)
 
 #: The model an answer runs on unless configured otherwise: the hosted
 #: frontier model the assistant's real users have been answered by.
-DEFAULT_ASK_MODEL = "minimax-m3"
+DEFAULT_ASK_MODEL = local_models.HOSTED_DEFAULT_ID
 
 #: An answer still "answering" or "revising" after this long was left so by
 #: a stream that died with its reader's page; it can be revised again.
@@ -65,7 +65,7 @@ def ask_model_for(preference: str | None, *, anonymous: bool) -> str:
 
     The service's configuration decides, never the request: ASK_MODEL_ID for
     signed-in users, ASK_ANON_MODEL_ID for visitors (each defaulting to the
-    other, then to MiniMax). One exception, for the e2e gate: a signed-in
+    other, then to DeepSeek). One exception, for the e2e gate: a signed-in
     user who has chosen the scripted model gets it, as in the chat panel.
     """
     mock = mock_llm.MOCK_MODEL_ID

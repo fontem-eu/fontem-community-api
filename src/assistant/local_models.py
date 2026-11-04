@@ -21,12 +21,21 @@ _LOCAL_1_7B = "qwen3-1.7b"
 
 #: Stable id used in the API and stored against the user. Never a filename.
 #:
-#: The 1.7B, the same as a signed-out visitor gets. The 4B and 8B were taken
-#: off the menu on 2026-10-14: they share one integrated GPU with discussion
-#: moderation, and a single long assistant prompt on the 4B held it for over
-#: a minute (two at once, 160 s each). Anyone who wants more than the 1.7B
-#: picks a hosted model. A stored preference for a retired id resolves here.
+#: What an id we don't know resolves to: the 1.7B, the same as a signed-out
+#: visitor gets, because it costs nothing and is always there. The 4B and 8B were
+#: taken off the menu on 2026-10-14: they share one integrated GPU with discussion
+#: moderation, and a single long assistant prompt on the 4B held it for over a
+#: minute (two at once, 160 s each).
 DEFAULT_MODEL_ID = _LOCAL_1_7B
+
+#: What a signed-in user's assistant runs unless they chose the local model, and
+#: what writes answers (src/ask/service.py). The owner's choice, 2026-11-04, from
+#: evals/results/2026-11-04-answer-bench.md: best value of 12 models.
+HOSTED_DEFAULT_ID = "deepseek-v4.1-flash"
+
+#: Overrides HOSTED_DEFAULT_ID for a deployment. Testing and staging set it to the
+#: 1.7B, so that the e2e suite's accounts don't spend money by default.
+DEFAULT_ENV = "ASSIST_DEFAULT_MODEL_ID"
 
 #: What a signed-out visitor gets. The smallest model we offer, named
 #: explicitly rather than taken as ``LOCAL_MODELS[0]``: that tuple is ordered
@@ -57,6 +66,9 @@ HOSTED_PROVIDERS: dict[str, dict[str, str]] = {
         "env": "NEBIUS_API_KEY",
     },
 }
+
+#: The caveat shown next to a hosted model.
+_LEAVES_THE_CLUSTER = "Hosted by Nebius — your question leaves the cluster."
 
 #: Kept for the call sites that predate HOSTED_PROVIDERS.
 NEBIUS_BASE_URL = HOSTED_PROVIDERS[NEBIUS_PROVIDER]["base_url"]
@@ -141,6 +153,9 @@ LOCAL_MODELS: tuple[LocalModel, ...] = (
     # The label carries the provider because the user is choosing where their
     # question goes, not only how good the answer is: a turn on one of these
     # leaves the cluster.
+    #
+    # DeepSeek V4.1 Flash is the one people can pick (owner, 2026-11-04). The
+    # others stay for the evaluation harness and ASK_MODEL_ID, with in_chat=False.
     LocalModel(
         id="qwen3-30b", label="Qwen3 30B A3B [nebius]",
         served_name="Qwen/Qwen3-30B-A3B-Instruct-2507",
@@ -148,13 +163,15 @@ LOCAL_MODELS: tuple[LocalModel, ...] = (
         # Hosted throughput is not ours to measure and varies with their load.
         # The figure is indicative, not a promise like the local ones.
         tokens_per_second=60, context_tokens=131072,
-        note="Hosted by Nebius — your question leaves the cluster.",
+        in_chat=False,
+        note=_LEAVES_THE_CLUSTER,
     ),
     LocalModel(
         id="gpt-oss-120b", label="GPT-OSS 120B [nebius]",
         served_name="openai/gpt-oss-120b",
         provider=NEBIUS_PROVIDER,
         tokens_per_second=45, context_tokens=131072,
+        in_chat=False,
         note="Hosted by Nebius. Fastest of these, and the least reliable at "
              "opening pages: it never navigated in our evaluation.",
     ),
@@ -165,6 +182,7 @@ LOCAL_MODELS: tuple[LocalModel, ...] = (
         tokens_per_second=40, context_tokens=131072,
         reasoning=True, eval_max_rounds=12, eval_max_tokens=4000,
         reply_max_tokens=32_000,
+        in_chat=False,
         note="Hosted by Nebius. Thorough but long-winded: it took 122 tool "
              "calls across our evaluation fixture where the 8B took 15.",
     ),
@@ -182,17 +200,17 @@ LOCAL_MODELS: tuple[LocalModel, ...] = (
         tokens_per_second=40, context_tokens=1048576,
         reasoning=True, eval_max_rounds=12, eval_max_tokens=4000,
         reply_max_tokens=32_000,
-        note="Hosted by Nebius — your question leaves the cluster.",
+        in_chat=False,
+        note=_LEAVES_THE_CLUSTER,
     ),
-    # For answers only. evals/results/2026-11-04-answer-bench.md says why these two.
     LocalModel(
-        id="deepseek-v4.1-flash", label="DeepSeek V4.1 Flash [nebius]",
+        id=HOSTED_DEFAULT_ID, label="DeepSeek V4.1 Flash [nebius]",
         served_name="deepseek-ai/DeepSeek-V4.1-Flash-1017",
         provider=NEBIUS_PROVIDER,
         tokens_per_second=40, context_tokens=1048576,
         reasoning=True, eval_max_rounds=12, eval_max_tokens=4000,
-        reply_max_tokens=32_000, in_chat=False,
-        note="Hosted by Nebius. About $0.06 an answer.",
+        reply_max_tokens=32_000,
+        note=_LEAVES_THE_CLUSTER,
     ),
     LocalModel(
         id="kimi-k3", label="Kimi K3 [nebius]",
@@ -210,6 +228,7 @@ LOCAL_MODELS: tuple[LocalModel, ...] = (
         tokens_per_second=25, context_tokens=131072,
         reasoning=True, eval_max_rounds=12, eval_max_tokens=4000,
         reply_max_tokens=32_000,
+        in_chat=False,
         note="Hosted by Nebius. Scored worst of these on sticking to figures "
              "the tools returned.",
     ),
@@ -254,6 +273,17 @@ def anonymous_model_id() -> str:
     return next(m.id for m in LOCAL_MODELS if not m.hosted)
 
 
+def default_for_people() -> str:
+    """What a signed-in user's assistant runs with no choice of their own.
+
+    Never a model that can't answer here: with no key for it, or a setting naming
+    something we don't offer, it is the local one.
+    """
+    import os                       # pylint: disable=import-outside-toplevel
+    wanted = os.environ.get(DEFAULT_ENV, "").strip().lower() or HOSTED_DEFAULT_ID
+    return wanted if is_known(wanted) else DEFAULT_MODEL_ID
+
+
 def resolve(model_id: str | None) -> LocalModel:
     """Map a stored or requested id to a model, falling back to the default.
 
@@ -284,8 +314,9 @@ def is_known(model_id: str | None) -> bool:
         return False
     # A hosted model with no key is not on offer here, and storing a
     # preference for one would leave the user selected on a model that cannot
-    # answer — the same reason `offered()` hides it.
-    return not model.hosted or bool(hosted_key(model.provider))
+    # answer — the same reason `offered()` hides it. Nor is one taken off the
+    # list: a row still naming it moves to the default (`default_for_people`).
+    return model.in_chat and (not model.hosted or bool(hosted_key(model.provider)))
 
 
 def hosted_key(provider: str) -> str:
