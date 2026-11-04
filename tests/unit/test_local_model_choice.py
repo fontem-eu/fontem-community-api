@@ -128,3 +128,15 @@ def test_the_offered_list_says_nothing_about_whether_it_applies():
     # applicability is not.
     for m in as_dicts():
         assert "active" not in m
+
+
+def test_a_model_only_the_service_chooses_is_not_in_the_panels_list(monkeypatch):
+    monkeypatch.setenv("NEBIUS_API_KEY", "x")
+    offered = {m.id for m in local_models.offered()}
+    assert "minimax-m3" in offered
+    assert "kimi-k3" not in offered and "deepseek-v4.1-flash" not in offered
+
+
+def test_the_service_can_still_use_it():
+    assert local_models.resolve("kimi-k3").served_name == "moonshotai/Kimi-K3"
+    assert local_models.resolve("deepseek-v4.1-flash").reasoning is True
