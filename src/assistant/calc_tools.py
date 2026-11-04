@@ -60,7 +60,7 @@ CALC_TOOLS: list[dict] = [
         "type": "function",
         "function": {
             "name": CALC_TOOL_NAME,
-            "description": _PYTHON_DESCRIPTION if SANDBOX_URL else (
+            "description": (
                 "Evaluates a short Python-syntax calculation exactly and "
                 "returns the result. Use this for EVERY derived figure — "
                 "sums, differences, ratios, percentage changes, including "
@@ -101,6 +101,20 @@ CALC_TOOLS: list[dict] = [
         },
     },
 ]
+
+
+
+def python_tool() -> dict:
+    """The tool as a model that can use Python sees it.
+
+    Not a small one. Told it could run Python, the 1.7B called `calculate` with
+    variables it made up, round after round at 110 s each, until the turn ran out
+    (ASSIST-21). A model on the compact surface keeps the evaluator and its
+    description, and sees no files.
+    """
+    return {"type": "function",
+            "function": {**CALC_TOOLS[0]["function"], "description": _PYTHON_DESCRIPTION}}
+
 
 _BINOPS = {
     ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul,
@@ -595,10 +609,10 @@ async def run(client, args: dict, files=None) -> str:
 
     The small evaluator answers first: it is instant and needs nothing else up.
     Whatever it refuses goes to the sandbox, where real Python either works or
-    gives a real error.
+    gives a real error. `files` is None for a turn that does not get Python.
     """
     quick = execute(args)
-    if not SANDBOX_URL or "error" not in json.loads(quick):
+    if not SANDBOX_URL or files is None or "error" not in json.loads(quick):
         return quick
     code = str(args.get("expression") or "").strip()
-    return await _sandboxed(client, code, _bound_values(args), files.all() if files else {})
+    return await _sandboxed(client, code, _bound_values(args), files.all())

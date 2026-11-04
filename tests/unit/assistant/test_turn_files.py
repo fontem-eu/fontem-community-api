@@ -59,8 +59,13 @@ def test_one_result_too_big_to_keep_says_nothing(monkeypatch):
     assert files.add('"aaaaaaaaaaaaaaa"') == ""
 
 
+def test_a_turn_without_python_keeps_nothing():
+    assert tool_budget.new_turn_budget(10).files is None
+
+
 def test_each_turn_has_its_own():
-    one, two = tool_budget.new_turn_budget(10), tool_budget.new_turn_budget(10)
+    one = tool_budget.new_turn_budget(10, python=True)
+    two = tool_budget.new_turn_budget(10, python=True)
     one.files.add('{"a": 1}')
     assert one.files.all() and not two.files.all()
     assert one[1] == 10

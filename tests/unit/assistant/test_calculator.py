@@ -357,6 +357,9 @@ def test_the_string_rejection_says_what_to_do_instead():
     assert "do not retry" in out["error"]
 
 
+NO_FILES = object()
+
+
 class _SandboxClient:
     """Answers as src/sandbox does, and remembers what it was sent."""
 
@@ -377,8 +380,8 @@ class _SandboxClient:
         return _Resp()
 
 
-def _run_calc(client, args, files=None):
-    return json.loads(asyncio.run(calc_tools.run(client, args, files)))
+def _run_calc(client, args, files=NO_FILES):
+    return json.loads(asyncio.run(calc_tools.run(client, args, TurnFiles() if files is NO_FILES else files)))
 
 
 class TestWithTheSandbox:
@@ -435,6 +438,21 @@ class TestWithTheSandbox:
         code = "import os\n" + "x = 1\n" * 200
         out = _run_calc(_SandboxClient({"result": 1}), {"expression": code})
         assert len(out["expression"]) < 300
+
+
+def test_a_turn_without_python_stays_on_the_evaluator(monkeypatch):
+    """The 1.7B looped on variables it made up (ASSIST-21)."""
+    monkeypatch.setattr(calc_tools, "SANDBOX_URL", "http://sandbox:8002")
+    client = _SandboxClient({"result": 1})
+    assert "error" in _run_calc(client, {"expression": "import os"}, None)
+    assert not client.sent
+
+
+def test_the_python_tool_is_the_same_tool_described_differently():
+    tool = calc_tools.python_tool()["function"]
+    assert tool["name"] == calc_tools.CALC_TOOL_NAME and "pd.read_csv" in tool["description"]
+    assert tool["parameters"] == calc_tools.CALC_TOOLS[0]["function"]["parameters"]
+    assert "read_csv" not in calc_tools.CALC_TOOLS[0]["function"]["description"]
 
 
 def test_without_the_sandbox_a_refusal_stands(monkeypatch):
