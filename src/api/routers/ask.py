@@ -23,10 +23,11 @@ from src.api.rate_limit import ask_route_allowed, client_ip
 from src.ask.allowance import QUESTION, Allowance, subject_of
 from src.ask.answers import visitor_hash
 from src.ask.routing import ANSWERED, Route, RouteDecision
-from src.ask.service import AskRequest, AskService
+from src.ask.service import AskRequest, AskService, ask_model_for
 from src.assistant.credential_repository import CredentialRepository
 from src.assistant.credentials import CredentialEncryptionUnavailable
 from src.assistant.model_prefs import ModelPreferenceRepository
+from src.assistant.spending import DailySpend, spend_cap_refusal
 from src.domain.user import User
 
 router = APIRouter(prefix="/ask", tags=["ask"])
@@ -91,7 +92,7 @@ async def allowance(
     responses={
         200: {"description": "Server-sent event stream of the answer.",
               "content": {"text/event-stream": {}}},
-        429: {"description": "The caller's allowance of answers is spent."},
+        429: {"description": "The caller's allowance or daily spending cap is reached."},
     },
 )
 @inject
@@ -105,6 +106,7 @@ async def stream_answer(
     spends: FromDishka[Allowance],
     credentials: FromDishka[CredentialRepository],
     model_prefs: FromDishka[ModelPreferenceRepository],
+    spend: FromDishka[DailySpend],
     user: Annotated[User | None, Depends(get_optional_user)],
     visitor_key: VisitorKey = None,
 ):
@@ -121,6 +123,7 @@ async def stream_answer(
             await spend_allowance(spends, request, QUESTION)
         else:
             credential, preference = await turn_settings(user.id, credentials, model_prefs)
+            await refuse_over_cap(spend, user.id, credential, preference)
 
     req = AskRequest(query=body.query, quote=body.quote, source_url=body.source_url,
                      user_id=user_id, visitor=visitor_hash(visitor_key),
@@ -145,10 +148,19 @@ async def spend_allowance(spends: Allowance, request: Request, kind: str) -> Non
     if refused is not None:
         raise HTTPException(status_code=429, detail={
             "reason": "ask_allowance",
-            "message": "You have used your free questions for now. Sign in for no limit.",
+            "message": "You have used your free questions for now. Sign in to ask more.",
             "window": refused.window.name,
             "reset_at": int(refused.reset_at.timestamp()) if refused.reset_at else None,
         })
+
+
+async def refuse_over_cap(spend: DailySpend, user_id: str, credential,
+                          preference: str | None) -> None:
+    """Refuse with 429 a signed-in user who has reached today's spending cap."""
+    reset_at = await spend.refusal(user_id, credential,
+                                   ask_model_for(preference, anonymous=False))
+    if reset_at is not None:
+        raise spend_cap_refusal(reset_at)
 
 
 async def turn_settings(user_id: str, credentials: CredentialRepository,

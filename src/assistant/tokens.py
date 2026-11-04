@@ -27,6 +27,8 @@ class TokenUsage:
     """Input + output token counts as reported by the LLM."""
     input_tokens: int
     output_tokens: int
+    #: How many of input_tokens came from the provider's cache, at its lower rate.
+    cached_tokens: int = 0
 
 
 # Roughly: English prose is ~1.3 tokens per word for BPE tokenizers.
@@ -69,7 +71,9 @@ def parse_sse_usage(event: str, data: str) -> TokenUsage | None:
         return None
     if inp < 0 or out < 0:
         return None
-    return TokenUsage(input_tokens=inp, output_tokens=out)
+    cached = payload.get("cached_tokens")
+    return TokenUsage(input_tokens=inp, output_tokens=out,
+                      cached_tokens=cached if isinstance(cached, int) and cached > 0 else 0)
 
 
 def total_tokens(usage: TokenUsage | None) -> int:

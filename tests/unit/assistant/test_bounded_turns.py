@@ -11,6 +11,8 @@ from __future__ import annotations
 
 # pylint: disable=missing-function-docstring
 
+import json
+
 import pytest
 
 pydantic_ai = pytest.importorskip("pydantic_ai")
@@ -19,7 +21,9 @@ pydantic_ai = pytest.importorskip("pydantic_ai")
 from pydantic_ai import Agent  # noqa: E402
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, FunctionModel  # noqa: E402
 from pydantic_ai.tools import Tool  # noqa: E402
+from pydantic_ai.usage import RunUsage  # noqa: E402
 
+from src.assistant import local_models, tool_runtime  # noqa: E402
 from src.assistant import pydantic_ai_client as pai  # noqa: E402
 from src.assistant.turn_steps import MAX_ITERATIONS, NO_MORE_TOOLS, StepBudget, repeated_call  # noqa: E402
 
@@ -132,7 +136,7 @@ def _staged_agent(stream_fn, steps) -> Agent:
         tool.prepare = steps.prepare
         tools.append(tool)
     agent = Agent(FunctionModel(stream_function=stream_fn), tools=tools,
-                  capabilities=[pai._stage_notices(steps)], retries=steps.retries)
+                  capabilities=[pai._stage_notices(steps, {})], retries=steps.retries)
     pai._require_tools(agent, steps)
     return agent
 
@@ -413,3 +417,57 @@ def test_only_finished_events_are_taken_from_the_queue():
 
 def test_a_budget_with_no_checks_finds_nothing_unfinished():
     assert not StepBudget().unfinished(None, "")
+
+
+# ── what a turn is charged ──────────────────────────────────────────────
+
+def _route(base_url):
+    return tool_runtime.Route(base_url=base_url, api_key="k", model="m", local=False, timeout=1.0)
+
+
+def test_nebius_is_told_its_usage_is_running_totals():
+    # pylint: disable=protected-access
+    assert pai._usage_settings(_route(local_models.NEBIUS_BASE_URL)) == {
+        "openai_continuous_usage_stats": True}
+    assert pai._usage_settings(_route(local_models.NEBIUS_BASE_URL + "/")) == {
+        "openai_continuous_usage_stats": True}
+
+
+def test_nobody_else_is_sent_an_option_they_may_refuse():
+    # pylint: disable=protected-access
+    assert not pai._usage_settings(_route("https://api.openai.com/v1"))
+    assert not pai._usage_settings(_route("http://llama-server:8080/v1"))
+
+
+def test_usage_counts_include_the_cached_tokens():
+    # pylint: disable=protected-access
+    usage = RunUsage(input_tokens=100, output_tokens=7, cache_read_tokens=60)
+    assert pai._usage_counts(usage) == {
+        "input_tokens": 100, "output_tokens": 7, "cached_tokens": 60}
+    assert pai._usage_counts(None) == {
+        "input_tokens": 0, "output_tokens": 0, "cached_tokens": 0}
+
+
+@pytest.mark.asyncio
+async def test_a_turn_stopped_by_its_budget_still_reports_what_it_spent():
+    """No result to read the usage from, and every token was still paid for."""
+    # pylint: disable=protected-access
+    calls = {"n": 0}
+
+    async def stream_fn(messages, info):
+        del messages, info
+        calls["n"] += 1
+        yield {0: DeltaToolCall(name="calculate", json_args=f'{{"expr": "y{calls["n"]}"}}')}
+
+    live_usage: dict = {}
+    steps = StepBudget()
+    tool = Tool.from_schema(function=_calc, name="calculate", description="calculate",
+                            json_schema=SCHEMA)
+    agent = Agent(FunctionModel(stream_function=stream_fn), tools=[tool],
+                  capabilities=[pai._stage_notices(steps, live_usage)], retries=steps.retries)
+    client = pai.PydanticAIProxyClient.__new__(pai.PydanticAIProxyClient)
+    body = "".join([chunk async for chunk in client._run(
+        agent, "q", 0.0, request_limit=2, live_usage=live_usage)])
+    assert pai.BUDGET_SPENT_REPLY in body
+    usage = next(block for block in body.split("\n\n") if block.startswith("event: usage"))
+    assert json.loads(usage.split("data: ", 1)[1])["input_tokens"] > 0

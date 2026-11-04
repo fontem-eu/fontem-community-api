@@ -212,12 +212,34 @@ class MarkupGate:
         return self.flush()
 
 
-def _stage_notices(steps):
+def _usage_counts(usage) -> dict:
+    """The token counts of a pydantic-ai usage object, in our SSE vocabulary."""
+    return {
+        "input_tokens": getattr(usage, "input_tokens", 0) or 0,
+        "output_tokens": getattr(usage, "output_tokens", 0) or 0,
+        "cached_tokens": getattr(usage, "cache_read_tokens", 0) or 0,
+    }
+
+
+def _usage_settings(route) -> dict:
+    """Nebius puts the running total in every chunk of a stream, asked or not, and
+    pydantic-ai adds those up unless told they are running totals. Stored counts
+    were ~18x too high, which nothing noticed while they were only displayed. Only
+    for Nebius: OpenAI refuses the option this also sends."""
+    if route.base_url.rstrip("/") == local_models.NEBIUS_BASE_URL:
+        return {"openai_continuous_usage_stats": True}
+    return {}
+
+
+def _stage_notices(steps, live_usage: dict):
     """A capability that tells the model each stage's directive, once.
 
     As the last message of the request, not as an instruction: MiniMax ignored
     the same words as a system message, and kept calling closed tools. Imported
     here for the reason `_import_pydantic_ai` is lazy.
+
+    It also keeps hold of the run's usage. A run stopped by its budget or an error
+    returns no result to read the usage from, and those tokens were still spent.
     """
     from pydantic_ai.capabilities import AbstractCapability  # pylint: disable=import-outside-toplevel
 
@@ -225,6 +247,7 @@ def _stage_notices(steps):
         """See `_stage_notices`."""
 
         async def before_model_request(self, ctx, request_context):
+            live_usage["usage"] = ctx.usage
             notice = steps.directive(ctx)
             told = any(getattr(part, "content", None) == notice
                        for message in ctx.messages
@@ -442,6 +465,7 @@ class PydanticAIProxyClient:
         logger.info("assistant turn started: model %s", route.model)
         yield _sse("status", {"phase": "connecting",
                               "detail": "Starting assistant...", "elapsed": 0})
+        live_usage: dict = {}
         try:
             async with httpx.AsyncClient(timeout=300.0) as client:
                 specs = await engine_tools.tool_specs_for(
@@ -497,19 +521,22 @@ class PydanticAIProxyClient:
                 # a 32k model with a long thread asks for more than exists.
                 agent = agent_cls(
                     model, system_prompt=system, tools=tools,
-                    capabilities=[_stage_notices(steps)], retries=steps.retries,
+                    capabilities=[_stage_notices(steps, live_usage)], retries=steps.retries,
                     model_settings=settings_cls(
-                        max_tokens=_reply_ceiling(payload, system, message)),
+                        max_tokens=_reply_ceiling(payload, system, message),
+                        **_usage_settings(route)),
                 )
                 _require_tools(agent, steps, traced)
                 async for event in self._run(
                     agent, message, start, pending_nav, name_cache, traced,
-                    request_limit=steps.request_limit,
+                    request_limit=steps.request_limit, live_usage=live_usage,
                 ):
                     yield event
         except (httpx.HTTPError, ValueError, TypeError, KeyError,
                 RuntimeError) as exc:
             yield _sse("error", {"error": f"{type(exc).__name__}: {exc}"})
+            if live_usage:
+                yield _sse("usage", _usage_counts(live_usage["usage"]))
         except Exception as exc:  # pylint: disable=broad-exception-caught
             # Anything not anticipated above used to escape this generator
             # and close the SSE stream with no error event and no log — a
@@ -519,13 +546,16 @@ class PydanticAIProxyClient:
             # client and log loudly", never "vanish".
             logger.exception("pydantic-ai stream died unexpectedly")
             yield _sse("error", {"error": f"{type(exc).__name__}: {exc}"})
+            if live_usage:
+                yield _sse("usage", _usage_counts(live_usage["usage"]))
         yield _sse("done", {})
 
     async def _run(self, agent, message: str, start: float,
                    pending_nav: list | None = None,
                    name_cache: dict | None = None,
                    traced: list | None = None,
-                   request_limit: int = REQUEST_LIMIT) -> AsyncIterator[str]:
+                   request_limit: int = REQUEST_LIMIT,
+                   live_usage: dict | None = None) -> AsyncIterator[str]:
         """Translate PydanticAI's event stream into our SSE vocabulary.
 
         The per-event decision lives in `_translate`, flat, rather than as a
@@ -534,7 +564,7 @@ class PydanticAIProxyClient:
         """
         state = {"streaming": False, "text_len": 0, "tool_calls": 0,
                  "name_cache": name_cache if name_cache is not None else {},
-                 "usage": {"input_tokens": 0, "output_tokens": 0},
+                 "usage": _usage_counts(None),
                  "gate": MarkupGate(), "request_limit": request_limit}
         _, limit_exceeded, unexpected = _limits_api()
         spent = False
@@ -546,6 +576,8 @@ class PydanticAIProxyClient:
             if not budget_spent(exc, limit_exceeded, unexpected):
                 raise
             spent = True
+            if live_usage:
+                state["usage"] = _usage_counts(live_usage["usage"])
             state["text_len"] += len(BUDGET_SPENT_REPLY)
             yield _sse("chunk", {"text": BUDGET_SPENT_REPLY})
             yield _sse("status", {"phase": "spent", "detail": BUDGET_SPENT_REPLY,
@@ -722,9 +754,4 @@ class PydanticAIProxyClient:
                 usage = usage()
             except (TypeError, ValueError):
                 return None
-        if usage is None:
-            return None
-        return {
-            "input_tokens": getattr(usage, "input_tokens", 0) or 0,
-            "output_tokens": getattr(usage, "output_tokens", 0) or 0,
-        }
+        return None if usage is None else _usage_counts(usage)

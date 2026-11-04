@@ -28,6 +28,7 @@ from src.services.exceptions import NotFound
 from src.assistant.credential_repository import CredentialRepository, McpTokenRepository
 from src.assistant import local_models
 from src.assistant.model_prefs import ModelPreferenceRepository
+from src.assistant.spending import DailySpend, spend_cap_refusal
 from src.assistant.credentials import (
     SUPPORTED_PROVIDERS,
     CredentialEncryptionUnavailable,
@@ -263,7 +264,8 @@ class ModelChoiceResponse(BaseModel):
             "content": {"text/event-stream": {}},
         },
         422: {"description": "The prompt exceeds the anonymous character cap."},
-        429: {"description": "The anonymous per-IP allowance for this window is spent."},
+        429: {"description": ("The anonymous per-IP allowance for this window is "
+                              "spent, or the user's daily spending cap is reached.")},
     },
 )
 @inject
@@ -279,6 +281,7 @@ async def chat_stream(
     credentials: FromDishka[CredentialRepository],
     model_prefs: FromDishka[ModelPreferenceRepository],
     achievements: FromDishka[AchievementService],
+    spend: FromDishka[DailySpend],
     user: Annotated[User | None, Depends(get_optional_user)],
 ):
     """Stream an assistant reply via SSE.
@@ -343,6 +346,10 @@ async def chat_stream(
         # client is an APP-scoped singleton, so anything user-specific has to
         # travel with the turn rather than live on it.
         local_model_id = await model_prefs.get(user.id)
+        reset_at = await spend.refusal(user.id, credential, local_model_id)
+        if reset_at is not None:
+            raise spend_cap_refusal(reset_at)
+
         # A first question is a badge. Awarded here, before the stream, so it
         # is stored in this request's session rather than the generator's.
         await achievements.award(user.id, "asked_assistant")

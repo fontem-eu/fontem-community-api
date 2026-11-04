@@ -3,13 +3,14 @@
 # pylint: disable=too-many-lines
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from uuid import uuid4
 
 from sqlalchemy import (
     BigInteger,
     CheckConstraint,
     Boolean,
+    Date,
     Float,
     ForeignKey,
     Index,
@@ -1668,6 +1669,17 @@ class AskQueryModel(Base):
         TIMESTAMP(timezone=True), nullable=False, default=_utcnow,
     )
     finished_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
+
+
+class AssistDailySpendModel(Base):
+    """What a user's turns cost us on one UTC day (src/assistant/spending.py)."""
+
+    __tablename__ = "assist_daily_spend"
+
+    user_id: Mapped[str] = mapped_column(
+        UUID(as_uuid=False), ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    day: Mapped[date] = mapped_column(Date, primary_key=True)
+    micro_eur: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
 
 
 class AskAllowanceSpendModel(Base):
