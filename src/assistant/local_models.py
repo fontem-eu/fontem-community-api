@@ -67,6 +67,9 @@ HOSTED_PROVIDERS: dict[str, dict[str, str]] = {
     },
 }
 
+#: The caveat shown next to a hosted model.
+_LEAVES_THE_CLUSTER = "Hosted by Nebius — your question leaves the cluster."
+
 #: Kept for the call sites that predate HOSTED_PROVIDERS.
 NEBIUS_BASE_URL = HOSTED_PROVIDERS[NEBIUS_PROVIDER]["base_url"]
 
@@ -161,7 +164,7 @@ LOCAL_MODELS: tuple[LocalModel, ...] = (
         # The figure is indicative, not a promise like the local ones.
         tokens_per_second=60, context_tokens=131072,
         in_chat=False,
-        note="Hosted by Nebius — your question leaves the cluster.",
+        note=_LEAVES_THE_CLUSTER,
     ),
     LocalModel(
         id="gpt-oss-120b", label="GPT-OSS 120B [nebius]",
@@ -198,7 +201,7 @@ LOCAL_MODELS: tuple[LocalModel, ...] = (
         reasoning=True, eval_max_rounds=12, eval_max_tokens=4000,
         reply_max_tokens=32_000,
         in_chat=False,
-        note="Hosted by Nebius — your question leaves the cluster.",
+        note=_LEAVES_THE_CLUSTER,
     ),
     LocalModel(
         id=HOSTED_DEFAULT_ID, label="DeepSeek V4.1 Flash [nebius]",
@@ -207,7 +210,7 @@ LOCAL_MODELS: tuple[LocalModel, ...] = (
         tokens_per_second=40, context_tokens=1048576,
         reasoning=True, eval_max_rounds=12, eval_max_tokens=4000,
         reply_max_tokens=32_000,
-        note="Hosted by Nebius — your question leaves the cluster.",
+        note=_LEAVES_THE_CLUSTER,
     ),
     LocalModel(
         id="kimi-k3", label="Kimi K3 [nebius]",
