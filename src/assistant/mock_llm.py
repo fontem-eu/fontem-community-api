@@ -56,14 +56,22 @@ def enabled() -> bool:
 # ── reading the conversation ───────────────────────────────────
 
 
+#: What marks the message that pydantic-ai sends a reply back with. It is not the
+#: user speaking, so the script carries on.
+_SENT_BACK_MARK = "<retry_feedback>"
+
+
 def _last_user_text(messages: list[dict]) -> str:
     for msg in reversed(messages):
-        if msg.get("role") == "user":
-            content = msg.get("content")
-            if isinstance(content, list):  # content parts
-                return " ".join(p.get("text", "") for p in content
-                                if isinstance(p, dict))
-            return str(content or "")
+        if msg.get("role") != "user":
+            continue
+        content = msg.get("content")
+        if isinstance(content, list):  # content parts
+            text = " ".join(p.get("text", "") for p in content if isinstance(p, dict))
+        else:
+            text = str(content or "")
+        if _SENT_BACK_MARK not in text:
+            return text
     return ""
 
 
