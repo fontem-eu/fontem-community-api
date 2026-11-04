@@ -810,6 +810,15 @@ def _has_read_document(traced: list | None) -> bool:
     return False
 
 
+#: What a look-up says when the service gave back nothing at all. It happens when
+#: the service is restarting: the mesh answers for it with an empty body. Passed on
+#: as it was, the model read an empty result as "nothing found", and was told it
+#: had been saved to a file (ASSIST-27, promote 2937, a pod killed by chaos-pod-kill).
+EMPTY_RESULT = json.dumps({"error": "this look-up came back empty, so nothing is known from "
+                                    "it: the service may be restarting. Try again, or say "
+                                    "it could not be checked"})
+
+
 class ToolRuntime:
     """Executes the assistant's tools. Owns no loop and talks to no model.
 
@@ -1110,6 +1119,8 @@ class ToolRuntime:
             raw = await calc_tools.run(client, args, files)
         else:
             raw = _with_at_block(await self.execute_tool(client, name, args), at_block)
+        if not (raw or "").strip():
+            raw = EMPTY_RESULT
         # Keep the id->name mapping fresh from every result, so the status
         # line says "Investigating Siemens Energy AG/ADR" rather than a UUID.
         # Read from the FULL result, before the budget cap truncates it.
@@ -1154,6 +1165,9 @@ class ToolRuntime:
             return json.dumps(_group_hybrid_results(body))
         except (httpx.HTTPError, ValueError, TypeError, KeyError):
             r = await client.get(f"{self._gmr_api_url}/search", params=params)
+            if r.status_code >= 400:
+                return json.dumps({"error": f"search is unavailable right now (HTTP {r.status_code}); "
+                                            "try again, or say it could not be checked"})
             return r.text
 
     async def _investigate_from_args(
