@@ -184,16 +184,6 @@ LOCAL_MODELS: tuple[LocalModel, ...] = (
         reply_max_tokens=32_000,
         note="Hosted by Nebius — your question leaves the cluster.",
     ),
-    LocalModel(
-        id="glm-5.1", label="GLM 5.1 [nebius]",
-        served_name="zai-org/GLM-5.1",
-        provider=NEBIUS_PROVIDER,
-        tokens_per_second=25, context_tokens=131072,
-        reasoning=True, eval_max_rounds=12, eval_max_tokens=4000,
-        reply_max_tokens=32_000,
-        note="Hosted by Nebius. Scored worst of these on sticking to figures "
-             "the tools returned.",
-    ),
     # For answers only. evals/results/2026-11-04-answer-bench.md says why these two.
     LocalModel(
         id="deepseek-v4.1-flash", label="DeepSeek V4.1 Flash [nebius]",
@@ -212,6 +202,16 @@ LOCAL_MODELS: tuple[LocalModel, ...] = (
         reasoning=True, eval_max_rounds=12, eval_max_tokens=4000,
         reply_max_tokens=32_000, in_chat=False,
         note="Hosted by Nebius. About $0.56 an answer.",
+    ),
+    LocalModel(
+        id="glm-5.1", label="GLM 5.1 [nebius]",
+        served_name="zai-org/GLM-5.1",
+        provider=NEBIUS_PROVIDER,
+        tokens_per_second=25, context_tokens=131072,
+        reasoning=True, eval_max_rounds=12, eval_max_tokens=4000,
+        reply_max_tokens=32_000,
+        note="Hosted by Nebius. Scored worst of these on sticking to figures "
+             "the tools returned.",
     ),
 )
 
