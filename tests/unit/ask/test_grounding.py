@@ -53,3 +53,34 @@ def test_a_negative_share_traces_whichever_minus_the_prose_used():
     for prose in ("It holds −10.9% in Sweden.", "It holds 10.9% less than nothing."):
         report = check(prose, source)
         assert not report.untraced, prose
+
+
+class TestWhatTheCalculatorPrints:
+    """Its figures were listed as "not traced" on the page: a real answer's
+    15.7 billion and 65.5 billion, from `EU total: EUR 65.51 billion`."""
+
+    def _traced(self, answer, *sources):
+        return not check(answer, list(sources)).untraced
+
+    def test_a_scale_word_in_the_output_counts(self):
+        assert self._traced("The EU would raise €65.5 billion.", "EU total: €65.51 billion per year")
+        assert self._traced("Sweden raises €41.3bn.", "SE  41.3bn")
+        assert self._traced("Sweden raises €41.3 billion.", "SE: €41.3B")
+
+    def test_thousands_commas_in_the_output_count(self):
+        assert self._traced("Its wealth is €14,657.2 billion.", "FR €14,657.2bn")
+        assert self._traced("It has 14,657 adults.", "adults: 14,657")
+
+    def test_a_table_already_in_billions_counts(self):
+        assert self._traced("Germany raises €31.56 billion.", '{"rows": [["DE",31.56]]}')
+        assert self._traced("France raises €817.9 billion.", "FR  817.870169")
+
+    def test_a_remembered_round_figure_still_does_not(self):
+        report = check("It would raise roughly €200 billion.", ['{"limit": 200, "sum": 92.25}'])
+        assert report.traced == 0 and report.checked == 1
+
+    def test_a_scaled_number_is_not_also_taken_as_a_bigger_one(self):
+        assert not self._traced("It would raise €92.3 billion.", "EUR 92.3 million")
+
+    def test_a_list_of_numbers_is_not_a_thousands_comma_mistake(self):
+        assert self._traced("It reached 234.", "[1,234,567]")
