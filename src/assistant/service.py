@@ -115,6 +115,9 @@ class ChatRequest:
     ask_route: str | None = None
     #: An answer turn that writes a new version of an earlier answer.
     ask_revising: bool = False
+    #: On a revision, the figures of the current answer that came from the data:
+    #: keeping one is no reason to send the reply back.
+    ask_known_figures: str = ""
     #: The language the user has the platform in (`?lang=`, on every request
     #: fontem-web makes), which the reply is written in. See language.py.
     locale: str | None = None
@@ -719,10 +722,12 @@ class AssistantService:
                            else tool_budget.MAX_TOOL_RESULT_CHARS_PER_TURN),
             "steps": StepBudget(lookups=harness.LOOKUPS, closing_tools=harness.CLOSING_TOOLS,
                                 closing_steps=harness.CLOSING_STEPS,
-                                closing_directive=harness.closing_directive(route),
+                                closing_directive=harness.closing_directive(
+                                    route, revising=req.ask_revising),
                                 required_tools=harness.required_tools(route),
                                 required_notice=harness.REQUIRED_NOTICE,
-                                reply_checks=harness.reply_checks(req.message)),
+                                reply_checks=harness.reply_checks(
+                                    f"{req.message}\n{req.ask_known_figures}")),
         }
         if req.credential and req.user_id is not None:
             # A signed-in user's own key, as in their chat turns.

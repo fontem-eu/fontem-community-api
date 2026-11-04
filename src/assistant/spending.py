@@ -104,10 +104,13 @@ class SpendRepository:
         """Atomic: two turns finishing together both count."""
         stmt = insert(AssistDailySpendModel).values(
             user_id=user_id, day=day, micro_eur=micro_eur)
-        await self._session.execute(stmt.on_conflict_do_update(
-            index_elements=[AssistDailySpendModel.user_id, AssistDailySpendModel.day],
-            set_={"micro_eur": func.coalesce(AssistDailySpendModel.micro_eur, 0)
-                  + stmt.excluded.micro_eur}))
+        # In a savepoint: this session is the turn's, and a failure here must leave
+        # it usable for what the turn still has to write.
+        async with self._session.begin_nested():
+            await self._session.execute(stmt.on_conflict_do_update(
+                index_elements=[AssistDailySpendModel.user_id, AssistDailySpendModel.day],
+                set_={"micro_eur": func.coalesce(AssistDailySpendModel.micro_eur, 0)
+                      + stmt.excluded.micro_eur}))
 
     async def forget_before(self, user_id: str, day: date) -> None:
         await self._session.execute(delete(AssistDailySpendModel).where(

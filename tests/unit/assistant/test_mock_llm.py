@@ -604,3 +604,17 @@ async def test_a_reply_sent_back_stays_on_its_script():
         async for _ in events:
             pass
     assert scenarios == ["ask-research", "ask-research"]
+
+
+class TestReviseAgain:
+    """What ASK-03 reads to tell that an earlier request reached the model."""
+
+    @staticmethod
+    def _text(message: str) -> str:
+        return mock_llm.SCRIPTS["ask-revise-again"]([{"role": "user", "content": message}])["text"]
+
+    def test_it_says_when_the_earlier_request_is_in_view(self):
+        assert "in view" in self._text("1. Recount, please.\n\nMake it shorter.")
+
+    def test_it_says_when_it_is_not(self):
+        assert "blind" in self._text("Make it shorter.")

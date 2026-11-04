@@ -239,11 +239,13 @@ def without_lost_charts(body: str, charts: list[dict]) -> str:
 
 def charts_for(body: str, made: list[dict], earlier: list[dict]) -> list[dict]:
     """The charts a revision keeps: every one this turn made, and each
-    earlier one the text still places (by name; a new chart of the same name
-    wins)."""
-    names = {c["name"] for c in made}
+    earlier one the text still places. One chart to a name: a new chart wins over
+    an earlier one, and the later of two new ones, since a model that redoes a chart
+    adds it again."""
+    latest = {c["name"]: c for c in made}
     placed = set(placed_charts(body))
-    return list(made) + [c for c in earlier if c.get("name") in placed and c["name"] not in names]
+    return list(latest.values()) + [c for c in earlier
+                                    if c.get("name") in placed and c["name"] not in latest]
 
 
 def _now() -> datetime:
@@ -319,8 +321,7 @@ class AskService:
             local_model_id=model_id, ask_route=answer.route, locale=req.locale)
         async for line in self._stream(chat, turn):
             yield line
-        rev = await self._keep(answer, turn, [],
-                               _Provenance("", req.user_id, "asker", model_id))
+        rev = await self._keep(answer, turn, _Provenance("", req.user_id, "asker", model_id))
         await self._queries.finish(ask_id, status="answered" if rev else "failed",
                                    answer=rev.body_md if rev else "")
         await self._answers.commit()
@@ -356,25 +357,32 @@ class AskService:
                 turn.take(*parsed)
             yield line
 
-    async def _keep(self, answer: AnswerModel, turn: _Turn, earlier: list[dict],
-                    provenance: _Provenance) -> AnswerRevisionModel | None:
-        """Write the turn down as the answer's next revision. None when the
-        turn wrote nothing: the answer keeps the revision it had."""
+    async def _keep(self, answer: AnswerModel, turn: _Turn, provenance: _Provenance,
+                    current: harness.CurrentAnswer | None = None,
+                    ) -> AnswerRevisionModel | None:
+        """Write the turn down as the answer's next revision, on top of `current`
+        if there is one. None when the turn wrote nothing: the answer keeps the
+        revision it had."""
+        current = current or harness.CurrentAnswer(answer.question, answer.quote or "")
         body = named_markers(turn.answer.strip(), list(turn.charts.values()))
         if not body:
             answer.status = "ready" if answer.revision else "failed"
             await self._answers.touch(answer)
             return None
-        charts = charts_for(body, list(turn.charts.values()), earlier)
+        charts = charts_for(body, list(turn.charts.values()), current.charts)
         body = without_lost_charts(body, charts)
         rev = await self._answers.add_revision(
             answer, body_md=body,
             charts=charts,
-            verdicts=turn.verdicts, gaps=turn.gaps,
-            # What the question itself says is no untraced figure: "90%" in
-            # an answer about a claim of 90% came from whoever asked.
+            # A turn that ran out of steps before recording them doesn't lose them.
+            verdicts=turn.verdicts or current.verdicts, gaps=turn.gaps,
+            # What the reader said is no untraced figure: "90%" in an answer about
+            # a claim of 90% came from whoever asked. Nor is what the version
+            # before it had already traced.
             grounding=grounding.check(
-                body, [*turn.sources, answer.question, answer.quote or ""]).as_dict(),
+                body, [*turn.sources, answer.question, answer.quote or "",
+                       *current.requests, provenance.instruction,
+                       current.known_figures]).as_dict(),
             instruction=provenance.instruction, requested_by=provenance.requested_by,
             requested_as=provenance.requested_as, model=provenance.model)
         answer.summary = story_writer.abstract_of(body)
@@ -385,7 +393,8 @@ class AskService:
 
     @staticmethod
     def _closing(answer: AnswerModel, turn: _Turn, rev: AnswerRevisionModel | None) -> list[str]:
-        events = [sse("ask_verdicts", {"claims": turn.verdicts})] if turn.verdicts else []
+        verdicts = rev.verdicts if rev is not None else turn.verdicts
+        events = [sse("ask_verdicts", {"claims": verdicts})] if verdicts else []
         if rev is not None:
             events.append(sse("ask_grounding", rev.grounding))
         events.append(sse("ask_done", {
@@ -425,27 +434,39 @@ class AskService:
     async def revise(self, answer: AnswerModel, req: RevisionRequest) -> AsyncIterator[str]:
         """The new version, streamed. Call start_revision first."""
         viewer = req.viewer
-        previous = await self._answers.revision(answer.id, answer.revision)
-        earlier = list(previous.charts or []) if previous is not None else []
+        current = await self._current_answer(answer)
         model_id = ask_model_for(req.model_preference, anonymous=viewer.user_id is None)
         yield sse("ask_answer", _answer_event(answer))
         yield sse("ask_started", {"answer_id": answer.id, "model": model_id, "revising": True})
         turn = _Turn()
         chat = ChatRequest(
             user_id=viewer.user_id, conversation_key=f"answer:{answer.id}",
-            message=harness.compose_revision_message(
-                answer.question, answer.quote, previous.body_md if previous else "",
-                [c.get("name", "") for c in earlier], req.feedback),
+            message=harness.compose_revision_message(current, req.feedback),
             context_block="", has_editor=False, credential=req.credential,
             local_model_id=model_id, ask_route=answer.route, ask_revising=True,
-            locale=req.locale)
+            ask_known_figures=current.known_figures, locale=req.locale)
         async for line in self._stream(chat, turn):
             yield line
-        rev = await self._keep(answer, turn, earlier, _Provenance(
-            req.feedback, viewer.user_id, "owner" if viewer.owns(answer) else "admin", model_id))
+        rev = await self._keep(answer, turn, _Provenance(
+            req.feedback, viewer.user_id, "owner" if viewer.owns(answer) else "admin", model_id),
+            current)
         await self._answers.commit()
         for event in self._closing(answer, turn, rev):
             yield event
+
+    async def _current_answer(self, answer: AnswerModel) -> harness.CurrentAnswer:
+        """The thread so far: every request made of this answer, in order, and the
+        version they led to."""
+        history = await self._answers.revisions(answer.id)
+        latest = next((r for r in reversed(history) if r.n == answer.revision), None)
+        return harness.CurrentAnswer(
+            question=answer.question, quote=answer.quote or "",
+            body=latest.body_md if latest else "",
+            charts=list(latest.charts or []) if latest else [],
+            verdicts=list(latest.verdicts or []) if latest else [],
+            gaps=list(latest.gaps or []) if latest else [],
+            requests=[r.instruction for r in history if r.instruction],
+            untraced=list((latest.grounding or {}).get("untraced") or []) if latest else [])
 
     @staticmethod
     def _busy(answer: AnswerModel) -> bool:

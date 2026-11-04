@@ -537,6 +537,14 @@ def _ask_revise_step(messages: list[dict]) -> dict:
                      f"\n[[chart: {ASK_PLOT_NAME}]]\n")}
 
 
+def _ask_revise_again_step(messages: list[dict]) -> dict:
+    """A second revision: says whether the request before it reached the model."""
+    seen = "Recount, please" in _last_user_text(messages)
+    return {"text": (f"MOCK-OK: revised again, {'the earlier request in view' if seen else 'blind'}."
+                     "\n\n## Evidence\n\n- Nothing new was looked up: **1235**.\n"
+                     f"\n[[chart: {ASK_PLOT_NAME}]]\n")}
+
+
 def _ask_anonymous_step(messages: list[dict]) -> dict:
     """A signed-out visitor's answer: no Studio for them, a figure still."""
     done = _results_by_tool(messages)
@@ -593,6 +601,7 @@ SCRIPTS = {
     "ask-sandbox": _ask_sandbox_step,
     "ask-check": _ask_check_step,
     "ask-revise": _ask_revise_step,
+    "ask-revise-again": _ask_revise_again_step,
     "toolchain": _toolchain_step,
     "marathon": _marathon_step,
     "echo": _echo_step,
