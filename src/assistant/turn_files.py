@@ -40,6 +40,14 @@ def _as_csv(parsed) -> tuple[str, int] | None:
     return out.getvalue(), len(rows)
 
 
+def _mention(shown: str, where: str) -> str:
+    """Where the whole result is. First in an object, where a cut to the model's
+    budget can't reach it, and as a field, so what parsed still does."""
+    if shown.startswith("{") and not shown.startswith("{}"):
+        return f'{{"saved_as": {json.dumps(where)}, {shown[1:]}'
+    return f"{shown}\n[saved as {where}]"
+
+
 class TurnFiles:
     """The files of one turn, named in the order they were made."""
 
@@ -47,15 +55,16 @@ class TurnFiles:
         self._files: dict[str, str] = {}
         self._made = 0
 
-    def add(self, raw: str) -> str:
-        """Keep a result. Returns the note that tells the model where it is, or
-        "" when there is nothing to keep (an error is no data)."""
+    def add(self, raw: str, shown: str) -> str:
+        """Keep a result, and return what the model is shown of it, with where the
+        rest is. `shown` as it came when there is nothing to keep (an error is no
+        data)."""
         try:
             parsed = json.loads(raw)
         except (ValueError, TypeError):
             parsed = None
         if not isinstance(raw, str) or (isinstance(parsed, dict) and parsed.get("error")):
-            return ""
+            return shown
         self._made += 1
         table = _as_csv(parsed)
         if table is not None:
@@ -63,11 +72,11 @@ class TurnFiles:
         else:
             name, text, note = f"q{self._made}.json", raw, "JSON"
         if len(text) > MAX_BYTES:
-            return ""
+            return shown
         self._files[name] = text
         while sum(len(t) for t in self._files.values()) > MAX_BYTES:
             del self._files[next(iter(self._files))]
-        return f"\n[saved as {name} ({note}): `calculate` can read it]"
+        return _mention(shown, f"{name} ({note}): `calculate` can read it")
 
     def all(self) -> dict[str, str]:
         return dict(self._files)

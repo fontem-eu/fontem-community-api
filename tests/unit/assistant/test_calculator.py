@@ -397,7 +397,7 @@ class TestWithTheSandbox:
     def test_what_the_evaluator_refuses_goes_to_the_sandbox_with_the_files(self):
         client = _SandboxClient({"result": 3, "stdout": ""})
         files = TurnFiles()
-        files.add('{"a": 1}')
+        files.add('{"a": 1}', "")
         out = _run_calc(client, {"expression": "import pandas as pd\n3"}, files)
         assert out["result"] == 3
         url, body = client.sent[0]

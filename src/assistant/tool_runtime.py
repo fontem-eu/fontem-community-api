@@ -1121,7 +1121,7 @@ class ToolRuntime:
             raw, budget[0], tool_budget.per_result_cap(budget))
         _record_call(traced, call_id, name, args, capped, started, len(raw))
         if files is not None and calc_tools.SANDBOX_URL and _returns_data(name):
-            capped += files.add(raw)
+            capped = files.add(raw, capped)
         return capped, len(raw)
 
     async def _search_entities(self, client: httpx.AsyncClient, args: dict) -> str:
