@@ -107,6 +107,10 @@ class LocalModel:  # pylint: disable=too-many-instance-attributes
     #: Reasoning models override it upward: their thinking is spent before
     #: the first answer token, so the same budget buys far less answer.
     reply_max_tokens: int = 8_000
+    #: Whether people can pick it in the chat panel. False for a model only the
+    #: service chooses (ASK_MODEL_ID, ASK_ANON_MODEL_ID): the price of a model is
+    #: a decision about who spends it, and the panel's list is open to everyone.
+    in_chat: bool = True
 
     @property
     def hosted(self) -> bool:
@@ -179,6 +183,25 @@ LOCAL_MODELS: tuple[LocalModel, ...] = (
         reasoning=True, eval_max_rounds=12, eval_max_tokens=4000,
         reply_max_tokens=32_000,
         note="Hosted by Nebius — your question leaves the cluster.",
+    ),
+    # For answers only. evals/results/2026-11-04-answer-bench.md says why these two.
+    LocalModel(
+        id="deepseek-v4.1-flash", label="DeepSeek V4.1 Flash [nebius]",
+        served_name="deepseek-ai/DeepSeek-V4.1-Flash-1017",
+        provider=NEBIUS_PROVIDER,
+        tokens_per_second=40, context_tokens=1048576,
+        reasoning=True, eval_max_rounds=12, eval_max_tokens=4000,
+        reply_max_tokens=32_000, in_chat=False,
+        note="Hosted by Nebius. About $0.06 an answer.",
+    ),
+    LocalModel(
+        id="kimi-k3", label="Kimi K3 [nebius]",
+        served_name="moonshotai/Kimi-K3",
+        provider=NEBIUS_PROVIDER,
+        tokens_per_second=40, context_tokens=1048576,
+        reasoning=True, eval_max_rounds=12, eval_max_tokens=4000,
+        reply_max_tokens=32_000, in_chat=False,
+        note="Hosted by Nebius. About $0.56 an answer.",
     ),
     LocalModel(
         id="glm-5.1", label="GLM 5.1 [nebius]",
@@ -287,7 +310,8 @@ def offered() -> tuple[LocalModel, ...]:
     namespace — therefore see only the local ones, the same way the scripted
     e2e model appears only where it is configured.
     """
-    return tuple(m for m in LOCAL_MODELS if not m.hosted or hosted_key(m.provider))
+    return tuple(m for m in LOCAL_MODELS
+                 if m.in_chat and (not m.hosted or hosted_key(m.provider)))
 
 
 def as_dicts() -> list[dict]:
