@@ -22,6 +22,7 @@ import uuid as _uuid
 import bcrypt
 
 from src.domain.user import User
+from src.services.refresh_token_service import ROTATE_AFTER
 
 
 def _register(user_repo, email: str, password: str) -> str:
@@ -35,6 +36,18 @@ def _register(user_repo, email: str, password: str) -> str:
 
 def _login(client, email: str, password: str):
     return client.post("/auth/login", json={"email": email, "password": password})
+
+
+
+def _age_sessions(services, by):
+    """Move every session's last replacement back by `by`."""
+    # pylint: disable-next=import-outside-toplevel
+    from dataclasses import replace as _replace
+    repo = services["refresh_token_repo"]
+    # pylint: disable-next=protected-access
+    for fid, fam in list(repo._families.items()):
+        # pylint: disable-next=protected-access
+        repo._families[fid] = _replace(fam, rotated_at=fam.rotated_at - by)
 
 
 class TestSessionCookieContract:
@@ -65,6 +78,7 @@ class TestSessionCookieContract:
         first = _login(client, "r@test.com", "password123")
         first_cookie = first.cookies.get("fontem_refresh")
         assert first.json()["access_token"]
+        _age_sessions(services, ROTATE_AFTER)
         # The TestClient sends the cookie automatically on the next call.
         r2 = client.post("/auth/refresh")
         assert r2.status_code == 200
@@ -113,6 +127,7 @@ class TestSessionCookieContract:
         _register(services["user_repo"], "reuse@test.com", "password123")
         first = _login(client, "reuse@test.com", "password123")
         stolen = first.cookies.get("fontem_refresh")
+        _age_sessions(services, ROTATE_AFTER)
         ok = client.post("/auth/refresh")
         assert ok.status_code == 200
 
@@ -133,6 +148,16 @@ class TestSessionCookieContract:
         r = client.post("/auth/refresh")
         assert r.status_code == 401
 
+    def test_a_refresh_within_the_day_keeps_the_cookie(self, client, services):
+        """Most refreshes now confirm the session and leave the cookie alone,
+        so the browser has no new cookie to miss."""
+        _register(services["user_repo"], "day@test.com", "password123")
+        first = _login(client, "day@test.com", "password123")
+        r = client.post("/auth/refresh")
+        assert r.status_code == 200 and r.json().get("access_token")
+        assert "fontem_refresh=" not in (r.headers.get("set-cookie") or "")
+        assert client.cookies.get("fontem_refresh") == first.cookies.get("fontem_refresh")
+
     def test_a_second_tab_refreshing_is_not_logged_out(self, client, services):
         """Two tabs, one cookie jar. The one that loses the race used to be
         told its session was dead and sent to /login. It now gets a working
@@ -140,6 +165,7 @@ class TestSessionCookieContract:
         _register(services["user_repo"], "tabs@test.com", "password123")
         first = _login(client, "tabs@test.com", "password123")
         original = first.cookies.get("fontem_refresh")
+        _age_sessions(services, ROTATE_AFTER)
 
         assert client.post("/auth/refresh").status_code == 200
 

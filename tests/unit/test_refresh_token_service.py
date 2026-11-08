@@ -22,6 +22,7 @@ import pytest
 from src.infra.memory.mem_refresh_token_repo import InMemoryRefreshTokenRepository
 from src.services.refresh_token_service import (
     REFRESH_GRACE,
+    ROTATE_AFTER,
     InvalidRefreshToken,
     RefreshTokenService,
 )
@@ -35,8 +36,9 @@ def repo():
 @pytest.fixture
 def svc(repo):
     # Shares the repo, so a test can age a family's rotated_at to look at
-    # what happens once the grace window has closed.
-    return RefreshTokenService(repo)
+    # what happens once the grace window has closed. Rotates on every refresh,
+    # so these tests can look at rotation itself; the daily rule has its own.
+    return RefreshTokenService(repo, rotate_after=timedelta(0))
 
 
 @pytest.mark.asyncio
@@ -154,3 +156,51 @@ class TestRefreshTokenService:
         second = await svc.revoke_all_for_user("user-1")
         assert first == 1
         assert second == 0  # already revoked; nothing more to do
+
+
+def _age(repo, family_id, by):
+    family = repo._families[family_id]  # pylint: disable=protected-access
+    repo._families[family_id] = replace(  # pylint: disable=protected-access
+        family, rotated_at=family.rotated_at - by)
+
+
+@pytest.mark.asyncio
+class TestRotatesOnceADay:
+    """Every refresh confirms the session; only one a day replaces the token."""
+
+    @pytest.fixture
+    def daily(self, repo):
+        return RefreshTokenService(repo)
+
+    async def test_a_refresh_within_the_day_keeps_the_token(self, daily, repo):
+        issued = await daily.issue_for_login("user-1")
+        before = (await repo.get_by_id(issued.family.id)).current_token_hash
+        confirmed = await daily.rotate(issued.plaintext)
+        assert confirmed.plaintext is None, "no new cookie, so none to lose"
+        assert confirmed.family.id == issued.family.id
+        assert (await repo.get_by_id(issued.family.id)).current_token_hash == before
+
+    async def test_the_same_token_keeps_working_all_day(self, daily, repo):
+        """What signed the owner out: the token he held came back 15 minutes
+        after a replacement his browser never received. With nothing replaced,
+        there is no old token to come back."""
+        issued = await daily.issue_for_login("user-1")
+        for _ in range(4):
+            _age(repo, issued.family.id, timedelta(minutes=15))
+            await daily.rotate(issued.plaintext)
+        assert (await repo.get_by_id(issued.family.id)).revoked_at is None
+
+    async def test_after_a_day_it_is_replaced(self, daily, repo):
+        issued = await daily.issue_for_login("user-1")
+        _age(repo, issued.family.id, ROTATE_AFTER + timedelta(seconds=1))
+        rotated = await daily.rotate(issued.plaintext)
+        assert rotated.plaintext and rotated.plaintext != issued.plaintext
+
+    async def test_reuse_is_still_caught_after_a_replacement(self, daily, repo):
+        issued = await daily.issue_for_login("user-1")
+        _age(repo, issued.family.id, ROTATE_AFTER + timedelta(seconds=1))
+        await daily.rotate(issued.plaintext)
+        _age(repo, issued.family.id, REFRESH_GRACE + timedelta(seconds=1))
+        with pytest.raises(InvalidRefreshToken):
+            await daily.rotate(issued.plaintext)
+        assert (await repo.get_by_id(issued.family.id)).revoked_at is not None
