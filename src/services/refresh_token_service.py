@@ -4,8 +4,10 @@ Owns the session-lifecycle policy:
 
 - ``issue_for_login(user)`` creates a new family + returns the
   plaintext refresh token the caller embeds in an httpOnly cookie.
-- ``rotate(token)`` validates the offered refresh token, replaces
-  the family's current hash, and returns a fresh plaintext token.
+- ``rotate(token)`` validates the offered refresh token and, once ROTATE_AFTER has
+  passed since the last replacement, replaces the family's current hash and
+  returns a fresh plaintext token. Sooner than that it only confirms the
+  session.
 - ``revoke(token)`` is logout — kill exactly this family.
 - ``revoke_all_for_user(user_id)`` is "sign out everywhere."
 
@@ -67,6 +69,20 @@ REFRESH_TOKEN_TTL = timedelta(days=14)
 REFRESH_GRACE = timedelta(seconds=10)
 
 
+#: How long a token is kept before a refresh replaces it.
+#:
+#: Every refresh confirms the session; until 2026-11-08 every one also replaced
+#: the token, every 15 minutes, 96 times a day. Each replacement is a chance for
+#: the browser to miss the new cookie: a tab frozen or reloaded mid-request, a
+#: laptop waking with two tabs refreshing at once. Fifteen minutes later the old
+#: token comes back, outside REFRESH_GRACE, and is indistinguishable from theft:
+#: the owner was signed out mid-session exactly that way, and his private answer
+#: then answered "not found". Once a day keeps what rotation is for (a stolen
+#: token stops working once its owner next refreshes) at a ninety-sixth of the
+#: chances to lose a session that way.
+ROTATE_AFTER = timedelta(days=1)
+
+
 def _now() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -101,8 +117,10 @@ class InvalidRefreshToken(Exception):
 
 
 class RefreshTokenService:
-    def __init__(self, repo: RefreshTokenRepository) -> None:
+    def __init__(self, repo: RefreshTokenRepository,
+                 rotate_after: timedelta = ROTATE_AFTER) -> None:
         self._repo = repo
+        self._rotate_after = rotate_after
 
     async def issue_for_login(
         self,
@@ -151,6 +169,10 @@ class RefreshTokenService:
         if family.expires_at <= _now():
             await self._repo.revoke_family(family.id, "expired")
             raise InvalidRefreshToken("refresh family expired")
+        if _now() - family.rotated_at < self._rotate_after:
+            # Confirmed, not replaced: the cookie this browser holds stays the
+            # current one, so there is no new one to set or to lose.
+            return IssuedRefresh(plaintext=None, family=family)
 
         new_plaintext = _mint_plaintext()
         new_hash = _hash(new_plaintext)
