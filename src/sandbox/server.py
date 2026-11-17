@@ -84,17 +84,19 @@ def _kill(proc) -> None:
         pass
 
 
-async def _discard_the_rest(proc) -> None:
+async def _discard_the_rest(proc) -> int:
     """Read what is left of a killed run's output, and throw it away.
 
     A run that wrote past the limit stops being read with its pipe full, and
     asyncio pauses reading it. The pipe's end then never arrives, and since
     Python 3.12 `proc.wait()` waits for the pipes as well as the process, so it
     waited forever (one run in six, in test_server.py). The run is dead by now,
-    so what is left is at most a pipe's worth.
+    so what is left is at most a pipe's worth. Returns how many bytes that was.
     """
-    while await proc.stdout.read(65536):
-        pass
+    discarded = 0
+    while chunk := await proc.stdout.read(65536):
+        discarded += len(chunk)
+    return discarded
 
 
 async def _run(code: str, values: dict, files: dict) -> dict:
