@@ -212,21 +212,30 @@ class Interaction:  # pylint: disable=too-many-instance-attributes
         if isinstance(body, str) and body.strip():
             self._kept = body
 
+    def _outcome(self, reply: str, cancelled: bool, failure: BaseException | None) -> str:
+        """How the turn ended, when the stream did not already say (routed, refused)."""
+        if self.status is not None:
+            return self.status
+        if failure is not None:
+            self.error = self.error or f"{type(failure).__name__}: {failure}"[:ERROR_CHARS]
+            return "error"
+        if cancelled:
+            return "cancelled"
+        if self.error:
+            return "error"
+        return "ok" if reply.strip() else "empty"
+
+    def _cost(self) -> int:
+        """What the turn cost us: nothing on the asker's own key or a local model."""
+        billed = spending.billed_model(self.own_key, self.model) if self.model else None
+        if billed is None or self.usage is None:
+            return 0
+        return spending.cost_micro_eur(billed, self.usage)
+
     def close(self, *, cancelled: bool = False, failure: BaseException | None = None) -> dict:
         """The record, as a row."""
         reply = self._kept or "".join(self._chunks)
-        status = self.status
-        if status is None:
-            if failure is not None:
-                status = "error"
-                self.error = self.error or f"{type(failure).__name__}: {failure}"[:ERROR_CHARS]
-            elif cancelled:
-                status = "cancelled"
-            elif self.error:
-                status = "error"
-            else:
-                status = "ok" if reply.strip() else "empty"
-        billed = spending.billed_model(self.own_key, self.model) if self.model else None
+        status = self._outcome(reply, cancelled, failure)
         usage = self.usage
         return {
             "created_at": self.started_at,
@@ -243,7 +252,7 @@ class Interaction:  # pylint: disable=too-many-instance-attributes
             "tokens_in": usage.input_tokens if usage else None,
             "tokens_out": usage.output_tokens if usage else None,
             "tokens_cached": usage.cached_tokens if usage else None,
-            "cost_micro_eur": spending.cost_micro_eur(billed, usage) if billed and usage else 0,
+            "cost_micro_eur": self._cost(),
             "duration_ms": int((time.monotonic() - self._t0) * 1000),
             "status": status,
             "error": self.error,
