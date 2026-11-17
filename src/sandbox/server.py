@@ -84,6 +84,19 @@ def _kill(proc) -> None:
         pass
 
 
+async def _discard_the_rest(proc) -> None:
+    """Read what is left of a killed run's output, and throw it away.
+
+    A run that wrote past the limit stops being read with its pipe full, and
+    asyncio pauses reading it. The pipe's end then never arrives, and since
+    Python 3.12 `proc.wait()` waits for the pipes as well as the process, so it
+    waited forever (one run in six, in test_server.py). The run is dead by now,
+    so what is left is at most a pipe's worth.
+    """
+    while await proc.stdout.read(65536):
+        pass
+
+
 async def _run(code: str, values: dict, files: dict) -> dict:
     workdir = tempfile.mkdtemp(prefix="run-", dir=SCRATCH)
     try:
@@ -100,10 +113,12 @@ async def _run(code: str, values: dict, files: dict) -> dict:
             report = await asyncio.wait_for(_read_report(proc), WALL_SECONDS)
         except (TimeoutError, asyncio.TimeoutError):
             _kill(proc)
+            await _discard_the_rest(proc)
             await proc.wait()
             return {"error": f"the run was stopped at the {WALL_SECONDS:.0f} s limit"}
         finally:
             _kill(proc)
+        await _discard_the_rest(proc)
         status = await proc.wait()
     finally:
         shutil.rmtree(workdir, ignore_errors=True)
