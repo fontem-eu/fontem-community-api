@@ -174,14 +174,16 @@ class TestAnswer:
         assert (s.answer.visibility, s.answer.check_verdict) == ("private", None)
         assert s.answer.revision == 1
 
-    def test_a_fact_check_reports_its_verdicts(self):
-        claims = [{"claim": "X", "verdict": "cant_check", "summary": "no data"}]
-        s = Setup([tool_result(harness.RECORD_VERDICTS, {"claims": claims}, {"recorded": 1}),
-                   sse("chunk", {"text": "Can't check."})])
+    def test_a_fact_check_reports_its_claims_and_never_a_verdict(self):
+        # A model may add a verdict the tool does not offer; it is not kept.
+        sent = [{"claim": "X", "verdict": "not_supported", "summary": "no data"}]
+        kept = [{"claim": "X", "summary": "no data"}]
+        s = Setup([tool_result(harness.RECORD_CLAIMS, {"claims": sent}, {"recorded": 1}),
+                   sse("chunk", {"text": "Dargle does not hold this data."})])
         got = s.ask("Is this correct?", quote="X",
                     decision=RouteDecision(Route.FACT_CHECK, 0.9, "rules", "t"))
-        assert dict(got)["ask_verdicts"] == {"claims": claims}
-        assert run(s.answers.revision(s.answer.id, 1)).verdicts == claims
+        assert dict(got)["ask_verdicts"] == {"claims": kept}
+        assert run(s.answers.revision(s.answer.id, 1)).verdicts == kept
 
     def test_a_lookup_runs_no_turn(self):
         s = Setup(RESEARCH_TURN)
@@ -192,7 +194,7 @@ class TestAnswer:
         assert next(iter(s.queries.rows.values())).status == "routed"
 
     def test_a_failed_tool_records_nothing(self):
-        s = Setup([tool_result(harness.RECORD_VERDICTS, {"claims": []},
+        s = Setup([tool_result(harness.RECORD_CLAIMS, {"claims": []},
                                {"error": "claims must be a non-empty list"}),
                    tool_result(harness.ADD_CHART, {}, {"error": "the chart does not work"}),
                    sse("chunk", {"text": "An answer."})])
@@ -288,14 +290,16 @@ class TestRevise:
         s.revise(OWNER, "Compare it with 500.")
         assert run(s.answers.revision(s.answer.id, 2)).grounding["untraced"] == []
 
-    def test_a_turn_that_records_no_verdicts_does_not_lose_them(self):
+    def test_a_turn_that_records_no_claims_does_not_lose_them_but_drops_old_verdicts(self):
+        # An answer from before 2026-11-17 stored a verdict with each claim; a new
+        # version keeps the claim and what the data shows, and not the verdict.
         claim = {"claim": "c", "verdict": "supported", "summary": "s"}
         s = Setup(RESEARCH_TURN, [sse("chunk", {"text": "Shorter."})])
         s.ask(user_id="u1")
         run(s.answers.revision(s.answer.id, 1)).verdicts = [claim]
         got = dict(s.revise(OWNER, "Make it shorter."))
-        assert run(s.answers.revision(s.answer.id, 2)).verdicts == [claim]
-        assert got["ask_verdicts"]["claims"] == [claim]
+        assert run(s.answers.revision(s.answer.id, 2)).verdicts == [{"claim": "c", "summary": "s"}]
+        assert got["ask_verdicts"]["claims"] == [{"claim": "c", "summary": "s"}]
         assert s.assistant.requests[1].ask_revising
 
     def test_a_chart_redone_under_its_name_replaces_the_earlier_one(self):
@@ -655,10 +659,10 @@ class TestWhatAnAnswerKeeps:
     def test_words_before_the_answers_own_tools_are_not_the_answer_either(self):
         turn = self._turn(
             ("chunk", {"text": "Let me record that."}),
-            ("status", {"phase": "tool_use", "tool": harness.RECORD_VERDICTS}),
-            ("chunk", {"text": "**Not supported.** The top 1% holds about a quarter."}),
+            ("status", {"phase": "tool_use", "tool": harness.RECORD_CLAIMS}),
+            ("chunk", {"text": "The top 1% holds about a quarter."}),
         )
-        assert turn.answer == "**Not supported.** The top 1% holds about a quarter."
+        assert turn.answer == "The top 1% holds about a quarter."
 
     def test_a_look_up_after_the_answers_own_tools_starts_over(self):
         turn = self._turn(

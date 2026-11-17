@@ -17,7 +17,8 @@ turn (src/assistant/service.py `answer_turn`):
 Events of an answer, in order: ask_route; then, for an answered route,
 either ask_refused (the question check said no) or ask_answer (the answer's
 id and address), ask_started, the assistant's own events (status, chunk,
-thinking, tool_result, usage, error), ask_verdicts (fact checks),
+thinking, tool_result, usage, error), ask_verdicts (a fact check's claims,
+each with what the data shows; the name predates their losing verdicts),
 ask_grounding, and finally ask_done. A revision streams the same, from
 ask_answer on. The assistant's own ``done`` is dropped: the page waits for
 ask_done, and the router closes the stream with one ``done`` of its own.
@@ -183,8 +184,10 @@ class _Turn:
 
     def _recorded(self, tool: str, args: dict, parsed: dict) -> None:
         """What a successful tool call adds to the answer's record."""
-        if tool == harness.RECORD_VERDICTS:
-            self.verdicts = [c for c in args.get("claims") or [] if isinstance(c, dict)]
+        if tool == harness.RECORD_CLAIMS:
+            # Only the claim and what the data shows: a verdict a model slipped in
+            # anyway would otherwise be stored and printed (harness.CLAIM_FIELDS).
+            self.verdicts = harness.recorded_claims(args)
         elif tool == harness.LOG_GAP:
             self.gaps.append({"missing": str(args.get("missing") or ""),
                               "dataset": str(args.get("dataset") or "")})
@@ -396,8 +399,10 @@ class AskService:
         rev = await self._answers.add_revision(
             answer, body_md=body,
             charts=charts,
-            # A turn that ran out of steps before recording them doesn't lose them.
-            verdicts=turn.verdicts or current.verdicts, gaps=turn.gaps,
+            # A turn that ran out of steps before recording them doesn't lose them,
+            # and an old answer's verdict labels are not carried into the new one.
+            verdicts=turn.verdicts or harness.recorded_claims({"claims": current.verdicts}),
+            gaps=turn.gaps,
             # What the reader said is no untraced figure: "90%" in an answer about
             # a claim of 90% came from whoever asked. Nor is what the version
             # before it had already traced.
@@ -415,7 +420,8 @@ class AskService:
 
     @staticmethod
     def _closing(answer: AnswerModel, turn: _Turn, rev: AnswerRevisionModel | None) -> list[str]:
-        verdicts = rev.verdicts if rev is not None else turn.verdicts
+        verdicts = harness.recorded_claims(
+            {"claims": rev.verdicts if rev is not None else turn.verdicts})
         events = [sse("ask_verdicts", {"claims": verdicts})] if verdicts else []
         if rev is not None:
             events.append(sse("ask_grounding", rev.grounding))
