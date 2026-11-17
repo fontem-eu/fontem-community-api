@@ -12,6 +12,7 @@ import os
 from unittest.mock import patch
 
 from src.api.di import AssistantProvider
+from src.assistant import local_models
 from src.assistant.tool_runtime import resolve_route
 
 
@@ -40,24 +41,26 @@ def test_local_model_reaches_the_client():
     assert client._local_model == "qwen3-8b"
 
 
-def test_a_keyless_turn_routes_local_not_to_the_platform_key():
+def test_a_keyless_turn_never_spends_the_platform_mistral_key():
     # The actual regression, end to end through construction: a platform
-    # Mistral key is present, the user has none, and the turn must still
-    # go to the local server rather than spending the platform key.
+    # Mistral key is present, the user has none, and the turn must not spend
+    # it. It used to go to the local server; since 2026-11-17 the built-in is
+    # DeepSeek on Nebius, on the Nebius key and nothing else.
     env = {
         "LLM_PROVIDER": "mistral",
         "MISTRAL_API_KEY": "sk-platform",
         "LOCAL_LLM_URL": "http://llama-server:8080",
+        "NEBIUS_API_KEY": "nebius-platform",
     }
     with patch.dict(os.environ, env, clear=False):
         client = _build()
-    route, err = resolve_route(
-        {}, local_url=client._local_url, local_model_id=None,
-        default_model="unused",
-    )
+        route, err = resolve_route(
+            {}, local_url=client._local_url, local_model_id=None,
+            default_model="unused",
+        )
     assert err == ""
-    assert route.base_url.startswith("http://llama-server:8080")
-    assert route.api_key == ""
+    assert route.base_url == local_models.NEBIUS_BASE_URL
+    assert route.api_key == "nebius-platform"
 
 
 def test_without_a_local_url_a_keyless_turn_fails_loudly():

@@ -75,9 +75,11 @@ def ask_model_for(preference: str | None, *, anonymous: bool) -> str:
     names = ("ASK_ANON_MODEL_ID", "ASK_MODEL_ID") if anonymous else ("ASK_MODEL_ID",)
     wanted = next((os.environ[n] for n in names if os.environ.get(n)), DEFAULT_ASK_MODEL)
     if wanted == mock and not mock_llm.enabled():
-        # Configured for the scripted model where it is not mounted: fail
-        # closed, to the cheapest local model, never to a paid one.
-        return local_models.anonymous_model_id()
+        # Configured for the scripted model where it is not mounted. There is no
+        # free model to fall back to since the local one left (2026-11-17), so
+        # this is the default; what a visitor's answers cost stays bounded by
+        # their allowance, and a person's by their daily cap.
+        return DEFAULT_ASK_MODEL
     return wanted
 
 

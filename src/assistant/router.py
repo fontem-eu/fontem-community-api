@@ -11,7 +11,6 @@ No business logic lives here.
 
 from collections.abc import AsyncGenerator
 from datetime import datetime
-import os
 from typing import Annotated
 from uuid import uuid4
 
@@ -28,7 +27,9 @@ from src.services.exceptions import NotFound
 from src.assistant.credential_repository import CredentialRepository, McpTokenRepository
 from src.assistant import local_models
 from src.assistant.model_prefs import ModelPreferenceRepository
-from src.assistant.spending import DailySpend, spend_cap_refusal
+from src.assistant.spending import (
+    DailySpend, VisitorSpend, spend_cap_refusal, visitor_cap_refusal,
+)
 from src.assistant.credentials import (
     SUPPORTED_PROVIDERS,
     CredentialEncryptionUnavailable,
@@ -265,7 +266,9 @@ class ModelChoiceResponse(BaseModel):
         },
         422: {"description": "The prompt exceeds the anonymous character cap."},
         429: {"description": ("The anonymous per-IP allowance for this window is "
-                              "spent, or the user's daily spending cap is reached.")},
+                              "spent, today's cap on all signed-out turns is "
+                              "reached (reason visitor_cap), or the user's daily "
+                              "spending cap is (reason spend_cap).")},
     },
 )
 @inject
@@ -282,12 +285,14 @@ async def chat_stream(
     model_prefs: FromDishka[ModelPreferenceRepository],
     achievements: FromDishka[AchievementService],
     spend: FromDishka[DailySpend],
+    visitors: FromDishka[VisitorSpend],
     user: Annotated[User | None, Depends(get_optional_user)],
 ):
     """Stream an assistant reply via SSE.
 
-    Open to signed-out visitors, who get a reduced assistant: the smallest
-    model, `navigate` as its only tool, and nothing persisted. The service
+    Open to signed-out visitors, who get a reduced assistant: `navigate` as its
+    only tool, nothing persisted, and a daily cap on what all of their turns
+    together may cost. The service
     decides all of that from ``user_id is None`` — the shape of a reduced
     turn is a property of the turn, not of this transport. What belongs here
     is only what the request itself knows: whether there is a user at all,
@@ -318,6 +323,11 @@ async def chat_stream(
                     "to continue, or try again later."
                 ),
             )
+        # After the per-address limit, so a flood from one address is turned
+        # away there without a database read.
+        reset_at = await visitors.refusal_for(local_models.anonymous_model_id())
+        if reset_at is not None:
+            raise visitor_cap_refusal(reset_at)
         req = ChatRequest(
             user_id=None,
             conversation_key=body.conversation_key,
@@ -878,14 +888,15 @@ async def list_credentials(
     """Which providers the caller has configured. Never the keys."""
     return {
         "supported": list(SUPPORTED_PROVIDERS),
-        # What the user gets with no key of their own. Reported by the
-        # server rather than hardcoded in the frontend so swapping the
-        # hosted weights does not need a web release. Null when no local
-        # server is configured, which is the frontend's signal to go back
-        # to saying a key is required.
+        # What the user gets with no key of their own, by its label. Reported
+        # by the server rather than hardcoded in the frontend so changing the
+        # model does not need a web release. Null when this deployment offers
+        # no built-in model (no provider key), which is the frontend's signal
+        # to go back to saying a key is required. It named LOCAL_LLM_MODEL
+        # until the local model left the assistant (2026-11-17).
         "builtin": (
-            {"model": os.environ.get("LOCAL_LLM_MODEL", "qwen3-1.7b")}
-            if os.environ.get("LOCAL_LLM_URL")
+            {"model": local_models.resolve(local_models.default_for_people()).label}
+            if local_models.offered()
             else None
         ),
         "credentials": [c.as_dict() for c in await repo.list_for_user(user.id)],

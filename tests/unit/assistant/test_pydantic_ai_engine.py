@@ -13,7 +13,7 @@ import pathlib
 
 import pytest
 
-from src.assistant import generated_tools, local_models, tool_budget
+from src.assistant import generated_tools, tool_budget
 from src.assistant import pydantic_ai_client as pai
 from src.assistant.engine_tools import turn_tool_specs
 from src.assistant.tool_runtime import _turn_tools, resolve_route
@@ -44,7 +44,7 @@ def test_the_three_engines_offer_an_identical_tool_surface():
         assert shared == native, f"surface drifted at has_editor={has_editor}"
 
 
-def test_the_model_id_is_resolved_to_the_served_name():
+def test_the_model_id_is_resolved_to_the_served_name(small_local_model):
     """The bug that took production down when LangGraph was switched on.
 
     The prod agent runs in router mode and serves "qwen3-4b-q4_k_m";
@@ -55,13 +55,12 @@ def test_the_model_id_is_resolved_to_the_served_name():
     source: the resolution moved there when the hand-written loop was
     decommissioned, and both executors now get it from the same place.
     """
-    assert local_models.resolve("qwen3-1.7b").served_name == "qwen3-1.7b-q4_k_m"
     route, err = resolve_route(
-        {}, local_url="http://llm", local_model_id="qwen3-1.7b",
+        {}, local_url="http://llm", local_model_id=small_local_model.id,
         default_model="unused",
     )
     assert err == ""
-    assert route.model == "qwen3-1.7b-q4_k_m", (
+    assert route.model == small_local_model.served_name, (
         "the served name must reach the server, not the id we store"
     )
     # And this executor must take the model from the route, not re-derive it.
@@ -84,16 +83,17 @@ async def test_missing_message_fails_like_the_other_engines():
 
 
 @pytest.mark.asyncio
-async def test_absent_local_url_is_reported_and_the_stream_still_ends():
+async def test_an_unconfigured_model_is_reported_and_the_stream_still_ends(monkeypatch):
+    monkeypatch.delenv("NEBIUS_API_KEY", raising=False)
     client = pai.PydanticAIProxyClient(local_url="")
     body = "".join([e async for e in client.stream({"message": "hi"})])
     assert "event: error" in body
-    assert "LOCAL_LLM_URL" in body
+    assert "not configured" in body
     assert body.rstrip().endswith("event: done\ndata: {}")
 
 
 @pytest.mark.asyncio
-async def test_a_missing_dependency_degrades_to_an_error_event(monkeypatch):
+async def test_a_missing_dependency_degrades_to_an_error_event(monkeypatch, platform_key):  # pylint: disable=unused-argument
     def boom():
         raise pai.PydanticAIUnavailable("No module named 'pydantic_ai'")
     monkeypatch.setattr(pai, "_import_pydantic_ai", boom)
@@ -280,7 +280,7 @@ def _fake_pydantic_ai(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_a_summarisation_call_reaches_the_model_with_no_tools(monkeypatch):
+async def test_a_summarisation_call_reaches_the_model_with_no_tools(monkeypatch, platform_key):  # pylint: disable=unused-argument
     """The conversation summary is a completion, not an agent turn.
 
     Offered the tool surface, the 1.7B answered "summarise this" with a
@@ -301,7 +301,7 @@ async def test_a_summarisation_call_reaches_the_model_with_no_tools(monkeypatch)
 
 
 @pytest.mark.asyncio
-async def test_an_ordinary_turn_still_gets_its_tools(monkeypatch):
+async def test_an_ordinary_turn_still_gets_its_tools(monkeypatch, platform_key):  # pylint: disable=unused-argument
     _fake_pydantic_ai(monkeypatch)
     client = pai.PydanticAIProxyClient(local_url="http://llm")
 

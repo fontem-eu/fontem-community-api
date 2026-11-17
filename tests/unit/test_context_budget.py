@@ -119,7 +119,7 @@ def test_it_reports_what_was_left_for_logging():
 
 # --- what the service actually does with it ---------------------------------
 
-def test_the_service_sizes_the_window_from_the_chosen_model():
+def test_the_service_sizes_the_window_from_the_chosen_model(small_local_model):
     """The wiring, not just the arithmetic.
 
     `_limits_for` is what turns a picker choice into a window. Before it, the
@@ -136,7 +136,7 @@ def test_the_service_sizes_the_window_from_the_chosen_model():
         context_char_budget=8_000,
         fixed_prefix_chars=PREFIX, reply_tokens=REPLY,
     )
-    small = service._limits_for("qwen3-1.7b")     # 32,768 context
+    small = service._limits_for(small_local_model.id)   # 32,768 context
     large = service._limits_for("minimax-m3")     # 1,048,576 context
     assert large.max_chars > small.max_chars * 10
     assert small.max_chars >= FLOOR_HISTORY

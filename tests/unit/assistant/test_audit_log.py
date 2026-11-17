@@ -27,7 +27,6 @@ def sse(event: str, data: dict) -> str:
 
 
 PRICED = local_models.resolve(local_models.HOSTED_DEFAULT_ID)
-FREE = local_models.resolve(local_models.anonymous_model_id())
 
 
 async def drain(gen) -> list[str]:
@@ -78,10 +77,13 @@ def test_a_chat_turn_is_kept_with_its_text_tools_and_cost():
     assert row["duration_ms"] >= 0 and row["finished_at"] >= row["created_at"]
 
 
-def test_nothing_is_charged_on_the_askers_own_key_or_a_local_model():
+def test_nothing_is_charged_on_the_askers_own_key_or_a_free_model(monkeypatch):
+    # The scripted e2e model is the free one left since the local model was
+    # retired (2026-11-17); visitors are answered by DeepSeek, which is priced.
+    monkeypatch.setenv("ASSIST_MOCK_MODEL", "true")
     usage = sse("usage", {"input_tokens": 1000, "output_tokens": 200})
     for turn in (Interaction("chat", "u1", "q", model=PRICED.id, own_key=True),
-                 Interaction("chat", None, "q", model=FREE.id)):
+                 Interaction("chat", None, "q", model="mock-e2e")):
         turn.observe(usage)
         assert turn.close()["cost_micro_eur"] == 0
 

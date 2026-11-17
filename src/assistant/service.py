@@ -247,9 +247,13 @@ class AssistantService:
         #: audit_log.AuditLog (or None): the administrators' record of every
         #: turn, signed in or not. None in tests that are not about it.
         audit=None,
+        #: VisitorSpend (or None): what every signed-out visitor's turns cost
+        #: us, together, against one daily cap.
+        visitor_spend=None,
     ) -> None:
         self._spend = spend
         self._audit = audit
+        self._visitor_spend = visitor_spend
         self._repo = repo
         self._proxy = proxy_client
         self._base_prompt = base_system_prompt
@@ -646,10 +650,12 @@ class AssistantService:
         * `anonymous` in the payload, which collapses the tool surface to
           `navigate` alone in whichever engine is driving, and is checked
           again when a call is dispatched.
-        * the smallest model we offer, whatever the caller asked for. There
-          is no credential path either: an unauthenticated request must not
-          be able to name the model that answers it, or the cheap tier is a
-          suggestion.
+        * the model the deployment names for visitors (`anonymous_model_id`),
+          whatever the caller asked for. There is no credential path either:
+          an unauthenticated request must not be able to name the model that
+          answers it. Since 2026-11-17 that is the hosted model, billed per
+          turn, so what each turn cost is charged to the visitors' daily cap
+          (the router refuses the turn once it is spent).
         * no writes. No conversation is kept, so there is none to resume —
           each turn stands alone, and what the visitor sees of their own
           history lives in the browser for as long as the tab does. The one
@@ -661,6 +667,7 @@ class AssistantService:
         an anonymous turn cannot be mistaken for an agent acting on some
         user's behalf.
         """
+        model_id = local_models.anonymous_model_id()
         budgeted_context = budget_context_block(
             req.context_block, char_budget=self._context_budget
         )
@@ -684,24 +691,28 @@ class AssistantService:
             # Nothing to propose into, and no account to propose for.
             "has_editor": False,
             "anonymous": True,
-            # Not the constant directly: the accessor refuses to hand an
-            # anonymous turn a model the platform pays for.
-            "local_model_id": local_models.anonymous_model_id(),
+            "local_model_id": model_id,
         }
         # Say OUT LOUD that this is the reduced assistant, first, before any
         # content. The signed-out tier is a deliberate product decision; the
         # silence about it was not: a visitor whose session had expired got
-        # the smallest model with navigate as its only tool and no memory,
-        # while the panel looked exactly like the full assistant — the turn
-        # "worked", investigated nothing, and could not understand
-        # "continue". The client renders this into a visible notice.
+        # navigate as the only tool and no memory, while the panel looked
+        # exactly like the full assistant — the turn "worked", investigated
+        # nothing, and could not understand "continue". The client renders
+        # this into a visible notice.
         yield _sse_event("meta", {
             "anonymous": True,
-            "model": local_models.anonymous_model_id(),
-            "detail": ("Signed-out assistant: smallest model, navigation "
-                       "only, no conversation memory."),
+            "model": model_id,
+            "detail": ("Signed-out assistant: it can answer questions about "
+                       "Dargle and open pages, with no conversation memory. "
+                       "Searching the data needs an account."),
         })
         async for line in self._proxy.stream(payload):
+            if self._visitor_spend is not None:
+                parsed = _parse_sse_line(line)
+                usage = parse_sse_usage(*parsed) if parsed else None
+                if usage is not None:
+                    await self._visitor_spend.charge_for(model_id, usage)
             yield line
 
     async def _charged(self, payload: dict, req: ChatRequest) -> AsyncIterator[str]:

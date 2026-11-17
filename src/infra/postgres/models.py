@@ -1682,6 +1682,16 @@ class AssistDailySpendModel(Base):
     micro_eur: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
 
 
+class AssistVisitorSpendModel(Base):
+    """What every signed-out visitor's chat turns cost us on one UTC day, together
+    (src/assistant/spending.py VisitorSpend)."""
+
+    __tablename__ = "assist_visitor_spend"
+
+    day: Mapped[date] = mapped_column(Date, primary_key=True)
+    micro_eur: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+
+
 class AskAllowanceSpendModel(Base):
     """One question or new version a visitor spent (src/ask/allowance.py)."""
 

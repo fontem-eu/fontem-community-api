@@ -444,7 +444,7 @@ async def _drain(stream):
     return [ev async for ev in stream]
 
 
-def test_the_pydantic_engine_offers_the_verb_to_the_open_query(monkeypatch):
+def test_the_pydantic_engine_offers_the_verb_to_the_open_query(monkeypatch, platform_key):  # pylint: disable=unused-argument
     engine, built = _pydantic_engine(monkeypatch)
     _run(_drain(engine.stream(PAYLOAD)))
     tool = next(t for t in built[0].tools if t.name == PROPOSE)
@@ -454,7 +454,7 @@ def test_the_pydantic_engine_offers_the_verb_to_the_open_query(monkeypatch):
     assert "'q-1'" in out["error"]
 
 
-def test_the_pydantic_engine_withholds_the_verb_without_an_open_query(monkeypatch):
+def test_the_pydantic_engine_withholds_the_verb_without_an_open_query(monkeypatch, platform_key):  # pylint: disable=unused-argument
     engine, built = _pydantic_engine(monkeypatch)
     _run(_drain(engine.stream({k: v for k, v in PAYLOAD.items()
                                if k != "studio_editor"})))
@@ -494,7 +494,7 @@ def _langgraph_engine(monkeypatch):
                                    local_url="http://llm"), built
 
 
-def test_the_langgraph_engine_offers_the_verb_to_the_open_query(monkeypatch):
+def test_the_langgraph_engine_offers_the_verb_to_the_open_query(monkeypatch, platform_key):  # pylint: disable=unused-argument
     engine, built = _langgraph_engine(monkeypatch)
     _run(_drain(engine.stream(PAYLOAD)))
     tool = next(t for t in built[0].tools if t.name == PROPOSE)
@@ -502,7 +502,7 @@ def test_the_langgraph_engine_offers_the_verb_to_the_open_query(monkeypatch):
     assert "'q-1'" in out["error"]
 
 
-def test_the_langgraph_engine_withholds_the_verb_without_an_open_query(monkeypatch):
+def test_the_langgraph_engine_withholds_the_verb_without_an_open_query(monkeypatch, platform_key):  # pylint: disable=unused-argument
     engine, built = _langgraph_engine(monkeypatch)
     _run(_drain(engine.stream({k: v for k, v in PAYLOAD.items()
                                if k != "studio_editor"})))

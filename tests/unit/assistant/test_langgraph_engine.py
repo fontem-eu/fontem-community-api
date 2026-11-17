@@ -17,7 +17,7 @@ import pytest
 from src.assistant import generated_tools
 from src.assistant import langgraph_client as lg
 from src.assistant.engine_tools import turn_tool_specs
-from src.assistant import local_models, tool_budget
+from src.assistant import tool_budget
 from src.assistant import navigation
 from src.assistant.tool_runtime import _turn_tools, resolve_route
 
@@ -94,19 +94,20 @@ async def test_missing_message_fails_the_same_way_as_the_native_engine():
 
 
 @pytest.mark.asyncio
-async def test_absent_local_url_is_reported_not_crashed():
+async def test_an_unconfigured_model_is_reported_not_crashed(monkeypatch):
     """Fails the turn legibly rather than raising into the SSE stream."""
+    monkeypatch.delenv("NEBIUS_API_KEY", raising=False)
     client = lg.LangGraphProxyClient(local_url="")
     events = [e async for e in client.stream({"message": "hi"})]
     body = "".join(events)
     assert "event: error" in body
-    assert "LOCAL_LLM_URL" in body
+    assert "not configured" in body
     assert body.rstrip().endswith("event: done\ndata: {}"), \
         "the stream must terminate even when the turn fails"
 
 
 @pytest.mark.asyncio
-async def test_a_missing_dependency_degrades_to_an_error_event(monkeypatch):
+async def test_a_missing_dependency_degrades_to_an_error_event(monkeypatch, platform_key):  # pylint: disable=unused-argument
     """An uninstalled extra must not take the service down.
 
     The import is deferred precisely so this surfaces on the turn that
@@ -159,7 +160,7 @@ async def test_a_byok_turn_is_served_here_not_handed_to_a_loop_that_is_gone():
     assert not hasattr(client, "_native")
 
 
-def test_the_model_id_is_resolved_to_the_name_the_server_serves():
+def test_the_model_id_is_resolved_to_the_name_the_server_serves(small_local_model):
     """A router serves "qwen3-4b-q4_k_m", not "qwen3-4b".
 
     Passing the id straight through is a 400 from llama-server, and it took
@@ -169,13 +170,12 @@ def test_the_model_id_is_resolved_to_the_name_the_server_serves():
     source: the resolution moved there when the hand-written loop was
     decommissioned, and both executors now get it from the same place.
     """
-    assert local_models.resolve("qwen3-1.7b").served_name == "qwen3-1.7b-q4_k_m"
     route, err = resolve_route(
-        {}, local_url="http://llm", local_model_id="qwen3-1.7b",
+        {}, local_url="http://llm", local_model_id=small_local_model.id,
         default_model="unused",
     )
     assert err == ""
-    assert route.model == "qwen3-1.7b-q4_k_m", (
+    assert route.model == small_local_model.served_name, (
         "the served name must reach the server, not the id we store"
     )
     # and the executor must take the model from the route, not re-derive it
@@ -224,7 +224,7 @@ def _fake_langgraph(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_a_summarisation_call_reaches_the_model_with_no_tools(monkeypatch):
+async def test_a_summarisation_call_reaches_the_model_with_no_tools(monkeypatch, platform_key):  # pylint: disable=unused-argument
     """Same rule as the pydantic-ai executor, asserted here because a test of
     a shared helper passes while every caller ignores it."""
     built, fetched = _fake_langgraph(monkeypatch)
@@ -240,7 +240,7 @@ async def test_a_summarisation_call_reaches_the_model_with_no_tools(monkeypatch)
 
 
 @pytest.mark.asyncio
-async def test_an_ordinary_turn_still_gets_its_tools(monkeypatch):
+async def test_an_ordinary_turn_still_gets_its_tools(monkeypatch, platform_key):  # pylint: disable=unused-argument
     built, _ = _fake_langgraph(monkeypatch)
     client = lg.LangGraphProxyClient(local_url="http://llm")
 

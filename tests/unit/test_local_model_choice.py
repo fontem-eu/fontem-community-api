@@ -21,7 +21,8 @@ from src.assistant.local_models import (
 )
 
 
-def test_the_default_is_one_of_the_offered_models():
+def test_the_default_is_one_of_the_offered_models(monkeypatch):
+    monkeypatch.setenv("NEBIUS_API_KEY", "x")
     assert is_known(DEFAULT_MODEL_ID)
 
 
@@ -61,16 +62,16 @@ def test_only_models_that_can_use_tools_are_offered():
 
 
 def test_a_known_id_resolves_to_its_served_name():
-    assert resolve("qwen3-1.7b").served_name == "qwen3-1.7b-q4_k_m"
+    assert resolve("deepseek-v4.1-flash").served_name == "deepseek-ai/DeepSeek-V4.1-Flash-1017"
     assert resolve("minimax-m3").served_name == "MiniMaxAI/MiniMax-M3"
 
 
-def test_the_only_local_model_on_offer_is_the_1_7b():
-    """The 4B and 8B were taken off the menu on 2026-10-14: they share one
-    integrated GPU with discussion moderation. An id we don't know resolves to
-    the same model a visitor gets, which costs nothing and is always there."""
-    assert [m.id for m in LOCAL_MODELS if not m.hosted] == ["qwen3-1.7b"]
-    assert DEFAULT_MODEL_ID == "qwen3-1.7b"
+def test_no_local_model_is_offered():
+    """The 4B and 8B left on 2026-10-14 (they share one integrated GPU with
+    discussion moderation), the 1.7B on 2026-11-17 (the owner: too bad to put in
+    front of anyone). An id we don't know resolves to DeepSeek, like everyone."""
+    assert [m.id for m in LOCAL_MODELS if not m.hosted] == []
+    assert DEFAULT_MODEL_ID == local_models.HOSTED_DEFAULT_ID == "deepseek-v4.1-flash"
 
 
 def test_an_unknown_id_falls_back_to_the_default():
@@ -81,7 +82,7 @@ def test_an_unknown_id_falls_back_to_the_default():
 
 
 def test_resolution_is_case_and_space_insensitive():
-    assert resolve("  QWEN3-1.7B ").id == "qwen3-1.7b"
+    assert resolve("  DEEPSEEK-V4.1-Flash ").id == "deepseek-v4.1-flash"
 
 
 def test_a_path_traversal_id_cannot_reach_the_server():
@@ -102,7 +103,7 @@ def test_the_offered_list_carries_a_speed_so_faster_is_a_number():
 
 
 def test_the_list_is_ordered_fastest_first():
-    """Fastest-first within each class, local models before hosted ones.
+    """Fastest-first within each class, local models (none today) before hosted.
 
     They are not one list ranked by speed: a local rate is measured on our
     hardware, a hosted rate is the provider's under load we do not control and
@@ -139,7 +140,7 @@ def test_the_offered_list_says_nothing_about_whether_it_applies():
 def test_a_model_only_the_service_chooses_is_not_in_the_panels_list(monkeypatch):
     monkeypatch.setenv("NEBIUS_API_KEY", "x")
     offered = {m.id for m in local_models.offered()}
-    assert offered == {"qwen3-1.7b", "deepseek-v4.1-flash"}
+    assert offered == {"deepseek-v4.1-flash"}
 
 
 class _Session:
@@ -169,25 +170,52 @@ class TestWhatASignedInUserGets:
         """Two accounts on prod had MiniMax saved."""
         assert _preference("minimax-m3") == "deepseek-v4.1-flash"
 
-    def test_a_saved_choice_of_the_local_model_stays(self):
-        assert _preference("qwen3-1.7b") == "qwen3-1.7b"
+    def test_a_saved_choice_of_the_retired_local_model_moves_to_deepseek(self):
+        """Every account that picked the 1.7B before 2026-11-17."""
+        assert _preference("qwen3-1.7b") == "deepseek-v4.1-flash"
 
-    def test_a_deployment_can_name_another_default(self, monkeypatch):
-        """Testing and staging: the e2e accounts must not spend money by default."""
+    def test_a_deployment_can_name_the_scripted_model(self, monkeypatch):
+        """Testing, staging and dast: the e2e accounts must not spend money."""
+        monkeypatch.setenv("ASSIST_MOCK_MODEL", "true")
+        monkeypatch.setenv(local_models.DEFAULT_ENV, "mock-e2e")
+        assert _preference() == "mock-e2e"
+        assert _preference("minimax-m3") == "mock-e2e"
+
+    def test_a_setting_naming_something_not_on_offer_is_deepseek(self, monkeypatch):
         monkeypatch.setenv(local_models.DEFAULT_ENV, "qwen3-1.7b")
-        assert _preference() == "qwen3-1.7b"
-        assert _preference("minimax-m3") == "qwen3-1.7b"
+        assert _preference() == "deepseek-v4.1-flash"
 
-    def test_a_setting_naming_something_not_on_offer_is_the_local_model(self, monkeypatch):
-        monkeypatch.setenv(local_models.DEFAULT_ENV, "minimax-m3")
-        assert _preference() == "qwen3-1.7b"
-
-    def test_with_no_key_the_local_model(self, monkeypatch):
+    def test_with_no_key_still_deepseek(self, monkeypatch):
+        # Nothing to fall back to: the turn fails saying the model is not
+        # configured here (test_turn_routing), rather than quietly using another.
         monkeypatch.delenv("NEBIUS_API_KEY")
-        assert _preference() == "qwen3-1.7b"
+        assert _preference() == "deepseek-v4.1-flash"
 
-    def test_a_visitors_assistant_stays_local(self):
-        assert local_models.anonymous_model_id() == "qwen3-1.7b"
+
+class TestWhatAVisitorGets:
+    @pytest.fixture(autouse=True)
+    def _a_deployment_with_a_key(self, monkeypatch):
+        monkeypatch.setenv("NEBIUS_API_KEY", "x")
+        monkeypatch.delenv(local_models.ANON_ENV, raising=False)
+        monkeypatch.delenv("ASSIST_MOCK_MODEL", raising=False)
+
+    def test_deepseek_like_everyone(self):
+        assert local_models.anonymous_model_id() == "deepseek-v4.1-flash"
+
+    def test_a_deployment_can_name_the_scripted_model(self, monkeypatch):
+        monkeypatch.setenv("ASSIST_MOCK_MODEL", "true")
+        monkeypatch.setenv(local_models.ANON_ENV, "mock-e2e")
+        assert local_models.anonymous_model_id() == "mock-e2e"
+
+    def test_the_scripted_model_where_it_does_not_exist_is_deepseek(self, monkeypatch):
+        monkeypatch.setenv(local_models.ANON_ENV, "mock-e2e")
+        assert local_models.anonymous_model_id() == "deepseek-v4.1-flash"
+
+    @pytest.mark.parametrize("named", ["kimi-k3", "qwen3-1.7b", "../../etc/passwd"])
+    def test_nothing_off_the_list_can_be_named(self, monkeypatch, named):
+        # Kimi K3 is ten times the price the visitors' cap was sized for.
+        monkeypatch.setenv(local_models.ANON_ENV, named)
+        assert local_models.anonymous_model_id() == "deepseek-v4.1-flash"
 
 
 def test_the_service_can_still_use_it():

@@ -51,8 +51,9 @@ def test_full_surface_is_unchanged_by_default():
         turn_tool_specs([], False, ROUTES, compact=True))
 
 
-def test_the_boundary_is_the_schema_tier():
-    assert compact_for({"local_model_id": "qwen3-1.7b"}) is True
+def test_the_boundary_is_the_schema_tier(small_local_model):
+    assert compact_for({"local_model_id": small_local_model.id}) is True
+    assert compact_for({"local_model_id": "deepseek-v4.1-flash"}) is False
     assert compact_for({"local_model_id": "gpt-oss-120b"}) is False
     assert compact_for({"local_model_id": "minimax-m3"}) is False
 
@@ -66,22 +67,22 @@ def test_the_mock_model_gets_the_full_surface_where_it_exists(monkeypatch):
     assert compact_for({"local_model_id": "mock-e2e"}) is False
     monkeypatch.delenv("ASSIST_MOCK_MODEL")
     # Outside an e2e environment the id is just a stale preference row and
-    # falls back with the default model's tier.
-    assert compact_for({"local_model_id": "mock-e2e"}) is True
+    # falls back with the default model's tier: DeepSeek's, the full one.
+    assert compact_for({"local_model_id": "mock-e2e"}) is False
 
 
-def test_a_byok_credential_always_gets_the_full_surface():
-    payload = {"local_model_id": "qwen3-1.7b",
+def test_a_byok_credential_always_gets_the_full_surface(small_local_model):
+    payload = {"local_model_id": small_local_model.id,
                "credential": {"provider": "mistral", "api_key": "k"}}
     assert compact_for(payload) is False
 
 
-def test_the_two_tiers_share_one_boundary():
+def test_the_two_tiers_share_one_boundary(small_local_model):
     # If the schema threshold ever moves, the surface moves with it —
     # deliberately one decision, not two that can drift.
     assert engine_tools.compact_for(
-        {"local_model_id": "qwen3-1.7b"}) == (
-        32_768 < schema_context.SCHEMA_MIN_CONTEXT_TOKENS)
+        {"local_model_id": small_local_model.id}) == (
+        small_local_model.context_tokens < schema_context.SCHEMA_MIN_CONTEXT_TOKENS)
 
 
 def _calculate(specs):

@@ -369,3 +369,33 @@ async def seed_user(user_repo: InMemoryUserRepository, user_id: str,
     if roles:
         await user_repo.set_roles(derived, roles)
     return user
+
+
+# ── Assistant models ─────────────────────────────────────────────────────────
+#
+# Since 2026-11-17 the assistant offers one model, DeepSeek V4.1 Flash on Nebius,
+# and no local one. Code that still serves a model by its context size (the
+# compact tool surface, the schema tier, the history window) or by its provider
+# (llama-server with no key) is exercised through a test-only local entry, not
+# through a model the product no longer has.
+
+#: A small model on the cluster-local server, as the 1.7B was.
+SMALL_LOCAL_MODEL_ID = "test-local-small"
+
+
+@pytest.fixture(name="small_local_model")
+def _small_local_model(monkeypatch):
+    from src.assistant import local_models  # pylint: disable=import-outside-toplevel
+    model = local_models.LocalModel(
+        id=SMALL_LOCAL_MODEL_ID, label="Test Local Small",
+        served_name="test-local-small-q4_k_m", tokens_per_second=28,
+        context_tokens=32768)
+    monkeypatch.setitem(local_models._BY_ID, model.id, model)  # pylint: disable=protected-access
+    return model
+
+
+@pytest.fixture(name="platform_key")
+def _platform_key(monkeypatch):
+    """The platform's Nebius key, so the built-in model has somewhere to go."""
+    monkeypatch.setenv("NEBIUS_API_KEY", "platform-key")
+    return "platform-key"
