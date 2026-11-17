@@ -242,18 +242,16 @@ class AssistantService:
         #: that fits the conversation and leaves nothing to answer with fails
         #: the same way an overflow does, one step later.
         reply_tokens: int = 4_000,
-        #: DailySpend (or None): counts what a signed-in user's turns cost us.
+        #: spending.Spending (or None): counts what turns cost us, a signed-in
+        #: user's against their cap and every visitor's together against theirs.
         spend=None,
         #: audit_log.AuditLog (or None): the administrators' record of every
         #: turn, signed in or not. None in tests that are not about it.
         audit=None,
-        #: VisitorSpend (or None): what every signed-out visitor's turns cost
-        #: us, together, against one daily cap.
-        visitor_spend=None,
     ) -> None:
-        self._spend = spend
+        self._spend = spend.people if spend else None
         self._audit = audit
-        self._visitor_spend = visitor_spend
+        self._visitor_spend = spend.visitors if spend else None
         self._repo = repo
         self._proxy = proxy_client
         self._base_prompt = base_system_prompt

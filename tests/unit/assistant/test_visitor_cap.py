@@ -87,7 +87,7 @@ class TestVisitorsDailyCap:
         service = AssistantService(
             repo=InMemoryAssistRepository(), proxy_client=_Usage(),
             base_system_prompt="t", turn_limits=TurnLimits(), context_char_budget=8000,
-            visitor_spend=spending.VisitorSpend(repo, cap=10**9))
+            spend=spending.Spending(visitors=spending.VisitorSpend(repo, cap=10**9)))
         req = ChatRequest(user_id=None, conversation_key="k", message="hi", context_block="")
 
         async def drain():

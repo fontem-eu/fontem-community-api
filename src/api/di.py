@@ -36,7 +36,7 @@ from src.ask.repository import AskRepository
 from src.ask.allowance import Allowance, AllowanceRepository
 from src.assistant.audit_log import AuditLog
 from src.assistant.spending import (
-    DailySpend, SpendRepository, VisitorSpend, VisitorSpendRepository,
+    DailySpend, Spending, SpendRepository, VisitorSpend, VisitorSpendRepository,
 )
 from src.ask.answers import AnswerRepository
 from src.ask.question_check import QuestionCheck
@@ -879,9 +879,8 @@ class AssistantProvider(Provider):
     ) -> AssistantService:
         return AssistantService(
             repo=repo,
-            spend=spend,
+            spend=Spending(people=spend, visitors=visitors),
             audit=audit,
-            visitor_spend=visitors,
             proxy_client=proxy,
             # The Studio tools run server-side as the asking user. The
             # service enforces access per call, so the agent inherits

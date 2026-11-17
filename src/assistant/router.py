@@ -250,6 +250,34 @@ class ModelChoiceResponse(BaseModel):
 # (not a Pydantic type) and crash /openapi.json with a 500.
 # ``response_class=`` tells FastAPI this is a streaming endpoint
 # without involving schema generation.
+async def _admit_visitor(request: Request, message: str, visitors: VisitorSpend) -> None:
+    """Refuse a signed-out turn before it starts, cheapest check first: the
+    length (an over-long message costs nothing), the address's own limit (per
+    IP, visitors only: signed-in callers must not share the internet's bucket),
+    then the visitors' daily cap, so a flood is turned away without a read."""
+    if len(message) > ANONYMOUS_MAX_PROMPT_CHARS:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"Message too long for a signed-out visitor "
+                f"({len(message)} characters; the limit is "
+                f"{ANONYMOUS_MAX_PROMPT_CHARS}). Sign in to ask longer "
+                f"questions."
+            ),
+        )
+    if not anonymous_assist_allowed(request):
+        raise HTTPException(
+            status_code=429,
+            detail=(
+                "Too many assistant requests from this address. Sign in "
+                "to continue, or try again later."
+            ),
+        )
+    reset_at = await visitors.refusal_for(local_models.anonymous_model_id())
+    if reset_at is not None:
+        raise visitor_cap_refusal(reset_at)
+
+
 @router.post(
     "/chat/stream",
     response_class=StreamingResponse,
@@ -299,35 +327,7 @@ async def chat_stream(
     and which address is asking.
     """
     if user is None:
-        # Checked before the rate limit, so an over-long message costs the
-        # caller nothing: being told the rule and being charged for breaking
-        # it at the same time is a bad way to meet a limit.
-        if len(body.message) > ANONYMOUS_MAX_PROMPT_CHARS:
-            raise HTTPException(
-                status_code=422,
-                detail=(
-                    f"Message too long for a signed-out visitor "
-                    f"({len(body.message)} characters; the limit is "
-                    f"{ANONYMOUS_MAX_PROMPT_CHARS}). Sign in to ask longer "
-                    f"questions."
-                ),
-            )
-        # Per IP, and only on this branch — signed-in callers are accounted
-        # for by account elsewhere and must not share a bucket with the
-        # internet at large.
-        if not anonymous_assist_allowed(request):
-            raise HTTPException(
-                status_code=429,
-                detail=(
-                    "Too many assistant requests from this address. Sign in "
-                    "to continue, or try again later."
-                ),
-            )
-        # After the per-address limit, so a flood from one address is turned
-        # away there without a database read.
-        reset_at = await visitors.refusal_for(local_models.anonymous_model_id())
-        if reset_at is not None:
-            raise visitor_cap_refusal(reset_at)
+        await _admit_visitor(request, body.message, visitors)
         req = ChatRequest(
             user_id=None,
             conversation_key=body.conversation_key,

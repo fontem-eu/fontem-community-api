@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import logging
 import os
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 
 from fastapi import HTTPException
@@ -238,3 +239,13 @@ class VisitorSpend(DailySpend):
 
     async def charge_for(self, model_id: str | None, usage: TokenUsage) -> None:
         await self.charge(VISITORS, None, model_id, usage)
+
+
+@dataclass(frozen=True)
+class Spending:
+    """What turns cost us, counted twice over: each signed-in person against their
+    own cap, and every signed-out visitor together against theirs. Either may be
+    None where nothing is counted (tests, a deployment without the database)."""
+
+    people: DailySpend | None = None
+    visitors: VisitorSpend | None = None

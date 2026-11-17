@@ -21,6 +21,7 @@ import pytest
 
 from src.assistant.context import TurnLimits
 from src.assistant.repository import InMemoryAssistRepository
+from src.assistant.spending import Spending
 from src.assistant.service import AssistantService, ChatRequest
 from src.assistant.tokens import TokenUsage
 
@@ -73,7 +74,7 @@ def _charging_service(proxy: FakeProxyClient) -> tuple[AssistantService, list[tu
         base_system_prompt="You are a research assistant.",
         turn_limits=TurnLimits(max_turns=10, max_chars=5000),
         context_char_budget=3000,
-        spend=spend,
+        spend=Spending(people=spend),
     )
     return service, spend.charges
 
