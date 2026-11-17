@@ -57,8 +57,10 @@ def enabled() -> bool:
 
 
 #: What marks the message that pydantic-ai sends a reply back with. It is not the
-#: user speaking, so the script carries on.
-_SENT_BACK_MARK = "<retry_feedback>"
+#: user speaking, so the script carries on. `<retry_feedback>` until 2.68,
+#: `<pyai:retry_feedback>` since 2.69 (which also sends it as a plain user
+#: message); both end the same way.
+_SENT_BACK_MARK = "retry_feedback>"
 
 
 def _last_user_text(messages: list[dict]) -> str:

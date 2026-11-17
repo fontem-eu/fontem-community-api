@@ -34,6 +34,7 @@ from src.assistant.model_prefs import ModelPreferenceRepository
 from src.assistant.service import AssistantService, ProxyClient
 from src.ask.repository import AskRepository
 from src.ask.allowance import Allowance, AllowanceRepository
+from src.assistant.audit_log import AuditLog
 from src.assistant.spending import DailySpend, SpendRepository
 from src.ask.answers import AnswerRepository
 from src.ask.question_check import QuestionCheck
@@ -52,6 +53,7 @@ from src.infra.postgres.pg_feed_repo import PgFeedRepository
 from src.infra.postgres.pg_resource_grant_repo import PgResourceGrantRepository
 from src.infra.postgres.pg_issue_repo import PgIssueRepository
 from src.infra.postgres.pg_activity_repo import PgActivityRepository
+from src.infra.postgres.pg_ai_audit_repo import PgAiAuditRepository, PgAuditStore
 from src.infra.postgres.pg_user_directory_repo import PgUserDirectoryRepository
 from src.infra.postgres.pg_user_profile_repo import PgUserProfileRepository
 from src.infra.postgres.pg_moderation_repo import PgModerationRepository
@@ -74,6 +76,7 @@ from src.repositories.feed_repository import FeedRepository
 from src.repositories.resource_grant_repository import ResourceGrantRepository
 from src.repositories.issue_repository import IssueRepository
 from src.repositories.activity_repository import ActivityRepository
+from src.repositories.ai_audit_repository import AiAuditRepository
 from src.repositories.user_directory_repository import UserDirectoryRepository
 from src.repositories.user_profile_repository import UserProfileRepository
 from src.repositories.moderation_repository import ModerationRepository
@@ -102,6 +105,7 @@ from src.services.issue_service import IssueService
 from src.services.activity_service import ActivityService
 from src.services.profile_service import ProfileService
 from src.services.moderation_service import ModerationService
+from src.services.ai_audit_service import AiAuditService
 from src.services.user_directory_service import UserDirectoryService
 from src.services.access_inheritance import AccessInheritance
 from src.services.permission_service import PermissionService
@@ -279,6 +283,10 @@ class RepositoryProvider(Provider):  # pylint: disable=too-many-public-methods
     @provide(scope=Scope.REQUEST)
     def user_directory_repo(self, session: AsyncSession) -> UserDirectoryRepository:
         return PgUserDirectoryRepository(session)
+
+    @provide(scope=Scope.REQUEST)
+    def ai_audit_repo(self, session: AsyncSession) -> AiAuditRepository:
+        return PgAiAuditRepository(session)
 
     @provide(scope=Scope.REQUEST)
     def user_profile_repo(self, session: AsyncSession) -> UserProfileRepository:
@@ -587,6 +595,12 @@ class ServiceProvider(Provider):  # pylint: disable=too-many-public-methods
         return UserDirectoryService(directory=directory, authz=authz)
 
     @provide(scope=Scope.REQUEST)
+    def ai_audit_service(
+        self, repo: AiAuditRepository, authz: AuthorizationService,
+    ) -> AiAuditService:
+        return AiAuditService(repo=repo, authz=authz)
+
+    @provide(scope=Scope.REQUEST)
     def tag_service(  # pylint: disable=too-many-arguments,too-many-positional-arguments
         self,
         reports: ReportRepository,
@@ -858,10 +872,12 @@ class AssistantProvider(Provider):
         self, repo: AssistRepository, proxy: ProxyClient,
         projects: DataProjectService, schema: schema_context.SchemaContext,
         reports: ReportService, holdings: CatalogueContext, spend: DailySpend,
+        audit: AuditLog,
     ) -> AssistantService:
         return AssistantService(
             repo=repo,
             spend=spend,
+            audit=audit,
             proxy_client=proxy,
             # The Studio tools run server-side as the asking user. The
             # service enforces access per call, so the agent inherits
@@ -908,6 +924,12 @@ class AssistantProvider(Provider):
     def answer_repository(self, session: AsyncSession) -> AnswerRepository:
         return AnswerRepository(session)
 
+    @provide(scope=Scope.APP)
+    def audit_log(self, factory: async_sessionmaker[AsyncSession]) -> AuditLog:
+        # APP-scoped: it writes each record on a session of its own, and a
+        # record of a cancelled turn outlives the request that made it.
+        return AuditLog(PgAuditStore(factory))
+
     @provide(scope=Scope.REQUEST)
     def daily_spend(self, session: AsyncSession) -> DailySpend:
         return DailySpend(SpendRepository(session))
@@ -921,11 +943,11 @@ class AssistantProvider(Provider):
         return AskStores(repo, answers)
 
     @provide(scope=Scope.REQUEST)
-    def ask_service(
+    def ask_service(  # pylint: disable=too-many-arguments,too-many-positional-arguments
         self, assistant: AssistantService, stores: AskStores, router: AskRouter,
-        check: QuestionCheck,
+        check: QuestionCheck, audit: AuditLog,
     ) -> AskService:
-        return AskService(assistant, stores, router, check)
+        return AskService(assistant, stores, router, check, audit)
 
 
 # ── Container factory ────────────────────────────────────────

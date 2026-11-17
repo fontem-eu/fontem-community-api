@@ -68,24 +68,29 @@ H1, H2, ADMIN = (make_headers("user-1"), make_headers("user-2"), make_headers("a
 
 @pytest.mark.usefixtures("proxy")
 class TestRead:
-    def test_a_private_answer_is_404_to_everyone_but_its_owner_even_admins(self, client, services):
+    def test_a_private_answer_is_404_to_everyone_but_its_owner_and_admins(self, client, services):
         answer = make_answer(services, owner="user-1")
-        for headers in (None, H2, ADMIN, AS_VISITOR):
+        for headers in (None, H2, AS_VISITOR):
             assert client.get(f"/answers/{answer.id}", headers=headers).status_code == 404
+        theirs = client.get(f"/answers/{answer.id}", headers=ADMIN).json()
+        assert theirs["mine"] is False and theirs["current"]["body_md"].startswith("There were")
+        assert not any(theirs["can"].values())
         mine = client.get(f"/answers/{answer.id}", headers=H1).json()
         assert mine["mine"] is True and mine["current"]["body_md"].startswith("There were")
         assert mine["can"] == {"revise": True, "publish": True, "unpublish": False,
                                "remove": False, "restore": False, "delete": True}
 
-    def test_nothing_an_admin_can_do_reaches_a_users_private_answer(self, client, services):
+    def test_an_admin_only_reads_a_users_private_answer(self, client, services):
         answer = make_answer(services, owner="user-1")
         url = f"/answers/{answer.id}"
-        assert client.post(f"{url}/remove", headers=ADMIN, json={"reason": "x"}).status_code == 404
-        assert client.post(f"{url}/restore", headers=ADMIN).status_code == 404
-        assert client.post(f"{url}/publish", headers=ADMIN).status_code == 404
+        assert client.get(url, headers=ADMIN).status_code == 200
+        assert client.post(f"{url}/remove", headers=ADMIN, json={"reason": "x"}).status_code == 403
+        assert client.post(f"{url}/restore", headers=ADMIN).status_code == 403
+        assert client.post(f"{url}/publish", headers=ADMIN).status_code == 403
         assert client.post(f"{url}/revise", headers=ADMIN,
-                           json={"feedback": "Recount it."}).status_code == 404
-        assert client.delete(url, headers=ADMIN).status_code == 404
+                           json={"feedback": "Recount it."}).status_code == 403
+        assert client.delete(url, headers=ADMIN).status_code == 403
+        assert services["answer_repo"].answers[answer.id].visibility == "private"
         for path in ("mine", "public", "held", "anonymous"):
             items = client.get(f"/answers/{path}", headers=ADMIN).json()["items"]
             assert answer.id not in [a["id"] for a in items], path
@@ -159,9 +164,9 @@ class TestClaim:
         assert other.visitor_key_hash == visitor_hash("z" * 40) and other.owner_id is None
         mine = client.get("/answers/mine", headers=H1).json()["items"]
         assert [a["id"] for a in mine] == [answer.id]
-        # The key no longer opens it, and neither does being an administrator.
-        for headers in (AS_VISITOR, ADMIN):
-            assert client.get(f"/answers/{answer.id}", headers=headers).status_code == 404
+        # The key no longer opens it. An administrator still reads it.
+        assert client.get(f"/answers/{answer.id}", headers=AS_VISITOR).status_code == 404
+        assert client.get(f"/answers/{answer.id}", headers=ADMIN).status_code == 200
 
     def test_claiming_with_no_key_claims_nothing(self, client, services):
         make_answer(services)

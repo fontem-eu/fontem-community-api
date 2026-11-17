@@ -3097,6 +3097,360 @@
     ]
    }
   },
+  "/admin/ai/interactions": {
+   "get": {
+    "operationId": "list_ai_interactions_admin_ai_interactions_get",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "surface",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Surface"
+      }
+     },
+     {
+      "in": "query",
+      "name": "asker",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Asker"
+      }
+     },
+     {
+      "in": "query",
+      "name": "status",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Status"
+      }
+     },
+     {
+      "in": "query",
+      "name": "user_id",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "User Id"
+      }
+     },
+     {
+      "in": "query",
+      "name": "q",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Q"
+      }
+     },
+     {
+      "in": "query",
+      "name": "before",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Before"
+      }
+     },
+     {
+      "in": "query",
+      "name": "limit",
+      "required": false,
+      "schema": {
+       "default": 50,
+       "maximum": 200,
+       "minimum": 1,
+       "title": "Limit",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "query",
+      "name": "lang",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "pattern": "^[a-z]{2}$",
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Lang"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "additionalProperties": true,
+         "title": "Response List Ai Interactions Admin Ai Interactions Get",
+         "type": "object"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "400": {
+      "description": "Invalid request. Either a path parameter failed to bind (non-UUID where a UUID was expected) or the request body violated a value-level constraint not expressible in the JSON schema (e.g. file too large, password too short)."
+     },
+     "401": {
+      "description": "Authentication required. The caller did not supply a valid Bearer token, or the token was expired/revoked/banned."
+     },
+     "403": {
+      "description": "Permission denied. Caller is authenticated but the target resource is owned by someone else, or the caller's trust level / role is below the threshold for this operation."
+     },
+     "404": {
+      "description": "Resource not found. The path parameter resolved to a row that doesn't exist, or the row exists but the caller has no visibility (private reports return 404 rather than 403 to avoid leaking existence)."
+     },
+     "409": {
+      "description": "Conflict \u2014 the request can't proceed because the resource is in a state that conflicts with the requested operation. Common shapes: a user already flagged a target, an issue is closed and rejects new comments, a section is locked by another editor."
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     },
+     "429": {
+      "description": "Rate limited by the ingress. The request never reached the handler \u2014 retry after a short delay."
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "List Ai Interactions",
+    "tags": [
+     "admin"
+    ]
+   }
+  },
+  "/admin/ai/interactions/{interaction_id}": {
+   "get": {
+    "operationId": "get_ai_interaction_admin_ai_interactions__interaction_id__get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "interaction_id",
+      "required": true,
+      "schema": {
+       "title": "Interaction Id",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "lang",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "pattern": "^[a-z]{2}$",
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Lang"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "additionalProperties": true,
+         "title": "Response Get Ai Interaction Admin Ai Interactions  Interaction Id  Get",
+         "type": "object"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "400": {
+      "description": "Invalid request. Either a path parameter failed to bind (non-UUID where a UUID was expected) or the request body violated a value-level constraint not expressible in the JSON schema (e.g. file too large, password too short)."
+     },
+     "401": {
+      "description": "Authentication required. The caller did not supply a valid Bearer token, or the token was expired/revoked/banned."
+     },
+     "403": {
+      "description": "Permission denied. Caller is authenticated but the target resource is owned by someone else, or the caller's trust level / role is below the threshold for this operation."
+     },
+     "404": {
+      "description": "Resource not found. The path parameter resolved to a row that doesn't exist, or the row exists but the caller has no visibility (private reports return 404 rather than 403 to avoid leaking existence)."
+     },
+     "409": {
+      "description": "Conflict \u2014 the request can't proceed because the resource is in a state that conflicts with the requested operation. Common shapes: a user already flagged a target, an issue is closed and rejects new comments, a section is locked by another editor."
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     },
+     "429": {
+      "description": "Rate limited by the ingress. The request never reached the handler \u2014 retry after a short delay."
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Get Ai Interaction",
+    "tags": [
+     "admin"
+    ]
+   }
+  },
+  "/admin/ai/summary": {
+   "get": {
+    "operationId": "ai_summary_admin_ai_summary_get",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "days",
+      "required": false,
+      "schema": {
+       "default": 30,
+       "maximum": 365,
+       "minimum": 1,
+       "title": "Days",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "query",
+      "name": "lang",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "pattern": "^[a-z]{2}$",
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Lang"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "additionalProperties": true,
+         "title": "Response Ai Summary Admin Ai Summary Get",
+         "type": "object"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "400": {
+      "description": "Invalid request. Either a path parameter failed to bind (non-UUID where a UUID was expected) or the request body violated a value-level constraint not expressible in the JSON schema (e.g. file too large, password too short)."
+     },
+     "401": {
+      "description": "Authentication required. The caller did not supply a valid Bearer token, or the token was expired/revoked/banned."
+     },
+     "403": {
+      "description": "Permission denied. Caller is authenticated but the target resource is owned by someone else, or the caller's trust level / role is below the threshold for this operation."
+     },
+     "404": {
+      "description": "Resource not found. The path parameter resolved to a row that doesn't exist, or the row exists but the caller has no visibility (private reports return 404 rather than 403 to avoid leaking existence)."
+     },
+     "409": {
+      "description": "Conflict \u2014 the request can't proceed because the resource is in a state that conflicts with the requested operation. Common shapes: a user already flagged a target, an issue is closed and rejects new comments, a section is locked by another editor."
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     },
+     "429": {
+      "description": "Rate limited by the ingress. The request never reached the handler \u2014 retry after a short delay."
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Ai Summary",
+    "tags": [
+     "admin"
+    ]
+   }
+  },
   "/admin/named-queries": {
    "get": {
     "operationId": "list_named_queries_admin_named_queries_get",
@@ -5291,7 +5645,7 @@
       "description": "The question check refused it: `detail.message` says why."
      },
      "429": {
-      "description": "The caller's allowance of answers is spent."
+      "description": "The caller's allowance or daily spending cap is reached."
      },
      "503": {
       "description": "The question check is unavailable."
@@ -5584,7 +5938,7 @@
       "description": "Validation Error"
      },
      "429": {
-      "description": "The caller's allowance of answers is spent."
+      "description": "The caller's allowance or daily spending cap is reached."
      }
     },
     "summary": "Stream Answer",
@@ -5652,7 +6006,7 @@
       "description": "The prompt exceeds the anonymous character cap."
      },
      "429": {
-      "description": "The anonymous per-IP allowance for this window is spent."
+      "description": "The anonymous per-IP allowance for this window is spent, or the user's daily spending cap is reached."
      }
     },
     "summary": "Chat Stream",

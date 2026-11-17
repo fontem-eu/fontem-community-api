@@ -22,7 +22,7 @@ from src.ask.routing import AskRouter
 from src.services.activity_service import ActivityService
 from src.api.rate_limit import limiter
 from src.api.routers import (
-    achievements, activity, admin_users, answers, ask, auth, briefings, data_projects, discussions,
+    achievements, activity, admin_ai, admin_users, answers, ask, auth, briefings, data_projects, discussions,
     dossiers,
     feed_catalogue, flowers, groups, investigations, issues, live, moderation, notifications,
     reports, sharing, sitemap, tags, users, visualizations,
@@ -281,6 +281,7 @@ def _include_routers(application: FastAPI) -> None:
     # already namespaced by their own routes.
     application.include_router(feed_catalogue.router)
     application.include_router(admin_users.router)
+    application.include_router(admin_ai.router)
     # Briefings — the public face of the catalogue: browse anonymously,
     # watch with a session, and poll the Atom feed with a token.
     application.include_router(briefings.router)

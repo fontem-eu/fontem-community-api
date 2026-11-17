@@ -1796,3 +1796,69 @@ class AnswerRevisionModel(Base):
     created_at: Mapped[datetime] = mapped_column(
         TIMESTAMP(timezone=True), nullable=False, default=_utcnow,
     )
+
+
+class AiInteractionModel(Base):
+    """One exchange with the assistant, kept for the administrators.
+
+    Every chat turn (signed in or not), every question put to Ask Dargle and
+    every new version of an answer: who asked, what they asked, what the
+    assistant said, which tools it ran and what it cost. Written apart from the
+    conversation and answer tables, which their owners can delete: this record
+    stays for its retention period (src/assistant/audit_log.py) whatever happens
+    to them, because the platform answers for what the assistant says.
+
+    `answer_id` and `ask_id` are plain columns, not foreign keys: the answer may
+    be deleted, and the record should still say which one it was. The user link
+    is cleared when the account is deleted; the record itself stays.
+    """
+
+    __tablename__ = "ai_interactions"
+    __table_args__ = (
+        Index("ix_ai_interactions_created", text("created_at DESC"), text("id DESC")),
+        Index("ix_ai_interactions_user_created", "user_id", "created_at"),
+        Index("ix_ai_interactions_surface_created", "surface", "created_at"),
+        CheckConstraint("surface IN ('chat', 'ask', 'ask_revision')",
+                        name="ck_ai_interactions_surface"),
+        CheckConstraint("asker IN ('user', 'visitor')", name="ck_ai_interactions_asker"),
+    )
+
+    id: Mapped[str] = mapped_column(UUID(as_uuid=False), primary_key=True, default=_new_uuid)
+    created_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True), nullable=False, default=_utcnow,
+    )
+    finished_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
+    #: chat, ask (a question from the search bar or the extension), ask_revision.
+    surface: Mapped[str] = mapped_column(Text, nullable=False)
+    #: user (signed in) or visitor.
+    asker: Mapped[str] = mapped_column(Text, nullable=False)
+    user_id: Mapped[str | None] = mapped_column(
+        UUID(as_uuid=False), ForeignKey("users.id", ondelete="SET NULL"), nullable=True,
+    )
+    #: What the person wrote: the chat message, the question, or the feedback
+    #: that asked for a new version.
+    question: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    #: What else came with it: a quote and its page, the route the question was
+    #: sent down, the question check's verdict.
+    details: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    #: What the assistant said: the kept answer for an answer, the streamed text
+    #: for a chat turn.
+    reply: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    #: [{tool, args, elapsed, error}] in the order they ran. Results are not kept
+    #: here: they are data Dargle already holds, and the bulk of any turn.
+    tools: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+    model: Mapped[str | None] = mapped_column(Text, nullable=True)
+    locale: Mapped[str | None] = mapped_column(Text, nullable=True)
+    tokens_in: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    tokens_out: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    tokens_cached: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    cost_micro_eur: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    duration_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    #: ok, empty (no text and no error), error, cancelled (the reader left),
+    #: routed (sent to search results, no model run), refused (the question
+    #: check turned it down).
+    status: Mapped[str] = mapped_column(Text, nullable=False, default="ok")
+    error: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    conversation_key: Mapped[str | None] = mapped_column(Text, nullable=True)
+    answer_id: Mapped[str | None] = mapped_column(UUID(as_uuid=False), nullable=True)
+    ask_id: Mapped[str | None] = mapped_column(UUID(as_uuid=False), nullable=True)

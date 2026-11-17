@@ -18,6 +18,7 @@ from tests.ask_fakes import (
     InMemorySpendRepository,
 )
 from src.ask.allowance import Allowance
+from src.assistant.audit_log import AuditLog
 from src.assistant.spending import DailySpend
 from src.ask.answers import AnswerRepository
 from src.ask.routing import AskRouter
@@ -39,6 +40,7 @@ from src.repositories.named_query_repository import NamedQueryRepository
 from src.repositories.feed_repository import FeedRepository
 from src.repositories.issue_repository import IssueRepository
 from src.repositories.activity_repository import ActivityRepository
+from src.repositories.ai_audit_repository import AiAuditRepository
 from src.repositories.user_directory_repository import UserDirectoryRepository
 from src.repositories.user_profile_repository import UserProfileRepository
 from src.repositories.moderation_repository import ModerationRepository
@@ -54,6 +56,7 @@ from src.services.issue_service import IssueService
 from src.services.activity_service import ActivityService
 from src.services.profile_service import ProfileService
 from src.services.moderation_service import ModerationService
+from src.services.ai_audit_service import AiAuditService
 from src.services.user_directory_service import UserDirectoryService
 from src.services.permission_service import PermissionService
 from src.services.authz import AuthorizationService
@@ -274,6 +277,22 @@ class InMemoryProvider(Provider):  # pylint: disable=too-many-public-methods
         return self._svc["user_directory_svc"]
 
     @provide(scope=Scope.REQUEST)
+    def ai_audit_repo(self) -> AiAuditRepository:
+        return self._svc["ai_audit"]
+
+    @provide(scope=Scope.REQUEST)
+    def ai_audit_service(self) -> AiAuditService:
+        return self._svc["ai_audit_svc"]
+
+    @provide(scope=Scope.APP)
+    def audit_log(self) -> AuditLog:
+        # Over the same in-memory record the admin endpoints read; a test may
+        # swap in its own AuditLog under "audit_log".
+        if "audit_log" in self._svc:
+            return self._svc["audit_log"]
+        return AuditLog(self._svc["ai_audit"])
+
+    @provide(scope=Scope.REQUEST)
     def tag_follow_repo(self) -> TagFollowRepository:
         return self._svc["tag_follow_repo"]
 
@@ -370,7 +389,7 @@ class InMemoryProvider(Provider):  # pylint: disable=too-many-public-methods
         return Allowance(self._svc.setdefault("allowance_repo", InMemoryAllowanceRepository()))
 
     @provide(scope=Scope.REQUEST)
-    def ask_service(self, assistant: AssistantService) -> AskService:
+    def ask_service(self, assistant: AssistantService, audit: AuditLog) -> AskService:
         # A pre-built one (a test's own router, repositories or check) wins.
         if "ask_service" in self._svc:
             return self._svc["ask_service"]
@@ -378,11 +397,11 @@ class InMemoryProvider(Provider):  # pylint: disable=too-many-public-methods
         answers = self._svc.setdefault("answer_repo", InMemoryAnswerRepository())
         return AskService(assistant, AskStores(repo, answers),
                           self._svc.get("ask_router") or AskRouter(None, None),
-                          self._svc.setdefault("question_check", FakeCheck()))
+                          self._svc.setdefault("question_check", FakeCheck()), audit)
 
     @provide(scope=Scope.REQUEST)
     def assistant_service(
-        self, repo: AssistRepository, proxy: ClaudeProxyClient,
+        self, repo: AssistRepository, proxy: ClaudeProxyClient, audit: AuditLog,
     ) -> AssistantService:
         # If a pre-built service was provided (e.g. with a fake proxy),
         # use it instead of creating one.
@@ -394,6 +413,7 @@ class InMemoryProvider(Provider):  # pylint: disable=too-many-public-methods
             base_system_prompt="Test assistant.",
             turn_limits=TurnLimits(max_turns=10, max_chars=5000),
             context_char_budget=3000,
+            audit=audit,
         )
 
 

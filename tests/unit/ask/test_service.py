@@ -16,6 +16,8 @@ from src.ask.service import (
     placed_charts, Refused, RevisionRequest, without_lost_charts,
 )
 from src.assistant import local_models, mock_llm
+from src.assistant.audit_log import AuditLog
+from src.infra.memory.mem_ai_audit_repo import InMemoryAiAudit
 from src.assistant.tool_runtime import _sse as sse
 from src.services.exceptions import Conflict, NotFound, PermissionDenied
 from tests.ask_fakes import FakeCheck, InMemoryAnswerRepository, InMemoryAskRepository
@@ -80,13 +82,14 @@ RESEARCH = RouteDecision(Route.RESEARCH, 0.2, "examples", "test")
 
 
 class Setup:
-    def __init__(self, *turns, check=None):
+    def __init__(self, *turns, check=None, audit=None):
         self.assistant = FakeAssistant(*turns)
         self.queries = InMemoryAskRepository()
         self.answers = InMemoryAnswerRepository()
         self.check = check or FakeCheck()
         self.svc = AskService(self.assistant, AskStores(self.queries, self.answers),
-                              AskRouter(None, None), self.check)
+                              AskRouter(None, None), self.check,
+                              AuditLog(audit) if audit is not None else None)
 
     # pylint: disable-next=too-many-arguments,too-many-positional-arguments
     def ask(self, question="How many contracts?", user_id=None, decision=RESEARCH, quote="",
@@ -329,9 +332,11 @@ class TestRevise:
         assert s.assistant.requests[-1].local_model_id == "qwen3-1.7b"
 
     def test_an_administrator_cannot_revise_a_users_private_answer(self):
+        # They can read it (the platform answers for what the assistant says),
+        # but a new version spends the owner's answer: that stays the owner's.
         s = Setup(RESEARCH_TURN)
         s.ask(user_id="u1")
-        with pytest.raises(NotFound):
+        with pytest.raises(PermissionDenied):
             run(s.svc.start_revision(s.answer.id, RevisionRequest("Fix it.", ADMIN)))
 
     def test_feedback_on_a_public_answer_is_checked(self):
@@ -400,7 +405,7 @@ class TestPublish:
     def test_only_the_owner_publishes_and_unpublishes(self):
         s = Setup(RESEARCH_TURN)
         s.ask(user_id="u1")
-        with pytest.raises(NotFound):
+        with pytest.raises(PermissionDenied):
             run(s.svc.publish(s.answer.id, ADMIN))
         run(s.svc.publish(s.answer.id, OWNER))
         with pytest.raises(PermissionDenied):
@@ -436,9 +441,11 @@ class TestModerate:
         s = Setup(RESEARCH_TURN, RESEARCH_TURN, RESEARCH_TURN)
         s.ask(user_id="u1")
         first = s.answer.id
-        for stranger in (OTHER, ADMIN):
-            with pytest.raises(NotFound):
-                run(s.svc.delete(first, stranger))
+        with pytest.raises(NotFound):
+            run(s.svc.delete(first, OTHER))
+        # An administrator reads a user's private answer; deleting it is the owner's.
+        with pytest.raises(PermissionDenied):
+            run(s.svc.delete(first, ADMIN))
         run(s.svc.delete(first, OWNER))
         assert first not in s.answers.answers and not run(s.answers.revisions(first))
         s.ask()  # a visitor's
@@ -452,12 +459,14 @@ class TestModerate:
 
 
 class TestRead:
-    def test_a_users_private_answer_is_theirs_alone_not_even_an_administrators(self):
+    def test_a_users_private_answer_is_theirs_and_the_administrators_to_read(self):
         s = Setup(RESEARCH_TURN)
         s.ask(user_id="u1")
-        for viewer in (VISITOR, OTHER, ADMIN, KEY_HOLDER):
+        for viewer in (VISITOR, OTHER, KEY_HOLDER):
             with pytest.raises(NotFound):
                 run(s.svc.get(s.answer.id, viewer))
+        theirs = run(s.svc.get(s.answer.id, ADMIN))
+        assert theirs["mine"] is False and not any(theirs["can"].values())
         mine = run(s.svc.get(s.answer.id, OWNER))
         assert mine["mine"] is True and mine["can"]["publish"] is True
         assert mine["check"]["verdict"] is None
@@ -469,8 +478,10 @@ class TestRead:
         view = run(s.svc.get(s.answer.id, ADMIN))
         assert view["can"]["restore"] is True and view["check"]["verdict"] == "review"
         run(s.svc.unpublish(s.answer.id, OWNER))
-        with pytest.raises(NotFound):
-            run(s.svc.get(s.answer.id, ADMIN))
+        # Back to private: still readable to them, no longer theirs to act on.
+        view = run(s.svc.get(s.answer.id, ADMIN))
+        assert view["can"] == {"revise": False, "publish": False, "unpublish": False,
+                               "remove": False, "restore": False, "delete": False}
 
     def test_a_visitors_answer_is_theirs_and_the_administrators(self):
         s = Setup(RESEARCH_TURN)
@@ -550,10 +561,11 @@ class TestClaim:
         assert [a["question"] for a in run(s.svc.mine(OWNER))] == ["mine?"]
         mine = next(a for a in s.answers.answers.values() if a.question == "mine?")
         assert (mine.owner_id, mine.visitor_key_hash) == ("u1", None)
-        # Now it is a user's private answer: closed to the key and the administrators.
-        for viewer in (KEY_HOLDER, ADMIN):
-            with pytest.raises(NotFound):
-                run(s.svc.get(mine.id, viewer))
+        # Now it is a user's private answer: closed to the key, read-only to the
+        # administrators.
+        with pytest.raises(NotFound):
+            run(s.svc.get(mine.id, KEY_HOLDER))
+        assert run(s.svc.get(mine.id, ADMIN))["can"]["delete"] is False
         assert [a["question"] for a in run(s.svc.anonymous(ADMIN))] == ["someone else's?"]
 
     def test_nothing_to_claim_without_both_a_user_and_a_key(self):
@@ -705,3 +717,48 @@ class TestScriptedNarration:
     def test_a_research_step_says_something_on_the_way_to_its_tool(self):
         step = mock_llm.SCRIPTS["ask-research"]([])
         assert step["say"] == mock_llm.ASK_NARRATION and "tool" in step
+
+
+class TestAuditRecord:
+    """Every question leaves the administrators' record, however it ends
+    (src/assistant/audit_log.py)."""
+
+    def test_a_question_sent_to_search_is_kept_as_routed(self):
+        record = InMemoryAiAudit()
+        s = Setup(audit=record)
+        s.ask("acme sa", decision=RouteDecision(Route.LOOKUP, 0.95, "rules", "n"))
+        [row] = record.rows
+        assert (row["surface"], row["asker"], row["status"], row["question"]) == (
+            "ask", "visitor", "routed", "acme sa")
+        assert row["ask_id"] == next(iter(s.queries.rows))
+        assert row["details"]["route"] == "lookup" and row["answer_id"] is None
+
+    def test_a_visitors_question_the_check_refuses_is_kept_with_its_verdict(self):
+        record = InMemoryAiAudit()
+        s = Setup(RESEARCH_TURN, check=FakeCheck("block", "Abusive."), audit=record)
+        s.ask("something vile", quote="a quote")
+        [row] = record.rows
+        assert row["status"] == "refused" and row["details"]["check"]["message"] == "Abusive."
+        assert row["details"]["quote"] == "a quote"
+
+    def test_an_answered_question_keeps_the_answer_its_page_shows(self):
+        record = InMemoryAiAudit()
+        s = Setup(RESEARCH_TURN, audit=record)
+        s.ask(user_id="u1")
+        [row] = record.rows
+        assert (row["asker"], row["user_id"], row["status"], row["answer_id"]) == (
+            "user", "u1", "ok", s.answer.id)
+        assert row["reply"] == run(s.answers.revision(s.answer.id, 1)).body_md
+        assert [t["tool"] for t in row["tools"]] == [
+            "mcp__gmr__query_graph", harness.ADD_CHART, harness.LOG_GAP]
+
+    def test_a_new_version_is_kept_with_the_feedback_that_asked_for_it(self):
+        record = InMemoryAiAudit()
+        s = Setup(RESEARCH_TURN, RESEARCH_TURN, audit=record)
+        s.ask()
+        s.revise(ADMIN, feedback="Add 2023.")
+        first, second = record.rows
+        assert first["surface"] == "ask" and second["surface"] == "ask_revision"
+        assert (second["question"], second["user_id"], second["answer_id"]) == (
+            "Add 2023.", "a1", s.answer.id)
+        assert second["details"] == {"requested_as": "admin", "question": "How many contracts?"}
