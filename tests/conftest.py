@@ -42,7 +42,9 @@ from src.infra.memory.mem_refresh_token_repo import InMemoryRefreshTokenReposito
 from src.infra.memory.mem_auth_token_repo import InMemoryAuthTokenRepository
 from src.infra.memory.mem_tag_follow_repo import InMemoryTagFollowRepository
 from src.infra.memory.mem_user_repo import InMemoryUserRepository
+from src.infra.memory.mem_ai_audit_repo import InMemoryAiAudit
 from src.infra.memory.mem_user_directory_repo import InMemoryUserDirectoryRepository
+from src.services.ai_audit_service import AiAuditService
 from src.services.user_directory_service import UserDirectoryService
 from src.infra.memory.mem_user_profile_repo import InMemoryUserProfileRepository
 from src.services.issue_service import IssueService
@@ -243,6 +245,8 @@ def services():
     mod_svc = ModerationService(mod_repo, user_repo, authz_svc)
     user_directory_repo = InMemoryUserDirectoryRepository(user_repo, activity_repo, refresh_token_repo)
     user_directory_svc = UserDirectoryService(user_directory_repo, authz_svc)
+    ai_audit = InMemoryAiAudit(user_repo)
+    ai_audit_svc = AiAuditService(ai_audit, authz_svc)
     tag_svc = TagService(report_repo, tag_follow_repo, perm_svc, authz_svc,
                          achievements=achievement_svc)
     flower_svc = FlowerService(flower_repo, report_repo, authz_svc, achievements=achievement_svc)
@@ -301,6 +305,8 @@ def services():
         "mod_svc": mod_svc,
         "user_directory_repo": user_directory_repo,
         "user_directory_svc": user_directory_svc,
+        "ai_audit": ai_audit,
+        "ai_audit_svc": ai_audit_svc,
         "tag_svc": tag_svc,
         "flower_svc": flower_svc,
         "entity_directory": entity_directory,

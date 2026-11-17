@@ -40,6 +40,7 @@ from src.ask.question_check import CheckUnavailable, QuestionCheck
 from src.ask.repository import AskRepository
 from src.ask.routing import ANSWERED, AskRouter, RouteDecision
 from src.assistant import local_models, mock_llm
+from src.assistant.audit_log import AuditLog, Interaction
 from src.assistant.service import AssistantService, ChatRequest
 from src.assistant.tool_runtime import _sse as sse
 from src.assistant.turn_steps import SENT_BACK
@@ -259,13 +260,16 @@ def _answer_event(answer: AnswerModel) -> dict:
 
 
 class AskService:
+    # The audit log is optional like the check: tests that are not about it leave it out.
+    # pylint: disable-next=too-many-arguments,too-many-positional-arguments
     def __init__(self, assistant: AssistantService, stores: AskStores, router: AskRouter,
-                 check: QuestionCheck | None = None) -> None:
+                 check: QuestionCheck | None = None, audit: AuditLog | None = None) -> None:
         self._assistant = assistant
         self._queries = stores.queries
         self._answers = stores.answers
         self._router = router
         self._check = check or QuestionCheck.from_env()
+        self._audit = audit
 
     async def route(self, query: str, quote: str = "") -> RouteDecision:
         return await self._router.decide(query, quote)
@@ -273,6 +277,22 @@ class AskService:
     # ── answering ─────────────────────────────────────────────
 
     async def answer(self, req: AskRequest, decision: RouteDecision) -> AsyncIterator[str]:
+        """A question answered, streamed, with the administrators' record of it
+        (src/assistant/audit_log.py): routed to search, refused by the check, or
+        answered, whoever asked."""
+        stream = self._answer(req, decision)
+        if self._audit is None:
+            async for line in stream:
+                yield line
+            return
+        details = {k: v for k, v in (("quote", req.quote), ("source_url", req.source_url)) if v}
+        interaction = Interaction(surface="ask", user_id=req.user_id, question=req.query,
+                                  locale=req.locale, details=details,
+                                  own_key=bool(req.credential))
+        async for line in self._audit.recorded(interaction, stream):
+            yield line
+
+    async def _answer(self, req: AskRequest, decision: RouteDecision) -> AsyncIterator[str]:
         anonymous = req.user_id is None
         answered = decision.route in ANSWERED
         model_id = ask_model_for(req.model_preference, anonymous=anonymous) if answered else None
@@ -432,7 +452,24 @@ class AskService:
         return answer
 
     async def revise(self, answer: AnswerModel, req: RevisionRequest) -> AsyncIterator[str]:
-        """The new version, streamed. Call start_revision first."""
+        """The new version, streamed, and recorded like a question. Call
+        start_revision first."""
+        stream = self._revise(answer, req)
+        if self._audit is None:
+            async for line in stream:
+                yield line
+            return
+        viewer = req.viewer
+        interaction = Interaction(
+            surface="ask_revision", user_id=viewer.user_id, question=req.feedback,
+            locale=req.locale, answer_id=answer.id, conversation_key=f"answer:{answer.id}",
+            details={"requested_as": "owner" if viewer.owns(answer) else "admin",
+                     "question": answer.question},
+            own_key=bool(req.credential))
+        async for line in self._audit.recorded(interaction, stream):
+            yield line
+
+    async def _revise(self, answer: AnswerModel, req: RevisionRequest) -> AsyncIterator[str]:
         viewer = req.viewer
         current = await self._current_answer(answer)
         model_id = ask_model_for(req.model_preference, anonymous=viewer.user_id is None)

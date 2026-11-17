@@ -9,8 +9,8 @@ when whoever asked says so:
                 a signed-in user's answer        a visitor's answer (no owner)
 ==============  ===============================  ==============================
 owner           the account                      the browser holding its key
-read            owner; anyone once public        owner; administrators; anyone
-                                                 once public
+read            owner; administrators; anyone    owner; administrators; anyone
+                once public                      once public
 publish         owner (the question is checked)  owner (the question is checked)
 unpublish       owner                            owner
 revise          owner; an administrator once     owner; an administrator
@@ -20,11 +20,14 @@ delete          owner; an administrator once     owner; an administrator
                 public
 ==============  ===============================  ==============================
 
-Administrators cannot read a signed-in user's private answer, nor find out that
-it exists. They see it only once its owner asks for it to go public: "pending"
-(held for them by the question check, listed nowhere), then "public", or
-"removed" (taken down by them: its owner and the administrators can still read
-it, nobody else).
+Administrators can read every answer, a signed-in user's private ones included:
+the platform answers for what its assistant says, and the privacy policy says
+they read it (src/assistant/audit_log.py keeps the same record of every turn).
+Reading is all they may do with a signed-in user's private answer: revising or
+deleting it stays its owner's. Once its owner asks for it to go public it is
+"pending" (held for them by the question check, listed nowhere), then "public",
+or "removed" (taken down by them: its owner and the administrators can still
+read it, nobody else).
 
 A visitor's key is a random string their browser made and keeps; only its hash is
 stored. Signing in claims their answers for the account (`claim`), after which
@@ -85,13 +88,13 @@ class Viewer:
 
 
 def can_view(answer: AnswerModel, viewer: Viewer) -> bool:
-    if viewer.owns(answer) or answer.visibility == PUBLIC:
-        return True
-    if not viewer.admin:
-        return False
-    # Visitors' answers, and what an owner has put forward. Never a signed-in
-    # user's private answer: can_view is what every other right rests on.
-    return answer.owner_id is None or answer.visibility in (PENDING, REMOVED)
+    return viewer.admin or viewer.owns(answer) or answer.visibility == PUBLIC
+
+
+def _admin_acts(answer: AnswerModel, viewer: Viewer) -> bool:
+    """Whether an administrator may act on this answer: a visitor's, or one its
+    owner has put forward. A signed-in user's private answer they may only read."""
+    return viewer.admin and (answer.owner_id is None or answer.visibility != PRIVATE)
 
 
 def permissions(answer: AnswerModel, viewer: Viewer) -> dict[str, bool]:
@@ -99,12 +102,12 @@ def permissions(answer: AnswerModel, viewer: Viewer) -> dict[str, bool]:
     endpoints' checks alike."""
     owner = viewer.owns(answer)
     return {
-        "revise": viewer.admin or (owner and answer.visibility != REMOVED),
+        "revise": _admin_acts(answer, viewer) or (owner and answer.visibility != REMOVED),
         "publish": owner and answer.visibility == PRIVATE,
         "unpublish": owner and answer.visibility in (PUBLIC, PENDING),
         "remove": viewer.admin and answer.visibility in (PUBLIC, PENDING),
         "restore": viewer.admin and answer.visibility in (PENDING, REMOVED),
-        "delete": viewer.admin or owner,
+        "delete": _admin_acts(answer, viewer) or owner,
     }
 
 

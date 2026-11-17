@@ -152,3 +152,7 @@ class Action(StrEnum):
     # only: what they expose — every user's email, sign-ins and activity —
     # is nobody's to see by virtue of a broader role such as moderator.
     ADMIN_USERS_LIST = "admin:users_list"
+    # Everything anyone asked the assistant and everything it said, signed in or
+    # not: the platform answers for the assistant's words, so administrators
+    # review them. Not moderators, for the reason the directory is not theirs.
+    ADMIN_AI_AUDIT = "admin:ai_audit"

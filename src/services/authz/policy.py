@@ -243,6 +243,7 @@ _VERIFIED_REQUIRED: frozenset[str] = frozenset({
     # unconfirmed has not shown it is who it claims to be, and the directory
     # hands over everyone else's address.
     Action.ADMIN_USERS_LIST,
+    Action.ADMIN_AI_AUDIT,
     Action.STORIES_CREATE,
     Action.STORIES_EDIT,
     Action.STORIES_EDIT_META,
@@ -678,6 +679,7 @@ POLICY: dict[Action, Callable[[Principal, ResourceRef | None], Decision]] = {
     # moderator: the directory is every account's email and sign-in
     # history, and moderating content does not need it.
     Action.ADMIN_USERS_LIST: _trust_at_least_factory("admin"),
+    Action.ADMIN_AI_AUDIT: _trust_at_least_factory("admin"),
 }
 
 

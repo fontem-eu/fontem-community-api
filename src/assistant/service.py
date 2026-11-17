@@ -39,6 +39,7 @@ from src.assistant import (
     summariser,
     tool_budget,
 )
+from src.assistant.audit_log import Interaction
 from src.assistant.tool_runtime import _sse as _sse_event
 from src.assistant.turn_steps import StepBudget
 from src.ask import harness
@@ -243,8 +244,12 @@ class AssistantService:
         reply_tokens: int = 4_000,
         #: DailySpend (or None): counts what a signed-in user's turns cost us.
         spend=None,
+        #: audit_log.AuditLog (or None): the administrators' record of every
+        #: turn, signed in or not. None in tests that are not about it.
+        audit=None,
     ) -> None:
         self._spend = spend
+        self._audit = audit
         self._repo = repo
         self._proxy = proxy_client
         self._base_prompt = base_system_prompt
@@ -270,13 +275,45 @@ class AssistantService:
         return await self._catalogue.block()
 
 
+    async def turn(self, req: ChatRequest) -> AsyncIterator[str]:
+        """Handle a single chat turn, streaming SSE lines back to the caller,
+        and keep the administrators' record of it (audit_log).
+
+        A question from the search bar goes to `answer_turn`, whose caller, the
+        ask service, keeps its record. A signed-out visitor's turn is
+        `_anonymous_turn`, and a signed-in user's `_member_turn`; both are
+        recorded here, the visitor's too: nothing of it is kept anywhere else.
+        """
+        if req.ask_route:
+            async for line in self.answer_turn(req):
+                yield line
+            return
+        stream = (self._anonymous_turn(req) if req.user_id is None
+                  else self._member_turn(req))
+        if self._audit is None:
+            async for line in stream:
+                yield line
+            return
+        if req.user_id is None:
+            model = local_models.anonymous_model_id()
+        elif req.credential:
+            model = req.credential[2] or req.credential[0]
+        else:
+            model = local_models.resolve(req.local_model_id).id
+        interaction = Interaction(
+            surface="chat", user_id=req.user_id, question=req.message, model=model,
+            locale=req.locale, conversation_key=req.conversation_key,
+            own_key=bool(req.credential))
+        async for line in self._audit.recorded(interaction, stream):
+            yield line
+
     # NOSONAR S3776: SSE stream reconciliation is inherently sequential.
     # The branch and statement counts are the SSE vocabulary itself — one
     # arm per event type the panel understands — so splitting it would move
     # the count rather than reduce what a reader has to hold.
     # pylint: disable=too-many-branches,too-many-statements
-    async def turn(self, req: ChatRequest) -> AsyncIterator[str]:
-        """Handle a single chat turn, streaming SSE lines back to the caller.
+    async def _member_turn(self, req: ChatRequest) -> AsyncIterator[str]:
+        """A signed-in user's chat turn, streaming SSE lines back to the caller.
 
         Persists a user row before calling the proxy (so even cancelled
         turns are visible in usage reports), then persists an assistant
@@ -289,14 +326,6 @@ class AssistantService:
         is largely about persistence and provenance, and the anonymous one
         has neither.
         """
-        if req.ask_route:
-            async for line in self.answer_turn(req):
-                yield line
-            return
-        if req.user_id is None:
-            async for line in self._anonymous_turn(req):
-                yield line
-            return
 
         conv = await self._repo.find_or_create_conversation(
             req.user_id, req.conversation_key
@@ -621,9 +650,11 @@ class AssistantService:
           is no credential path either: an unauthenticated request must not
           be able to name the model that answers it, or the cheap tier is a
           suggestion.
-        * no writes. Nothing is persisted, so there is no conversation to
-          resume — each turn stands alone, and what the visitor sees of their
-          own history lives in the browser for as long as the tab does.
+        * no writes. No conversation is kept, so there is none to resume —
+          each turn stands alone, and what the visitor sees of their own
+          history lives in the browser for as long as the tab does. The one
+          thing kept is the administrators' record of the turn, which `turn`
+          writes around this (audit_log), apart from every user-facing table.
 
         No audit context is installed. Nothing here can write, so there would
         be nothing to attribute; leaving the ambient context alone also means
