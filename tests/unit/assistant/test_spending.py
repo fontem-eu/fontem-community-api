@@ -4,12 +4,14 @@ from datetime import date, datetime, timedelta, timezone
 import pytest
 
 from src.assistant import local_models, spending
-from src.assistant.spending import DailySpend, cost_micro_eur, spend_cap_refusal
+from src.assistant.spending import (
+    DailySpend, VisitorSpend, cost_micro_eur, spend_cap_refusal, visitor_cap_refusal,
+)
 from src.assistant.tokens import TokenUsage, parse_sse_usage
 from tests.ask_fakes import InMemorySpendRepository
 
 DEEPSEEK = local_models.HOSTED_DEFAULT_ID
-LOCAL = local_models.DEFAULT_MODEL_ID
+MOCK = "mock-e2e"
 NOON = datetime(2026, 11, 4, 12, 0, tzinfo=timezone.utc)
 TWO_EUR = 2_000_000
 
@@ -27,9 +29,9 @@ class TestCost:
         # $0.009 fresh + $0.0012 cached + $0.0072 output = $0.0174, at 0.9.
         assert cost_micro_eur(model, usage) == pytest.approx(15_660, abs=2)
 
-    def test_a_local_model_costs_nothing(self):
+    def test_a_local_model_costs_nothing(self, small_local_model):
         usage = TokenUsage(input_tokens=1_000_000, output_tokens=1_000_000)
-        assert cost_micro_eur(local_models.resolve(LOCAL), usage) == 0
+        assert cost_micro_eur(small_local_model, usage) == 0
 
     def test_more_cached_than_input_never_goes_negative(self):
         usage = TokenUsage(input_tokens=10, output_tokens=0, cached_tokens=99)
@@ -83,9 +85,23 @@ class TestAdmission:
         assert await spend.refusal("u", ("nebius", "key", "m"), DEEPSEEK) is None
 
     @pytest.mark.asyncio
-    async def test_the_local_model_stays_available_over_the_cap(self):
+    async def test_the_scripted_model_stays_available_over_the_cap(self, monkeypatch):
+        monkeypatch.setenv("ASSIST_MOCK_MODEL", "true")
         spend, _ = _spend(TWO_EUR * 10)
-        assert await spend.refusal("u", None, LOCAL) is None
+        assert await spend.refusal("u", None, MOCK) is None
+
+    @pytest.mark.asyncio
+    async def test_where_there_is_no_scripted_model_its_id_is_billed(self, monkeypatch):
+        # It falls back to DeepSeek there, and that is what answers the turn.
+        monkeypatch.delenv("ASSIST_MOCK_MODEL", raising=False)
+        spend, _ = _spend(TWO_EUR * 10)
+        assert await spend.refusal("u", None, MOCK) is not None
+
+    @pytest.mark.asyncio
+    async def test_a_retired_local_preference_is_billed_as_deepseek(self):
+        """A stored qwen3-1.7b answers on DeepSeek now, so it counts."""
+        spend, _ = _spend(TWO_EUR * 10)
+        assert await spend.refusal("u", None, "qwen3-1.7b") is not None
 
 
 class TestCharging:
@@ -106,9 +122,11 @@ class TestCharging:
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(("credential", "model"), [
-        (("nebius", "key", "m"), DEEPSEEK), (None, LOCAL),
+        (("nebius", "key", "m"), DEEPSEEK), (None, MOCK),
     ])
-    async def test_charges_nothing_for_what_costs_us_nothing(self, credential, model):
+    async def test_charges_nothing_for_what_costs_us_nothing(self, credential, model,
+                                                            monkeypatch):
+        monkeypatch.setenv("ASSIST_MOCK_MODEL", "true")
         spend, repo = _spend()
         await spend.charge("u", credential, model, self.USAGE)
         assert repo.spent[("u", NOON.date())] == 0
@@ -142,3 +160,53 @@ class TestUsageEvent:
     ])
     def test_cached_tokens_are_optional(self, data):
         assert parse_sse_usage("usage", data).cached_tokens == 0
+
+
+class TestVisitors:
+    """Every signed-out visitor's turns, together, against one cap (1 EUR a day)."""
+
+    USAGE = TokenUsage(input_tokens=1_000_000, output_tokens=0)
+    ONE_EUR = 1_000_000
+
+    def _visitors(self, spent_today=0):
+        repo = InMemorySpendRepository({(spending.VISITORS, NOON.date()): spent_today})
+        return VisitorSpend(repo, cap=self.ONE_EUR, now=lambda: NOON), repo
+
+    def test_the_default_cap_is_one_euro(self, monkeypatch):
+        monkeypatch.delenv(spending.VISITOR_CAP_ENV, raising=False)
+        assert VisitorSpend(InMemorySpendRepository())._cap == self.ONE_EUR  # pylint: disable=protected-access
+
+    def test_a_bad_setting_keeps_the_cap(self, monkeypatch):
+        monkeypatch.setenv(spending.VISITOR_CAP_ENV, "lots")
+        assert VisitorSpend(InMemorySpendRepository())._cap == self.ONE_EUR  # pylint: disable=protected-access
+
+    @pytest.mark.asyncio
+    async def test_admitted_under_the_cap(self):
+        visitors, _ = self._visitors(self.ONE_EUR - 1)
+        assert await visitors.refusal_for(DEEPSEEK) is None
+
+    @pytest.mark.asyncio
+    async def test_refused_at_the_cap_until_tomorrow(self):
+        visitors, _ = self._visitors(self.ONE_EUR)
+        assert await visitors.refusal_for(DEEPSEEK) == datetime(2026, 11, 5, tzinfo=timezone.utc)
+
+    @pytest.mark.asyncio
+    async def test_a_turn_is_charged_to_all_visitors_together(self):
+        visitors, repo = self._visitors(100)
+        await visitors.charge_for(DEEPSEEK, self.USAGE)
+        assert repo.spent[(spending.VISITORS, NOON.date())] == 100 + 270_000
+
+    @pytest.mark.asyncio
+    async def test_the_scripted_model_is_free_for_visitors_too(self, monkeypatch):
+        monkeypatch.setenv("ASSIST_MOCK_MODEL", "true")
+        visitors, repo = self._visitors(self.ONE_EUR * 5)
+        assert await visitors.refusal_for(MOCK) is None
+        await visitors.charge_for(MOCK, self.USAGE)
+        assert repo.spent[(spending.VISITORS, NOON.date())] == self.ONE_EUR * 5
+
+    def test_the_refusal_offers_signing_in(self):
+        exc = visitor_cap_refusal(datetime(2026, 11, 5, tzinfo=timezone.utc))
+        assert exc.status_code == 429
+        assert exc.detail["reason"] == "visitor_cap"
+        assert "Sign in" in exc.detail["message"]
+        assert exc.detail["reset_at"] == int(datetime(2026, 11, 5, tzinfo=timezone.utc).timestamp())

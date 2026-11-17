@@ -16,38 +16,30 @@ to get a product name wrong.
 """
 from dataclasses import dataclass
 
-#: The one local model on offer, by its stable id.
-_LOCAL_1_7B = "qwen3-1.7b"
+#: What a signed-in user's assistant runs unless they chose otherwise, what a
+#: signed-out visitor's runs, and what writes answers (src/ask/service.py). The
+#: owner's choice, 2026-11-04, from evals/results/2026-11-04-answer-bench.md: best
+#: value of 12 models.
+HOSTED_DEFAULT_ID = "deepseek-v4.1-flash"
 
 #: Stable id used in the API and stored against the user. Never a filename.
 #:
-#: What an id we don't know resolves to: the 1.7B, the same as a signed-out
-#: visitor gets, because it costs nothing and is always there. The 4B and 8B were
-#: taken off the menu on 2026-10-14: they share one integrated GPU with discussion
-#: moderation, and a single long assistant prompt on the 4B held it for over a
-#: minute (two at once, 160 s each).
-DEFAULT_MODEL_ID = _LOCAL_1_7B
+#: What an id we don't know resolves to. Until 2026-11-17 that was the free local
+#: Qwen3 1.7B, which also served every signed-out visitor; the owner retired it
+#: from the assistant that day ("too bad" to put in front of anyone), so there is
+#: one model on offer and everyone gets it. Its money is bounded by the per-user
+#: cap (src/assistant/spending.py) for people and by the visitors' daily cap for
+#: everyone else.
+DEFAULT_MODEL_ID = HOSTED_DEFAULT_ID
 
-#: What a signed-in user's assistant runs unless they chose the local model, and
-#: what writes answers (src/ask/service.py). The owner's choice, 2026-11-04, from
-#: evals/results/2026-11-04-answer-bench.md: best value of 12 models.
-HOSTED_DEFAULT_ID = "deepseek-v4.1-flash"
-
-#: Overrides HOSTED_DEFAULT_ID for a deployment. Testing and staging set it to the
-#: 1.7B, so that the e2e suite's accounts don't spend money by default.
+#: Overrides HOSTED_DEFAULT_ID for a deployment's signed-in default. Testing,
+#: staging and dast set it to the scripted model, so the e2e suite's accounts
+#: and the scanner don't spend money.
 DEFAULT_ENV = "ASSIST_DEFAULT_MODEL_ID"
 
-#: What a signed-out visitor gets. The smallest model we offer, named
-#: explicitly rather than taken as ``LOCAL_MODELS[0]``: that tuple is ordered
-#: for the UI ("fastest first"), and a reordering to put a recommended model
-#: at the top would silently hand anonymous traffic a bigger one. A test pins
-#: this to the smallest of LOCAL_MODELS so the two cannot drift.
-#:
-#: Anonymous turns are unauthenticated and not metered against an account, so
-#: the cheapest model is also the one whose cost an abusive caller cannot run
-#: up — and the shared llama-server is memory-bound enough to have been
-#: OOMKilled by ordinary load before now.
-ANONYMOUS_MODEL_ID = _LOCAL_1_7B
+#: The same for signed-out visitors' chat turns, read by `anonymous_model_id`.
+#: Only the scripted model (where it exists) or an offered model is honoured.
+ANON_ENV = "ASSIST_ANON_MODEL_ID"
 
 
 #: Providers of models we pay for ourselves, as opposed to llama-server.
@@ -134,32 +126,21 @@ class LocalModel:  # pylint: disable=too-many-instance-attributes
         return bool(self.provider)
 
 
-#: Order matters — this is the order the UI offers them in: the local
-#: model first, then the hosted ones.
+#: Order matters — this is the order the UI offers them in.
 #:
-#: The two are not one list ranked by speed. A local model's tokens_per_second
-#: is measured on our own hardware; a hosted one's is whatever the provider
-#: manages under load we do not control, and it bills per token. Sorting them
-#: together would rank a paid remote call above a free local one on a number
-#: that does not mean the same thing in both halves.
+#: Every entry is hosted. The local models left the assistant one by one: the 4B
+#: and 8B on 2026-10-14 (they share one integrated GPU with discussion moderation,
+#: which still runs the 4B), the 1.7B on 2026-11-17. A local one could come back
+#: as an entry with no `provider`; `resolve_route` still serves those from
+#: llama-server.
+#:
+#: The label carries the provider because the user is choosing where their
+#: question goes, not only how good the answer is: a turn on one of these
+#: leaves the cluster.
+#:
+#: DeepSeek V4.1 Flash is the one people get (owner, 2026-11-04 and 2026-11-17).
+#: The others stay for the evaluation harness and ASK_MODEL_ID, with in_chat=False.
 LOCAL_MODELS: tuple[LocalModel, ...] = (
-    LocalModel(
-        id=_LOCAL_1_7B, label="Qwen3 1.7B",
-        served_name="qwen3-1.7b-q4_k_m",
-        tokens_per_second=28, context_tokens=32768,
-    ),
-    # The 4B and 8B are not offered (see DEFAULT_MODEL_ID). The 4B still runs
-    # on the same llama-server, for discussion moderation only.
-    # Hosted. These are last because the list is ordered fastest-first for the
-    # UI and these are not the fastest — they are the most capable, and they
-    # bill per token.
-    #
-    # The label carries the provider because the user is choosing where their
-    # question goes, not only how good the answer is: a turn on one of these
-    # leaves the cluster.
-    #
-    # DeepSeek V4.1 Flash is the one people can pick (owner, 2026-11-04). The
-    # others stay for the evaluation harness and ASK_MODEL_ID, with in_chat=False.
     LocalModel(
         id="qwen3-30b", label="Qwen3 30B A3B [nebius]",
         served_name="Qwen/Qwen3-30B-A3B-Instruct-2507",
@@ -258,34 +239,26 @@ _BY_ID = {m.id: m for m in LOCAL_MODELS}
 
 
 def anonymous_model_id() -> str:
-    """The model a signed-out visitor gets. Always a local one.
+    """The model a signed-out visitor's chat turn runs on. The request never
+    names it: an unauthenticated caller must not be able to choose what answers,
+    or pick a dearer model than the one the visitors' cap was sized for.
 
-    ANONYMOUS_MODEL_ID is a constant someone can edit, and the constant alone
-    is a thin guard for what it protects: anonymous turns carry no account, no
-    metering and no per-user budget, so a hosted model here would let an
-    unauthenticated caller spend platform money at whatever rate they can
-    issue requests.
-
-    So this does not trust the constant. If it ever names a hosted model — or
-    one that no longer exists — the fallback is the first local entry, which
-    the ordering makes the smallest. A test pins the constant itself; this is
-    what happens if that test is ever deleted along with the mistake.
+    ASSIST_ANON_MODEL_ID may name the scripted model where it exists (testing,
+    staging, dast) or a model on offer here; anything else is the default. Money
+    is bounded by the visitors' daily cap (src/assistant/spending.py), checked
+    before the turn starts.
     """
-    model = _BY_ID.get(ANONYMOUS_MODEL_ID)
-    if model is not None and not model.hosted:
-        return model.id
-    return next(m.id for m in LOCAL_MODELS if not m.hosted)
+    import os                       # pylint: disable=import-outside-toplevel
+    wanted = os.environ.get(ANON_ENV, "").strip().lower()
+    return wanted if wanted and is_known(wanted) else HOSTED_DEFAULT_ID
 
 
 def default_for_people() -> str:
-    """What a signed-in user's assistant runs with no choice of their own.
-
-    Never a model that can't answer here: with no key for it, or a setting naming
-    something we don't offer, it is the local one.
-    """
+    """What a signed-in user's assistant runs with no choice of their own: the
+    deployment's setting if it names something we offer, otherwise the default."""
     import os                       # pylint: disable=import-outside-toplevel
     wanted = os.environ.get(DEFAULT_ENV, "").strip().lower() or HOSTED_DEFAULT_ID
-    return wanted if is_known(wanted) else DEFAULT_MODEL_ID
+    return wanted if is_known(wanted) else HOSTED_DEFAULT_ID
 
 
 def resolve(model_id: str | None) -> LocalModel:
@@ -342,7 +315,8 @@ def offered() -> tuple[LocalModel, ...]:
 
     A hosted model with no key configured is a dead option: picking it would
     fail every turn. Environments without the secret — a laptop, a fresh
-    namespace — therefore see only the local ones, the same way the scripted
+    namespace — therefore see none, and their turns fail with a message saying
+    the model is not configured (`resolve_route`), the same way the scripted
     e2e model appears only where it is configured.
     """
     return tuple(m for m in LOCAL_MODELS

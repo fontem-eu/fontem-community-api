@@ -19,7 +19,7 @@ from tests.ask_fakes import (
 )
 from src.ask.allowance import Allowance
 from src.assistant.audit_log import AuditLog
-from src.assistant.spending import DailySpend
+from src.assistant.spending import DailySpend, VisitorSpend
 from src.ask.answers import AnswerRepository
 from src.ask.routing import AskRouter
 from src.ask.service import AskService, AskStores
@@ -383,6 +383,10 @@ class InMemoryProvider(Provider):  # pylint: disable=too-many-public-methods
     @provide(scope=Scope.REQUEST)
     def daily_spend(self) -> DailySpend:
         return DailySpend(self._svc.setdefault("spend_repo", InMemorySpendRepository()))
+
+    @provide(scope=Scope.REQUEST)
+    def visitor_spend(self) -> VisitorSpend:
+        return VisitorSpend(self._svc.setdefault("visitor_spend_repo", InMemorySpendRepository()))
 
     @provide(scope=Scope.REQUEST)
     def ask_allowance(self) -> Allowance:

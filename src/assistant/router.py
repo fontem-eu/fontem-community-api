@@ -11,7 +11,6 @@ No business logic lives here.
 
 from collections.abc import AsyncGenerator
 from datetime import datetime
-import os
 from typing import Annotated
 from uuid import uuid4
 
@@ -28,7 +27,9 @@ from src.services.exceptions import NotFound
 from src.assistant.credential_repository import CredentialRepository, McpTokenRepository
 from src.assistant import local_models
 from src.assistant.model_prefs import ModelPreferenceRepository
-from src.assistant.spending import DailySpend, spend_cap_refusal
+from src.assistant.spending import (
+    DailySpend, VisitorSpend, spend_cap_refusal, visitor_cap_refusal,
+)
 from src.assistant.credentials import (
     SUPPORTED_PROVIDERS,
     CredentialEncryptionUnavailable,
@@ -249,6 +250,34 @@ class ModelChoiceResponse(BaseModel):
 # (not a Pydantic type) and crash /openapi.json with a 500.
 # ``response_class=`` tells FastAPI this is a streaming endpoint
 # without involving schema generation.
+async def _admit_visitor(request: Request, message: str, visitors: VisitorSpend) -> None:
+    """Refuse a signed-out turn before it starts, cheapest check first: the
+    length (an over-long message costs nothing), the address's own limit (per
+    IP, visitors only: signed-in callers must not share the internet's bucket),
+    then the visitors' daily cap, so a flood is turned away without a read."""
+    if len(message) > ANONYMOUS_MAX_PROMPT_CHARS:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"Message too long for a signed-out visitor "
+                f"({len(message)} characters; the limit is "
+                f"{ANONYMOUS_MAX_PROMPT_CHARS}). Sign in to ask longer "
+                f"questions."
+            ),
+        )
+    if not anonymous_assist_allowed(request):
+        raise HTTPException(
+            status_code=429,
+            detail=(
+                "Too many assistant requests from this address. Sign in "
+                "to continue, or try again later."
+            ),
+        )
+    reset_at = await visitors.refusal_for(local_models.anonymous_model_id())
+    if reset_at is not None:
+        raise visitor_cap_refusal(reset_at)
+
+
 @router.post(
     "/chat/stream",
     response_class=StreamingResponse,
@@ -265,7 +294,9 @@ class ModelChoiceResponse(BaseModel):
         },
         422: {"description": "The prompt exceeds the anonymous character cap."},
         429: {"description": ("The anonymous per-IP allowance for this window is "
-                              "spent, or the user's daily spending cap is reached.")},
+                              "spent, today's cap on all signed-out turns is "
+                              "reached (reason visitor_cap), or the user's daily "
+                              "spending cap is (reason spend_cap).")},
     },
 )
 @inject
@@ -282,42 +313,21 @@ async def chat_stream(
     model_prefs: FromDishka[ModelPreferenceRepository],
     achievements: FromDishka[AchievementService],
     spend: FromDishka[DailySpend],
+    visitors: FromDishka[VisitorSpend],
     user: Annotated[User | None, Depends(get_optional_user)],
 ):
     """Stream an assistant reply via SSE.
 
-    Open to signed-out visitors, who get a reduced assistant: the smallest
-    model, `navigate` as its only tool, and nothing persisted. The service
+    Open to signed-out visitors, who get a reduced assistant: `navigate` as its
+    only tool, nothing persisted, and a daily cap on what all of their turns
+    together may cost. The service
     decides all of that from ``user_id is None`` — the shape of a reduced
     turn is a property of the turn, not of this transport. What belongs here
     is only what the request itself knows: whether there is a user at all,
     and which address is asking.
     """
     if user is None:
-        # Checked before the rate limit, so an over-long message costs the
-        # caller nothing: being told the rule and being charged for breaking
-        # it at the same time is a bad way to meet a limit.
-        if len(body.message) > ANONYMOUS_MAX_PROMPT_CHARS:
-            raise HTTPException(
-                status_code=422,
-                detail=(
-                    f"Message too long for a signed-out visitor "
-                    f"({len(body.message)} characters; the limit is "
-                    f"{ANONYMOUS_MAX_PROMPT_CHARS}). Sign in to ask longer "
-                    f"questions."
-                ),
-            )
-        # Per IP, and only on this branch — signed-in callers are accounted
-        # for by account elsewhere and must not share a bucket with the
-        # internet at large.
-        if not anonymous_assist_allowed(request):
-            raise HTTPException(
-                status_code=429,
-                detail=(
-                    "Too many assistant requests from this address. Sign in "
-                    "to continue, or try again later."
-                ),
-            )
+        await _admit_visitor(request, body.message, visitors)
         req = ChatRequest(
             user_id=None,
             conversation_key=body.conversation_key,
@@ -878,14 +888,15 @@ async def list_credentials(
     """Which providers the caller has configured. Never the keys."""
     return {
         "supported": list(SUPPORTED_PROVIDERS),
-        # What the user gets with no key of their own. Reported by the
-        # server rather than hardcoded in the frontend so swapping the
-        # hosted weights does not need a web release. Null when no local
-        # server is configured, which is the frontend's signal to go back
-        # to saying a key is required.
+        # What the user gets with no key of their own, by its label. Reported
+        # by the server rather than hardcoded in the frontend so changing the
+        # model does not need a web release. Null when this deployment offers
+        # no built-in model (no provider key), which is the frontend's signal
+        # to go back to saying a key is required. It named LOCAL_LLM_MODEL
+        # until the local model left the assistant (2026-11-17).
         "builtin": (
-            {"model": os.environ.get("LOCAL_LLM_MODEL", "qwen3-1.7b")}
-            if os.environ.get("LOCAL_LLM_URL")
+            {"model": local_models.resolve(local_models.default_for_people()).label}
+            if local_models.offered()
             else None
         ),
         "credentials": [c.as_dict() for c in await repo.list_for_user(user.id)],

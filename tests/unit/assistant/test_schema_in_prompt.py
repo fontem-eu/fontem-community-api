@@ -22,7 +22,6 @@ from src.assistant.service import AssistantService, ChatRequest
 SCHEMA_BLOCK = "Graph schema (live, from the platform):\n  (Contract)-[:AWARDED_TO]->(Company)"
 
 HOSTED = "gpt-oss-120b"     # 131k context — clears the threshold
-LOCAL = "qwen3-8b"          # 32k — stays below it
 
 
 class _FakeSchema:
@@ -80,10 +79,10 @@ def test_a_hosted_model_carries_the_schema_in_prefill():
     assert SCHEMA_BLOCK in proxy.payloads[0]["system"]
 
 
-def test_a_local_model_does_not_pay_for_it():
+def test_a_local_model_does_not_pay_for_it(small_local_model):
     schema = _FakeSchema()
     svc, proxy = _service(schema)
-    _run(_say(svc, LOCAL))
+    _run(_say(svc, small_local_model.id))
     assert SCHEMA_BLOCK not in proxy.payloads[0]["system"]
     assert schema.calls == 0, "below the tier, the server is not even asked"
 

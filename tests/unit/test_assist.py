@@ -18,7 +18,7 @@ from datetime import datetime, timezone
 import pytest
 
 from src.api.di import _DEFAULT_SYSTEM_PROMPT
-from src.api.rate_limit import ANONYMOUS_ASSIST_LIMIT, limiter
+from src.api.rate_limit import ANONYMOUS_ASSIST_LIMITS, limiter
 from src.assistant import local_models, navigation, schema_context, spending, tool_budget
 from src.assistant.context import TurnLimits
 from src.assistant.engine_tools import ANONYMOUS_TOOLS, turn_tool_specs
@@ -219,11 +219,14 @@ class TestAssistRouter:
         assert resp.status_code == 422
 
     @pytest.mark.parametrize(("model", "status"), [
-        ("deepseek-v4.1-flash", 429), ("qwen3-1.7b", 200),
+        ("deepseek-v4.1-flash", 429), ("mock-e2e", 200),
     ])
     @pytest.mark.usefixtures("fake_assistant")
+    # pylint: disable-next=too-many-arguments,too-many-positional-arguments
     def test_at_the_cap_only_the_model_we_pay_for_is_refused(
-            self, client, services, model, status):
+            self, client, services, model, status, monkeypatch):
+        # The scripted model is the one free model left (where it exists).
+        monkeypatch.setenv("ASSIST_MOCK_MODEL", "true")
         services["model_pref_repository"] = _ChosenModel(model)
         user_id = asyncio.get_event_loop().run_until_complete(
             seed_user(services["user_repo"], "user-1")
@@ -403,42 +406,24 @@ class TestAnonymousAssistant:
 
     # ── the model is ours to choose ────────────────────────────
 
-    def test_the_turn_asks_for_the_least_powerful_model(self, client, recording):
+    def test_the_turn_asks_for_the_visitors_model(self, client, recording):
         _anon_post(client)
         proxy, _ = recording
-        assert proxy.payloads[0]["local_model_id"] == \
-            local_models.ANONYMOUS_MODEL_ID
+        assert proxy.payloads[0]["local_model_id"] == local_models.anonymous_model_id()
 
-    def test_the_anonymous_model_is_the_smallest_one_offered(self):
-        # ANONYMOUS_MODEL_ID is written out rather than derived from the
-        # order of LOCAL_MODELS, so this is what stops the two drifting:
-        # reorder that tuple, or add a smaller model, and this fails.
-        def billions(model) -> float:
-            # "qwen3-1.7b" -> 1.7. True of every LOCAL id; the hosted ones are
-            # named after their product ("minimax-m3", "ox-alpha") and carry no
-            # parseable size, which is fine because they are excluded below.
-            return float(model.id.rsplit("-", 1)[1].rstrip("b"))
-
-        chosen = local_models.resolve(local_models.ANONYMOUS_MODEL_ID)
-        assert chosen.id == local_models.ANONYMOUS_MODEL_ID, \
-            "the anonymous model must be one we actually offer"
-        # Never a hosted model: an anonymous turn carries no account and no
-        # metering, so one we pay for is billable by anyone who can reach the
-        # endpoint. local_models.anonymous_model_id() enforces this; this is
-        # the second pair of eyes on the constant it reads.
-        assert not chosen.hosted, \
-            "the anonymous model must not be one the platform pays for"
-        local = [m for m in local_models.LOCAL_MODELS if not m.hosted]
-        assert billions(chosen) == min(billions(m) for m in local)
+    def test_visitors_get_the_hosted_default(self):
+        # The owner's call of 2026-11-17: the local 1.7B is gone, and signed-out
+        # visitors get the same model as everyone else. What bounds its cost is
+        # the visitors' daily cap, not the choice of model.
+        assert local_models.anonymous_model_id() == local_models.HOSTED_DEFAULT_ID
 
     def test_the_caller_cannot_name_the_model(self, client, recording):
         # Pinned on the outcome rather than the absence of a field: if a
         # model ever becomes part of the body, it must not become a way to
-        # spend the big one without an account.
-        _anon_post(client, local_model_id="qwen3-8b", model="qwen3-8b")
+        # choose what answers without an account.
+        _anon_post(client, local_model_id="kimi-k3", model="kimi-k3")
         proxy, _ = recording
-        assert proxy.payloads[0]["local_model_id"] == \
-            local_models.ANONYMOUS_MODEL_ID
+        assert proxy.payloads[0]["local_model_id"] == local_models.anonymous_model_id()
 
     def test_no_credential_travels_with_an_anonymous_turn(self, client, recording):
         _anon_post(client)
@@ -608,7 +593,7 @@ class TestAnonymousPromptCap:
         limiter.enabled = True
         limiter.reset()
         try:
-            for _ in range(int(ANONYMOUS_ASSIST_LIMIT.split("/", maxsplit=1)[0]) + 5):
+            for _ in range(int(ANONYMOUS_ASSIST_LIMITS[0].split("/", maxsplit=1)[0]) + 5):
                 resp = _anon_post(
                     client, message="x" * (ANONYMOUS_MAX_PROMPT_CHARS + 1))
                 assert resp.status_code == 422
@@ -700,7 +685,7 @@ class TestAnonymousRateLimit:
 
     @staticmethod
     def _allowance() -> int:
-        return int(ANONYMOUS_ASSIST_LIMIT.split("/", maxsplit=1)[0])
+        return int(ANONYMOUS_ASSIST_LIMITS[0].split("/", maxsplit=1)[0])
 
     @staticmethod
     def _turn(client, ip, **headers):
@@ -716,6 +701,25 @@ class TestAnonymousRateLimit:
             assert self._turn(client, "203.0.113.9").status_code == 200, \
                 f"turn {i} should have been served"
         assert self._turn(client, "203.0.113.9").status_code == 429
+
+    def test_an_ip_is_cut_off_after_its_daily_allowance(self, client, recording, monkeypatch):
+        # Forty a day, so the visitors' daily cap is left to many visitors and
+        # not spent by one address. Shortened here; the hour is left wide open.
+        monkeypatch.setattr("src.api.rate_limit.ANONYMOUS_ASSIST_LIMITS", ("100/hour", "3/day"))
+        for _ in range(3):
+            assert self._turn(client, "203.0.113.7").status_code == 200
+        assert self._turn(client, "203.0.113.7").status_code == 429
+
+    def test_a_refused_turn_spends_no_other_window(self, client, recording, monkeypatch):
+        # Spent hour, open day: refusals must not eat the day's allowance too.
+        monkeypatch.setattr("src.api.rate_limit.ANONYMOUS_ASSIST_LIMITS", ("1/hour", "3/day"))
+        assert self._turn(client, "203.0.113.8").status_code == 200
+        for _ in range(5):
+            assert self._turn(client, "203.0.113.8").status_code == 429
+        monkeypatch.setattr("src.api.rate_limit.ANONYMOUS_ASSIST_LIMITS", ("100/hour", "3/day"))
+        assert self._turn(client, "203.0.113.8").status_code == 200
+        assert self._turn(client, "203.0.113.8").status_code == 200
+        assert self._turn(client, "203.0.113.8").status_code == 429
 
     def test_the_limit_is_per_ip(self, client, recording):
         for _ in range(self._allowance()):

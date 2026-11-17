@@ -22,7 +22,7 @@ import os
 import httpx
 import pytest
 
-from src.assistant import mock_llm
+from src.assistant import local_models, mock_llm
 
 pytestmark = pytest.mark.usefixtures("mock_enabled")
 
@@ -210,8 +210,6 @@ class TestItDoesNotExistUnlessSwitchedOn:
             assert resp.status_code == 404
 
     def test_the_id_is_not_selectable_when_disabled(self, monkeypatch):
-        # pylint: disable-next=import-outside-toplevel
-        from src.assistant import local_models
         monkeypatch.setenv("ASSIST_MOCK_MODEL", "true")
         assert local_models.is_known(mock_llm.MOCK_MODEL_ID)
         monkeypatch.delenv("ASSIST_MOCK_MODEL", raising=False)
@@ -220,8 +218,6 @@ class TestItDoesNotExistUnlessSwitchedOn:
     def test_it_is_never_in_the_model_picker(self, monkeypatch):
         # Offered to nobody, in any environment: it is a test fixture, not a
         # product choice, and a user who picked it would get a script.
-        # pylint: disable-next=import-outside-toplevel
-        from src.assistant import local_models
         monkeypatch.setenv("ASSIST_MOCK_MODEL", "true")
         assert mock_llm.MOCK_MODEL_ID not in [
             m["id"] for m in local_models.as_dicts()]
@@ -319,17 +315,17 @@ class TestRouting:
         assert route.base_url == "http://api/mock-llm/v1"
         assert route.model == mock_llm.MOCK_MODEL_ID
 
-    def test_without_a_url_it_falls_through_to_the_real_models(self):
+    def test_without_a_url_it_falls_through_to_the_real_models(self, platform_key):  # pylint: disable=unused-argument
         # A half-configured environment must not send a turn to a dead
         # address; it gets the default model instead.
         route, _ = self._route(mock_url="")
-        assert route.base_url == "http://llama:8080/v1"
+        assert route.base_url == local_models.NEBIUS_BASE_URL
         assert route.model != mock_llm.MOCK_MODEL_ID
 
-    def test_it_never_routes_when_the_flag_is_off(self, monkeypatch):
+    def test_it_never_routes_when_the_flag_is_off(self, monkeypatch, platform_key):  # pylint: disable=unused-argument
         monkeypatch.delenv("ASSIST_MOCK_MODEL", raising=False)
         route, _ = self._route(mock_url="http://api/mock-llm")
-        assert route.base_url == "http://llama:8080/v1"
+        assert route.base_url == local_models.NEBIUS_BASE_URL
 
     def test_a_caller_key_still_wins_nothing_from_the_mock(self):
         # A turn spending someone's own key must go to their provider, not

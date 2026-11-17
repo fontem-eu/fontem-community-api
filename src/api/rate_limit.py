@@ -74,7 +74,7 @@ def scaled_count(count: int) -> int:
     """
     return count * RATE_LIMIT_MULTIPLIER
 
-#: What one IP may spend on the signed-out assistant per hour.
+#: What one IP may spend on the signed-out assistant, per hour and per day.
 #:
 #: Deliberately not a `@limiter.limit` decorator on the handler. That
 #: decorator counts every call to the route, and the route also serves
@@ -83,19 +83,21 @@ def scaled_count(count: int) -> int:
 #: STORY-12 broke (see `client_ip`); this is checked in the handler, on
 #: the anonymous branch only.
 #:
-#: The number is set by what an anonymous turn actually costs: a turn on the
-#: shared llama-server, which is memory-bound and has been OOMKilled by
-#: ordinary load before now. Twenty is generous for finding your way around
-#: a site and far too few to be worth pointing a script at.
-ANONYMOUS_ASSIST_LIMIT = "20/hour"
+#: Signed-out turns run on the hosted model since 2026-11-17, at about a fifth of
+#: a cent each. What bounds the bill is the visitors' daily cap
+#: (src/assistant/spending.py VisitorSpend), shared by all of them; these keep one
+#: address from spending all of it. Twenty an hour is generous for finding your
+#: way around a site, and forty a day leaves the cap to many visitors, not one.
+ANONYMOUS_ASSIST_LIMITS = ("20/hour", "40/day")
 
 
 def anonymous_assist_allowed(request: Request) -> bool:
     """Whether this IP may have another signed-out assistant turn.
 
-    Returns True (and records the hit) when there is room, False when the
-    caller has spent the hour's allowance. Honours ``limiter.enabled`` so
-    the suite's bursts behave the same way they do for every other limit.
+    Returns True (and records the hit against every window) when there is room
+    in all of them, False when any is spent, recording nothing. Honours
+    ``limiter.enabled`` so the suite's bursts behave the same way they do for
+    every other limit.
     """
     if not limiter.enabled:
         return True
@@ -103,9 +105,15 @@ def anonymous_assist_allowed(request: Request) -> bool:
     # module-level parse would need the import to succeed before the app can
     # start, for a value that is only read on an anonymous request.
     from limits import parse  # pylint: disable=import-outside-toplevel
-    return limiter.limiter.hit(
-        parse(scaled(ANONYMOUS_ASSIST_LIMIT)), "anon-assist", client_ip(request),
-    )
+    windows = [parse(scaled(limit)) for limit in ANONYMOUS_ASSIST_LIMITS]
+    address = client_ip(request)
+    # Tested first, then counted in every window: a turn refused by one window
+    # must not spend the others.
+    if not all(limiter.limiter.test(w, "anon-assist", address) for w in windows):
+        return False
+    for window in windows:
+        limiter.limiter.hit(window, "anon-assist", address)
+    return True
 
 
 #: Routing a query is an embedding and a lookup; this only stops a flood.

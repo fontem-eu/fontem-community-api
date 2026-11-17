@@ -250,19 +250,10 @@ _TOOL_LABELS = {
 _MISTRAL_URL = "https://api.mistral.ai/v1/chat/completions"
 _DEFAULT_MODEL = "mistral-small-latest"
 
-#: The cluster-local llama.cpp server (Qwen3 1.7B). Shared by every
-#: environment — see gitops/infra/llm-service.yaml. Empty when unset, in
-#: which case the assistant needs a user-supplied key as before.
-_LOCAL_URL = ""
-_LOCAL_MODEL = "qwen3-1.7b"
 #: Provider id for the built-in model. Deliberately not a vendor name:
 #: which weights we host is an operational detail, and users should not
 #: have to re-pick a provider when it changes.
 LOCAL_PROVIDER = "local"
-
-#: Named here so the fallback below reads as a decision rather than a
-#: magic string.
-DEFAULT_LOCAL_MODEL_ID = local_models.DEFAULT_MODEL_ID
 
 #: Where a bring-your-own-key turn is sent, per provider.
 #:
@@ -339,15 +330,13 @@ def _platform_hosted(chosen) -> Route | None:
 def _cluster_local(local_url: str, chosen) -> Route:
     """The cluster-local server. No key: it must never be handed a secret.
 
-    A hosted id reaching here means its key is not configured — `_platform_hosted`
-    declined it. Its served_name is a provider's name ("openai/gpt-oss-120b"),
-    which llama-server has never heard of, so fall back to the default rather
-    than asking for a model that cannot exist. A preference outliving its key
-    must degrade, not 404.
+    Only a model with no provider gets here; a hosted one without its key is
+    refused in `resolve_route` rather than sent to llama-server, which has
+    never heard of a provider's model name. None is offered today (the last
+    local model left the assistant on 2026-11-17), so this is the path a local
+    entry would take if one came back.
     """
-    served = (local_models.resolve(DEFAULT_LOCAL_MODEL_ID)
-              if chosen.hosted else chosen).served_name
-    return Route(local_url.rstrip("/") + "/v1", "", served,
+    return Route(local_url.rstrip("/") + "/v1", "", chosen.served_name,
                  local=True, timeout=300.0)
 
 
@@ -368,13 +357,12 @@ def resolve_route(
     Order, and it is the whole contract:
       1. The caller supplied a key for a hosted provider — spend theirs.
       2. The scripted e2e model, which stands in for the cluster-local one.
-      3. A built-in hosted model the platform pays for.
-      4. The cluster-local server, with NO key attached.
+      3. A built-in hosted model the platform pays for — or, when its key is
+         not configured here, an error saying so.
+      4. The cluster-local server, with NO key attached, for a model with no
+         provider (none is offered since 2026-11-17).
       5. None of those — an error the caller can render, not an exception
          mid-stream.
-
-    Case 4 is why this exists: the assistant used to be unusable until you
-    pasted an API key, which meant almost nobody used it.
 
     Steps 2 and 3 sit after the credential branch, never before it. Ahead of
     it, a user with their own provider key whose stored id happened to match
@@ -392,14 +380,17 @@ def resolve_route(
         return Route(mock_url.rstrip("/") + "/v1", "", mock_llm.MOCK_MODEL_ID,
                      local=True, timeout=60.0), ""
 
-    # `resolve` falls back to the default for unknown ids, so the hosted branch
-    # is only reached for an id that really is hosted AND has a key — an
-    # unconfigured environment falls through to llama-server rather than to a
-    # 401 mid-stream.
+    # `resolve` falls back to the default for unknown ids. A hosted model with no
+    # key here is not configured in this environment: say so, rather than send
+    # a provider's model name to llama-server, which used to stand in for it
+    # with the 1.7B and now has nothing to stand in with.
     chosen = local_models.resolve(local_model_id)
     hosted = _platform_hosted(chosen)
     if hosted is not None:
         return hosted, ""
+    if chosen.hosted:
+        return None, (f"the assistant's model ({chosen.label}) is not configured "
+                      "here: no key for its provider")
 
     if local_url:
         return _cluster_local(local_url, chosen), ""

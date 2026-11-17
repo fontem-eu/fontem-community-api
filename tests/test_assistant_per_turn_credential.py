@@ -54,16 +54,17 @@ def test_two_turns_with_different_keys_do_not_bleed_into_each_other():
     assert b.api_key == "sk-bob"
 
 
-def test_a_keyed_turn_does_not_change_the_next_keyless_one():
+def test_a_keyed_turn_does_not_change_the_next_keyless_one(platform_key):
     # The actual leak shape: user A pays, user B arrives with nothing, and
-    # B's turn must go to the local model rather than spending A's key.
+    # B's turn must go to the built-in model (DeepSeek on the platform's own
+    # Nebius key since 2026-11-17) rather than spending A's key.
     resolve_route({"provider": "mistral", "api_key": "sk-alice"},
                   local_url=LOCAL, local_model_id=None, default_model="m")
     after, err = resolve_route({}, local_url=LOCAL, local_model_id=None,
                                default_model="m")
     assert err == ""
-    assert after.local is True
-    assert after.api_key == ""
+    assert after.api_key == platform_key
+    assert "mistral" not in after.base_url
 
 
 def test_no_key_and_no_local_model_is_an_error_the_user_can_act_on():

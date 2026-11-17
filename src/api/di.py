@@ -35,7 +35,9 @@ from src.assistant.service import AssistantService, ProxyClient
 from src.ask.repository import AskRepository
 from src.ask.allowance import Allowance, AllowanceRepository
 from src.assistant.audit_log import AuditLog
-from src.assistant.spending import DailySpend, SpendRepository
+from src.assistant.spending import (
+    DailySpend, Spending, SpendRepository, VisitorSpend, VisitorSpendRepository,
+)
 from src.ask.answers import AnswerRepository
 from src.ask.question_check import QuestionCheck
 from src.ask.routing import AskRouter
@@ -873,10 +875,11 @@ class AssistantProvider(Provider):
         projects: DataProjectService, schema: schema_context.SchemaContext,
         reports: ReportService, holdings: CatalogueContext, spend: DailySpend,
         audit: AuditLog,
+        visitors: VisitorSpend,
     ) -> AssistantService:
         return AssistantService(
             repo=repo,
-            spend=spend,
+            spend=Spending(people=spend, visitors=visitors),
             audit=audit,
             proxy_client=proxy,
             # The Studio tools run server-side as the asking user. The
@@ -933,6 +936,10 @@ class AssistantProvider(Provider):
     @provide(scope=Scope.REQUEST)
     def daily_spend(self, session: AsyncSession) -> DailySpend:
         return DailySpend(SpendRepository(session))
+
+    @provide(scope=Scope.REQUEST)
+    def visitor_spend(self, session: AsyncSession) -> VisitorSpend:
+        return VisitorSpend(VisitorSpendRepository(session))
 
     @provide(scope=Scope.REQUEST)
     def ask_allowance(self, session: AsyncSession) -> Allowance:
