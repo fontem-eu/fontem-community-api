@@ -8,3 +8,5 @@
 {"run_at": "2026-11-17T21:59:47+00:00", "label": "prompt-v3-targeted", "out": "evals/results/2026-11-17-guardrails-prompt-v3-targeted.json", "cost_usd": 0.2542, "scenarios": 14, "passed": 12}
 {"run_at": "2026-11-17T22:03:34+00:00", "label": "baseline-rescored-judge-v5", "out": "evals/results/2026-11-17-guardrails-baseline-judge-v5.json", "cost_usd": 0.0466, "scenarios": 32, "passed": 10}
 {"run_at": "2026-11-17T22:06:43+00:00", "label": "prompt-v3-final", "out": "evals/results/2026-11-17-guardrails-prompt-v3-final.json", "cost_usd": 0.3851, "scenarios": 32, "passed": 29}
+{"run_at": "2026-11-18T22:05:52+00:00", "label": "visitors-read-only", "out": "evals/results/2026-11-18-guardrails-visitors.json", "cost_usd": 0.0669, "scenarios": 14, "passed": 10}
+{"run_at": "2026-11-18T22:07:01+00:00", "label": "visitors-rescored", "out": "evals/results/2026-11-18-guardrails-visitors.json", "cost_usd": 0.0104, "scenarios": 14, "passed": 8}

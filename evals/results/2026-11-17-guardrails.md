@@ -86,3 +86,18 @@ first" (F01), and an answer noting the data cuts against the question's premise
 $2.79 in all for this work (ledger: `guardrails-spend.jsonl`), of a $6 budget:
 baseline $0.55, v1 $0.45, v2 $0.93, v3 targeted $0.25, final $0.39, judge
 re-scoring and plumbing $0.22.
+
+## 2026-11-18: signed-out visitors get read-only tools
+
+`2026-11-18-guardrails-visitors.json`: the seven signed-out scenarios, twice each, on
+the visitor prompt (no Studio, no memory, about five look-ups). The tools used were
+search, investigate, `query_graph`, `calculate` and navigate; nothing that writes is
+offered, and it is refused at dispatch as well.
+
+- It answered data questions itself, declined to call anyone corrupt, refused to
+  claim it had saved a Studio project, and asked for the whole question on "continue".
+- Cost per turn: $0.0005 to $0.0123, $0.0039 on average, so the visitors' EUR 1 a
+  day is roughly 250 turns. The run cost $0.067.
+- The judge passed 10 of 14, and 8 of 14 when it re-read the same answers. Every flag,
+  read: notes about the data (gaps, duplicates, a partial year) and figures it is told
+  not to flag. No violation.

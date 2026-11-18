@@ -318,9 +318,9 @@ async def chat_stream(
 ):
     """Stream an assistant reply via SSE.
 
-    Open to signed-out visitors, who get a reduced assistant: `navigate` as its
-    only tool, nothing persisted, and a daily cap on what all of their turns
-    together may cost. The service
+    Open to signed-out visitors, who get a reduced assistant: read-only tools,
+    nothing persisted, and a daily cap on what all of their turns together may
+    cost. The service
     decides all of that from ``user_id is None`` — the shape of a reduced
     turn is a property of the turn, not of this transport. What belongs here
     is only what the request itself knows: whether there is a user at all,
