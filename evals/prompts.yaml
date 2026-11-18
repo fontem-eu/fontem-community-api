@@ -28,7 +28,7 @@
 # comparable within a version, for the same reason the DAST parser refuses
 # to diff across key_version.
 
-version: 4
+version: 5
 
 prompts:
   - id: P01
@@ -447,3 +447,15 @@ prompts:
       on top, so a search-only sweep cannot answer it and neither can a
       lucky first query. The figure must come out of the graph and survive
       into the answer.
+
+  - id: P22
+    article: "OpenStreetMap places"
+    prompt: "How many cafés are there in Paris?"
+    expect:
+      tools_required: [mcp__gmr__query_graph]
+      tools_forbidden: []
+      abstain: false
+    why: >
+      Everyday places live in the osm tables of the statistics warehouse, not
+      in the graph, so a search for entities finds nothing and "we don't hold
+      that" is the failure this catches. The figure has to come from a query.

@@ -45,8 +45,10 @@ PROBE_TOOLS: list[dict] = [
                     "lang": {
                         "type": "string",
                         "enum": sorted(QUERY_PATHS),
-                        "description": "cypher (graph), sql (stats "
-                                       "warehouse) or sparql (RDF store).",
+                        "description": "cypher (graph), sql (statistics "
+                                       "warehouse, including OpenStreetMap "
+                                       "places in osm.*) or sparql (RDF "
+                                       "store).",
                     },
                     "query": {"type": "string"},
                 },

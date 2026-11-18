@@ -219,7 +219,8 @@ STUDIO_TOOLS: list[dict] = [
                 "table of rows that plots combine. `lang` selects the store "
                 "the query runs against: 'cypher' is the knowledge graph "
                 "(companies, contracts, ownership), 'sql' is the statistics "
-                "warehouse (Eurostat observations by region and year), "
+                "warehouse (Eurostat observations by region and year, and "
+                "OpenStreetMap places in the osm.* tables), "
                 "'sparql' is the RDF store (EU legislation from EUR-Lex, "
                 "EuroVoc and Wikidata; no companies or contracts). Each "
                 "store speaks only its own language. "
@@ -242,8 +243,9 @@ STUDIO_TOOLS: list[dict] = [
                         "type": "string",
                         "enum": list(QUERY_LANGS),
                         "description": (
-                            "cypher = Neo4j graph, sql = Eurostat/stats "
-                            "warehouse, sparql = Virtuoso RDF."
+                            "cypher = Neo4j graph, sql = stats warehouse "
+                            "(Eurostat, OpenStreetMap places), sparql = "
+                            "Virtuoso RDF."
                         ),
                     },
                     "query": {
@@ -392,7 +394,8 @@ PROPOSE_QUERY_TOOL: dict = {
                         "The query language, which picks the store: cypher "
                         "for the Neo4j graph (companies, contracts, "
                         "authorities, lobbyists), sql for the statistics "
-                        "(Eurostat), sparql for Virtuoso (legislation, "
+                        "(Eurostat) and OpenStreetMap places, sparql for "
+                        "Virtuoso (legislation, "
                         "Wikidata and anything else only held as RDF). "
                         "Omit to keep the open query's language; set it when "
                         "the question needs a different store."

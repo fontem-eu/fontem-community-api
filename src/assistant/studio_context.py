@@ -34,7 +34,8 @@ _PROPOSAL_GUIDE = (
     "a candidate before proposing it, use mcp__gmr__query_graph (read-only). "
     "The language is yours to choose, not fixed by the open query: it picks "
     "the store. Cypher for the Neo4j graph (companies, contracts, "
-    "authorities, lobbyists), sql for the statistics, sparql for Virtuoso "
+    "authorities, lobbyists), sql for the statistics and OpenStreetMap "
+    "places, sparql for Virtuoso "
     "(legislation, Wikidata, anything only held as RDF). Pass `lang` when "
     "the question needs a different store than the open query uses."
 )

@@ -242,6 +242,11 @@ once, then query with every dimension filtered, or slices get added together. \
 Money in the WID datasets is in each country's own currency (Sweden's is kronor): \
 divide by `xlceux` in `wid_macro`, local currency per euro, before adding \
 countries up or comparing them with a sum in euros.
+- Places (cafés, schools, pharmacies, factories, data centres and the like) and \
+country, region and city boundaries are OpenStreetMap data in the `osm.*` tables: \
+read the `store-places` article with `get_doc`, then query them with lang=sql. A \
+count is what has been mapped, not a census: say so, and credit OpenStreetMap \
+contributors.
 @DERIVING@
 - Look at the data before answering. Every figure about the world must come \
 from a tool result in this turn; use `calculate` for anything you derive. No \

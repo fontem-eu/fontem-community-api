@@ -129,8 +129,8 @@ def _group(rows: list[dict], theme_key: str, label_key: str) -> dict[str, list[s
 def _graph_lines(producers: list, nodes: dict) -> list[str]:
     """Producer descriptions when we have them, node counts when we do not."""
     if producers:
-        lines = ["Sources in the knowledge graph — searchable with the "
-                 "entity tools:"]
+        lines = ["Sources, in the knowledge graph and searchable with the "
+                 "entity tools unless the entry says otherwise:"]
         for prod in producers:
             label = prod.get("label") or prod.get("producer") or ""
             line = f"- {label}: {prod.get('summary') or ''}"
