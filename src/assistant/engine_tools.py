@@ -98,12 +98,14 @@ OFFERED_BUILTINS = (
 OFFERED_GENERATED = ("get_doc", "get_schema")
 
 
-#: The only tool a signed-out visitor is offered. Everything else either
-#: writes to an account (Studio, propose_edit) or spends fontem-api calls on
-#: an unauthenticated caller's behalf (search, investigate, get_doc).
-#: Navigating is the one thing that needs no account and costs us nothing:
-#: the site map came from the client and the answer goes back to the client.
-ANONYMOUS_TOOLS = frozenset({navigation.NAVIGATE_TOOL_NAME})
+#: What a signed-out visitor may use: open a page, and read the data, the same
+#: read-only tools a visitor's search-bar answer already has (harness.DATA_TOOLS)
+#: plus the documentation and the schema. Since 2026-11-18; navigate alone before.
+#: Nothing here writes, and it is an allowlist: a tool added later stays withheld
+#: until someone decides otherwise. What it costs is bounded by the visitors'
+#: daily cap (src/assistant/spending.py) and a short step budget (service.py).
+ANONYMOUS_TOOLS = frozenset({navigation.NAVIGATE_TOOL_NAME, *harness.DATA_TOOLS,
+                             *OFFERED_GENERATED})
 
 
 #: What a small-context model is offered. The full surface is 16+ tools on
@@ -195,8 +197,8 @@ def allowed_tools_for(payload: dict) -> frozenset | None:
     """The dispatch-time allowlist for a turn, None for no restriction.
 
     The second gate behind the offered surface, for the callers that have
-    no account: the wayfinder may navigate, a signed-out search-bar answer
-    may read the data and record what it found. Both engines ask this one
+    no account: a visitor's chat may read the data and open pages, a signed-out
+    search-bar answer may read the data and record what it found. Both engines ask this one
     question when they build the turn's tool context.
     """
     if payload.get("ask_mode"):
@@ -259,10 +261,11 @@ def turn_tool_specs(gen_tools: list[dict], has_editor: bool,
     approval and application are UI concerns, reading and writing the
     user's own projects are not.
 
-    `anonymous` collapses all of that to navigate alone. It is an allowlist
-    rather than a set of subtractions on purpose: a tool added later is
-    withheld from signed-out callers until someone decides otherwise, which
-    is the direction an unauthenticated surface should fail in.
+    `anonymous` collapses all of that to ANONYMOUS_TOOLS, the read-only ones.
+    It is an allowlist rather than a set of subtractions on purpose: a tool
+    added later is withheld from signed-out callers until someone decides
+    otherwise, which is the direction an unauthenticated surface should fail
+    in.
 
     `studio_editor` is the Studio's own has_editor: the user has a query
     open, so there is a surface to propose new text into. Gated like the
@@ -272,21 +275,21 @@ def turn_tool_specs(gen_tools: list[dict], has_editor: bool,
     would reach for update_query and be refused.
     """
     if anonymous:
-        # No site map, no tools: navigate is meaningless without routes to
-        # validate against, and offering a tool that cannot succeed only
-        # gives a small model something to fail at.
-        return [navigation.navigate_tool_schema()] if nav_routes else []
-
-    offered = COMPACT_BUILTINS if compact else OFFERED_BUILTINS
-    builtins = [t for t in _builtin_tools()
-                if t["function"]["name"] in offered]
-    specs = list(navigation.scope_tools(builtins, has_editor=has_editor))
-    studio = [t for t in studio_tools.STUDIO_TOOLS
-              if not compact
-              or t["function"]["name"] in COMPACT_STUDIO]
-    specs = specs + studio
-    if studio_editor:
-        specs.append(studio_tools.PROPOSE_QUERY_TOOL)
+        specs = [t for t in _builtin_tools()
+                 if t["function"]["name"] in ANONYMOUS_TOOLS]
+    else:
+        offered = COMPACT_BUILTINS if compact else OFFERED_BUILTINS
+        builtins = [t for t in _builtin_tools()
+                    if t["function"]["name"] in offered]
+        specs = list(navigation.scope_tools(builtins, has_editor=has_editor))
+        studio = [t for t in studio_tools.STUDIO_TOOLS
+                  if not compact
+                  or t["function"]["name"] in COMPACT_STUDIO]
+        specs = specs + studio
+        if studio_editor:
+            specs.append(studio_tools.PROPOSE_QUERY_TOOL)
+    # No site map, no navigate: it cannot succeed without routes to validate
+    # against, and a tool that cannot succeed is only something to fail at.
     if nav_routes:
         specs = [navigation.navigate_tool_schema()] + specs
     if not compact and calc_tools.SANDBOX_URL:

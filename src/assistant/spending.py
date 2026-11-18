@@ -39,8 +39,8 @@ logger = logging.getLogger(__name__)
 CAP_ENV = "ASSIST_DAILY_SPEND_CAP_EUR"
 DEFAULT_CAP_EUR = 2.0
 
-#: Every signed-out visitor's chat turns together, per UTC day. A navigation turn
-#: costs about a fifth of a cent, so this is several hundred turns a day.
+#: Every signed-out visitor's chat turns together, per UTC day. With read-only tools
+#: a turn cost 0.05 to 1.2 cents, 0.4 on average (evals, 2026-11-18): some 250 turns.
 VISITOR_CAP_ENV = "ASSIST_VISITOR_DAILY_CAP_EUR"
 DEFAULT_VISITOR_CAP_EUR = 1.0
 

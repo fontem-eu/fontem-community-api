@@ -41,6 +41,7 @@ from src.assistant import (
 )
 from src.assistant.audit_log import Interaction
 from src.assistant.tool_runtime import _sse as _sse_event
+from src.assistant.system_prompt import VISITOR_SYSTEM_PROMPT
 from src.assistant.turn_steps import StepBudget
 from src.ask import harness
 from src.ask.routing import Route
@@ -124,10 +125,14 @@ class ChatRequest:
     locale: str | None = None
 
 
+#: A signed-out turn's model requests with tools: enough to find something, open
+#: it and work a figure out, and about half of an account's.
+VISITOR_STEPS = StepBudget(lookups=6)
+
 #: How long a signed-out visitor's message may be.
 #:
-#: The reduced assistant answers questions about the platform and moves the
-#: caller around it. Those questions are short. A cap keeps the shape of the
+#: The reduced assistant looks things up and moves the caller around the site.
+#: Those questions are short. A cap keeps the shape of the
 #: turn honest — an unauthenticated caller cannot use the prompt as a way to
 #: buy a large context on the shared llama-server, which the 20/hour limit
 #: alone would not stop (one request can be as long as the body allows).
@@ -640,14 +645,14 @@ class AssistantService:
     async def _anonymous_turn(self, req: ChatRequest) -> AsyncIterator[str]:
         """One turn for a visitor who is not signed in.
 
-        A wayfinder rather than the assistant: it can talk about the platform
-        and move the caller around it, and that is the whole of it. Three
+        The assistant without what needs an account: it can read Dargle's data
+        and move the caller around the site, and it can change nothing. Three
         things make it that, and each is decided here rather than asked of
         the model:
 
-        * `anonymous` in the payload, which collapses the tool surface to
-          `navigate` alone in whichever engine is driving, and is checked
-          again when a call is dispatched.
+        * `anonymous` in the payload, which collapses the tool surface to the
+          read-only tools (engine_tools.ANONYMOUS_TOOLS) in whichever engine is
+          driving, and is checked again when a call is dispatched.
         * the model the deployment names for visitors (`anonymous_model_id`),
           whatever the caller asked for. There is no credential path either:
           an unauthenticated request must not be able to name the model that
@@ -669,16 +674,22 @@ class AssistantService:
         budgeted_context = budget_context_block(
             req.context_block, char_budget=self._context_budget
         )
+        # The tools read the graph, so the model needs its shape, as in any turn
+        # on a model with the room for it.
+        schema_block = ""
+        if self._schema is not None and schema_context.wants_schema(
+                local_models.resolve(model_id).context_tokens):
+            schema_block = await self._schema.block()
         system_prompt = build_system_prompt(
-            self._base_prompt,
+            VISITOR_SYSTEM_PROMPT,
             budgeted_context,
             # No history, because none is stored and none can be: the model
             # is told the truth about what it knows.
             [],
             site_map=navigation.system_context(req.nav),
+            schema_block=schema_block,
             # A signed-out visitor asking "what data do you have" is the
-            # single most likely anonymous question, and the wayfinder
-            # carries the same base prompt promising this block.
+            # single most likely anonymous question.
             catalogue_block=await self._catalogue_block(),
         )
         payload = {
@@ -690,6 +701,10 @@ class AssistantService:
             "has_editor": False,
             "anonymous": True,
             "local_model_id": model_id,
+            # Fewer requests than an account's turn: these are paid for from
+            # the visitors' daily cap, by people we cannot tell apart. No
+            # `tool_chars` either, so tool output stays at the floor.
+            "steps": VISITOR_STEPS,
         }
         # Say OUT LOUD that this is the reduced assistant, first, before any
         # content. The signed-out tier is a deliberate product decision; the
@@ -701,9 +716,9 @@ class AssistantService:
         yield _sse_event("meta", {
             "anonymous": True,
             "model": model_id,
-            "detail": ("Signed-out assistant: it can answer questions about "
-                       "Dargle and open pages, with no conversation memory. "
-                       "Searching the data needs an account."),
+            "detail": ("Signed-out assistant: it can look up Dargle's public data "
+                       "and open pages. It saves nothing and does not remember "
+                       "earlier messages."),
         })
         async for line in self._proxy.stream(payload):
             if self._visitor_spend is not None:

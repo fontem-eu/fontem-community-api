@@ -83,8 +83,8 @@ def scaled_count(count: int) -> int:
 #: STORY-12 broke (see `client_ip`); this is checked in the handler, on
 #: the anonymous branch only.
 #:
-#: Signed-out turns run on the hosted model since 2026-11-17, at about a fifth of
-#: a cent each. What bounds the bill is the visitors' daily cap
+#: Signed-out turns run on the hosted model since 2026-11-17, with read-only tools
+#: since 2026-11-18, at about 0.4 of a cent each. What bounds the bill is the visitors' daily cap
 #: (src/assistant/spending.py VisitorSpend), shared by all of them; these keep one
 #: address from spending all of it. Twenty an hour is generous for finding your
 #: way around a site, and forty a day leaves the cap to many visitors, not one.

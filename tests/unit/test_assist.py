@@ -449,16 +449,20 @@ class TestAnonymousAssistant:
         proxy, _ = recording
         assert proxy.payloads[0]["has_editor"] is False
 
-    def test_only_navigate_is_offered(self):
+    def test_only_the_read_only_tools_are_offered(self):
         specs = turn_tool_specs(_gen_tools(), has_editor=True,
                                 nav_routes=NAV["routes"], anonymous=True)
-        assert [s["function"]["name"] for s in specs] == \
-            [navigation.NAVIGATE_TOOL_NAME]
+        assert {s["function"]["name"] for s in specs} == {
+            navigation.NAVIGATE_TOOL_NAME, "mcp__gmr__search_entities",
+            "mcp__gmr__investigate_entity", "mcp__gmr__query_graph",
+            "mcp__gmr__calculate", "get_doc"}
 
-    def test_nothing_is_offered_without_a_site_map(self):
+    def test_navigate_is_not_offered_without_a_site_map(self):
         # navigate cannot succeed with no routes to validate against.
-        assert turn_tool_specs(_gen_tools(), has_editor=True, nav_routes=[],
-                               anonymous=True) == []
+        names = [s["function"]["name"] for s in turn_tool_specs(
+            _gen_tools(), has_editor=True, nav_routes=[], anonymous=True)]
+        assert navigation.NAVIGATE_TOOL_NAME not in names
+        assert "mcp__gmr__search_entities" in names
 
     def test_a_signed_in_turn_still_gets_the_full_surface(self):
         specs = turn_tool_specs(_gen_tools(), has_editor=True,
@@ -635,8 +639,8 @@ def _dispatch(name, args, allowed):
 class TestDispatchRefusesWithoutAnAccount:
     """The second lock.
 
-    `turn_tool_specs` already withholds everything but navigate, so a
-    well-behaved turn never dispatches anything else. These pin the
+    `turn_tool_specs` already withholds everything but the read-only tools, so
+    a well-behaved turn never dispatches anything else. These pin the
     guarantee rather than the prompt: the spec list is built partly from
     tools fetched over HTTP at turn time, and "the model was only offered
     safe tools" is an argument about a prompt, not about execution.
@@ -644,7 +648,7 @@ class TestDispatchRefusesWithoutAnAccount:
 
     def test_a_withheld_tool_is_refused(self):
         out, spy, _ = _dispatch(
-            "mcp__gmr__search_entities", {"query": "siemens"}, ANONYMOUS_TOOLS)
+            "mcp__gmr__find_paths", {"a": "x", "b": "y"}, ANONYMOUS_TOOLS)
         assert "signed-out" in out["error"]
         # Refused, not merely reported: nothing was fetched.
         assert not spy.calls
