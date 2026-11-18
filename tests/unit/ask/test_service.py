@@ -471,6 +471,17 @@ class TestRead:
         assert mine["mine"] is True and mine["can"]["publish"] is True
         assert mine["check"]["verdict"] is None
 
+    def test_a_private_answer_from_before_the_policy_stays_closed_to_administrators(self):
+        s = Setup(RESEARCH_TURN)
+        s.ask(user_id="u1")
+        s.answer.reviewable = False
+        with pytest.raises(NotFound):
+            run(s.svc.get(s.answer.id, ADMIN))
+        assert run(s.svc.get(s.answer.id, OWNER))["mine"] is True
+        # Its owner putting it forward is what opens it.
+        run(s.svc.publish(s.answer.id, OWNER))
+        assert run(s.svc.get(s.answer.id, ADMIN))["can"]["remove"] is True
+
     def test_an_administrator_sees_a_users_answer_once_its_owner_puts_it_forward(self):
         s = Setup(RESEARCH_TURN, check=FakeCheck("review", "A person decides."))
         s.ask(user_id="u1")

@@ -29,6 +29,8 @@ from tests.integration.images import POSTGRES_IMAGE
 
 NOW = datetime.now(timezone.utc).replace(microsecond=0)
 USER = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+OPEN_ANSWER = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
+CLAIMED_ANSWER = "cccccccc-cccc-cccc-cccc-cccccccccccc"
 
 
 def _alembic(url: str, *args: str) -> None:
@@ -52,23 +54,35 @@ def database():
                 "INSERT INTO users (id, email, name, trust_level, created_at, "
                 "failed_login_attempts) VALUES (:id, 'asker@test.com', 'Asker', "
                 "'contributor', now(), 0)"), {"id": USER})
-            for user, query, status in ((None, "visitor answered", "answered"),
-                                        (None, "visitor routed", "routed"),
-                                        (None, "visitor refused", "refused"),
-                                        (USER, "signed-in private", "answered")):
+            for answer, owner in ((OPEN_ANSWER, None), (CLAIMED_ANSWER, USER)):
+                conn.execute(sa.text(
+                    "INSERT INTO answers (id, owner_id, question, route) "
+                    "VALUES (:id, :owner, 'q', 'research')"), {"id": answer, "owner": owner})
+            for user, query, status, answer in (
+                    (None, "visitor answered", "answered", OPEN_ANSWER),
+                    (None, "visitor routed", "routed", None),
+                    (None, "visitor refused", "refused", None),
+                    (None, "visitor then signed in", "answered", CLAIMED_ANSWER),
+                    (None, "visitor deleted it", "answered", None),
+                    (USER, "signed-in private", "answered", None)):
                 conn.execute(sa.text(
                     "INSERT INTO ask_queries (id, user_id, query, route, route_layer, status, "
-                    "answer, created_at, finished_at) VALUES (gen_random_uuid(), :u, :q, "
-                    "'research', 'examples', :s, 'an answer', :c, :f)"),
-                    {"u": user, "q": query, "s": status, "c": NOW - timedelta(hours=1),
+                    "answer, answer_id, created_at, finished_at) VALUES (gen_random_uuid(), :u, "
+                    ":q, 'research', 'examples', :s, 'an answer', :a, :c, :f)"),
+                    {"u": user, "q": query, "s": status, "a": answer,
+                     "c": NOW - timedelta(hours=1),
                      "f": NOW - timedelta(hours=1) + timedelta(seconds=12)})
-        _alembic(url, "upgrade", "040")
-        with sync.connect() as conn:
+        _alembic(url, "upgrade", "head")
+        with sync.begin() as conn:
             copied = conn.execute(sa.text(
                 "SELECT question, status, asker, duration_ms, details->>'copied_from' "
                 "FROM ai_interactions ORDER BY question")).all()
+            earlier = conn.execute(sa.text("SELECT bool_or(reviewable) FROM answers")).scalar()
+            later = conn.execute(sa.text(
+                "INSERT INTO answers (id, question, route) VALUES (gen_random_uuid(), 'new', "
+                "'research') RETURNING reviewable")).scalar()
         sync.dispose()
-        yield url, copied
+        yield url, copied, (earlier, later)
 
 
 @pytest.fixture()
@@ -93,6 +107,10 @@ def test_the_migration_copies_visitors_questions_only(database):
     assert database[1] == [("visitor answered", "ok", "visitor", 12000, "ask_queries"),
                     ("visitor refused", "refused", "visitor", 12000, "ask_queries"),
                     ("visitor routed", "routed", "visitor", 12000, "ask_queries")]
+
+
+def test_only_answers_written_from_now_on_are_open_to_administrators(database):
+    assert database[2] == (False, True)
 
 
 def _rows():
