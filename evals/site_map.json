@@ -1,0 +1,293 @@
+{
+ "source": "fontem-web src/agent/routeManifest.js ROUTE_DESCRIPTIONS @ 46e52b4",
+ "routes": [
+  {
+   "path": "/",
+   "description": "The feed: published data stories and briefing findings, interleaved. Add ?show=stories or ?show=briefings for one kind, or ?briefing=<slug> for a single briefing."
+  },
+  {
+   "path": "/lobbyist/:disclosureId",
+   "description": "One EU Transparency Register entry: who they are, what they declare spending on lobbying, and which organisation filed it."
+  },
+  {
+   "path": "/countries",
+   "description": "The member states ranked by how much of their wealth a group holds (?wealth=top1|top10|bottom50|households), then every country in the EU goods-trade data: the 27 member states, every partner they trade with, and Eurostat's statistical partner codes."
+  },
+  {
+   "path": "/country/:code/:view?",
+   "description": "One country's goods trade (code in alpha-3, e.g. RUS). view: imports, exports, wealth (a member state's wealth distribution: shares of the top 10%/1%/0.001% and bottom 50%, what it takes to join each group, what households own) or finance (a member state's government budget, spending by function, taxes by kind, property/net-wealth/inheritance taxes, offshore wealth, profit shifting, effective tax rates and its rank among the members) — overview when omitted; ?year=&by=partner|product|chapter&product=<HS chapter or heading>&partner=<alpha-3>&metric=value|volume|price narrow the table and the monthly chart. A non-member's page shows its trade with the EU as declared by member states."
+  },
+  {
+   "path": "/grant/:id",
+   "description": "One EU cohesion grant: what it funds, the EU contribution and total budget, the fund and programme, who received it, and its discussions."
+  },
+  {
+   "path": "/discussions",
+   "description": "Discussions people started across the site, most recently active first; signed-in readers also see the ones they follow and what is new in them."
+  },
+  {
+   "path": "/discussions/:id",
+   "description": "One discussion people started on a story, company, authority, lobbyist, contract or grant, with its comments and voices."
+  },
+  {
+   "path": "/about",
+   "description": "What Dargle is, how it works, and how to get started."
+  },
+  {
+   "path": "/help",
+   "description": "Help and FAQ, including how to connect your own AI assistant to Dargle."
+  },
+  {
+   "path": "/login",
+   "description": "Sign in or create an account."
+  },
+  {
+   "path": "/account",
+   "description": "Account settings: display preferences, profile, and LLM provider keys."
+  },
+  {
+   "path": "/privacy",
+   "description": "Privacy policy and data handling."
+  },
+  {
+   "path": "/communications/:film(so-much-noise)/:lang([a-z]{2})",
+   "description": "One of Dargle's films in one language, as a share link opens it: the Communications page with that language picked."
+  },
+  {
+   "path": "/communications",
+   "description": "Dargle's films: the one-minute introduction, with a choice of the 24 EU languages, and a walkthrough of how the platform is built."
+  },
+  {
+   "path": "/sources",
+   "description": "Every data source the platform uses: what it is used for and how it is fetched, and its publisher, licence and the citation the publisher asks for."
+  },
+  {
+   "path": "/briefings",
+   "description": "Browse briefings — curated subjects you can watch to get new findings as they appear."
+  },
+  {
+   "path": "/petitions",
+   "description": "Browse and sign public petitions."
+  },
+  {
+   "path": "/petitions/:id",
+   "description": "A single petition, with its signatures and status."
+  },
+  {
+   "path": "/map",
+   "description": "Atlas: geographic view of the data by region."
+  },
+  {
+   "path": "/spending",
+   "description": "Public spending overview and search."
+  },
+  {
+   "path": "/search",
+   "description": "Full-text search across entities and stories."
+  },
+  {
+   "path": "/ask",
+   "description": "Ask a question or check a claim; the browser extension and the phone share sheet open it."
+  },
+  {
+   "path": "/answers",
+   "description": "Questions answered by Dargle's assistant from the data: your own, and the public ones."
+  },
+  {
+   "path": "/answers/:id",
+   "description": "One structured answer: the question, the answer with its charts, and its versions."
+  },
+  {
+   "path": "/sparql",
+   "description": "Advanced: run SPARQL queries directly against the graph."
+  },
+  {
+   "path": "/c/:ticker",
+   "description": "Company page by ticker symbol."
+  },
+  {
+   "path": "/c/:ticker/:view",
+   "description": "A specific view of a company (summary, balance, cashflow, profile)."
+  },
+  {
+   "path": "/authority/:authority_id/:view?",
+   "description": "A contracting authority — profile, procurement and the graph around it."
+  },
+  {
+   "path": "/company/:gmr_id/:view?",
+   "description": "A company — profile, financials, procurement, cohesion grants and the graph around it."
+  },
+  {
+   "path": "/contract/:noticeId",
+   "description": "A single public procurement contract, with its award details."
+  },
+  {
+   "path": "/users/:id",
+   "description": "A contributor profile."
+  },
+  {
+   "path": "/my-reviews",
+   "description": "Reviews you started and reviews you were asked to read."
+  },
+  {
+   "path": "/my-stories",
+   "description": "Data stories you have written."
+  },
+  {
+   "path": "/stories/:id",
+   "description": "Read a published data story."
+  },
+  {
+   "path": "/stories/:id/edit",
+   "description": "Edit one of your data stories."
+  },
+  {
+   "path": "/reports/:id",
+   "description": "Read a data story (legacy path)."
+  },
+  {
+   "path": "/reports/:id/edit",
+   "description": "Edit a data story (legacy path)."
+  },
+  {
+   "path": "/studio",
+   "description": "Data Studio: build queries and plots for a data story."
+  },
+  {
+   "path": "/studio/p/:projectId",
+   "description": "A studio project."
+  },
+  {
+   "path": "/studio/p/:projectId/plot",
+   "description": "Plots in a studio project."
+  },
+  {
+   "path": "/studio/p/:projectId/plot/:plotId",
+   "description": "A single plot in a studio project."
+  },
+  {
+   "path": "/studio/p/:projectId/q/:queryId",
+   "description": "A saved query in a studio project."
+  },
+  {
+   "path": "/investigations",
+   "description": "Collaborative investigations you can see."
+  },
+  {
+   "path": "/investigations/:id",
+   "description": "A single investigation and its members and stories."
+  },
+  {
+   "path": "/dossiers/:id",
+   "description": "An entity dossier."
+  },
+  {
+   "path": "/issues",
+   "description": "Data quality issues raised by the community."
+  },
+  {
+   "path": "/issues/:id",
+   "description": "A single data quality issue and its discussion."
+  },
+  {
+   "path": "/activity",
+   "description": "Recent community activity."
+  },
+  {
+   "path": "/ai-usage",
+   "description": "Your assistant usage and token history."
+  },
+  {
+   "path": "/data-quality",
+   "description": "Data quality dashboards and coverage reports."
+  },
+  {
+   "path": "/data-quality/overview",
+   "description": "Data quality at a glance, across all sources."
+  },
+  {
+   "path": "/data-quality/assertions",
+   "description": "Automated data quality assertions and their results."
+  },
+  {
+   "path": "/data-quality/theme/:themeId",
+   "description": "Data quality for one theme."
+  },
+  {
+   "path": "/data-quality/theme/procurement",
+   "description": "Data quality for procurement and tendering data."
+  },
+  {
+   "path": "/data-quality/contracts",
+   "description": "Coverage and quality of procurement contracts."
+  },
+  {
+   "path": "/data-quality/prices",
+   "description": "Coverage and quality of the securities price layer."
+  },
+  {
+   "path": "/data-quality/gleif",
+   "description": "Coverage of GLEIF legal entity identifiers."
+  },
+  {
+   "path": "/data-quality/openfigi",
+   "description": "Coverage of OpenFIGI instrument identifiers."
+  },
+  {
+   "path": "/data-quality/edgar",
+   "description": "Coverage of SEC EDGAR filings."
+  },
+  {
+   "path": "/data-quality/esef",
+   "description": "Coverage of ESEF financial filings."
+  },
+  {
+   "path": "/data-quality/firds",
+   "description": "Coverage of FIRDS instrument reference data."
+  },
+  {
+   "path": "/data-quality/sanctions",
+   "description": "Coverage of sanctions lists and their entity links."
+  },
+  {
+   "path": "/data-quality/lobbying",
+   "description": "Coverage of lobbying and transparency register data."
+  },
+  {
+   "path": "/data-quality/legislative",
+   "description": "Coverage of legislative and CELEX documents."
+  },
+  {
+   "path": "/data-quality/nuts",
+   "description": "Coverage of NUTS regional codes."
+  },
+  {
+   "path": "/data-quality/eu-knowledge-graph",
+   "description": "Coverage of the EU knowledge graph sources."
+  },
+  {
+   "path": "/data-quality/cdp",
+   "description": "Coverage of CDP environmental disclosures."
+  },
+  {
+   "path": "/data-quality/connectedness",
+   "description": "How well entities are linked to one another."
+  },
+  {
+   "path": "/data-quality/dedup",
+   "description": "Duplicate entity detection and resolution status."
+  },
+  {
+   "path": "/data-quality/trade-edges",
+   "description": "Coverage of trade relationship edges."
+  },
+  {
+   "path": "/data-quality/triples",
+   "description": "Raw triple counts in the graph store."
+  },
+  {
+   "path": "/data-quality/etl-runs",
+   "description": "Recent ETL pipeline runs and their outcomes."
+  }
+ ]
+}

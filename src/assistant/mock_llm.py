@@ -475,7 +475,7 @@ def _studio_bad_step(messages: list[dict]) -> dict:
 
 # ── Ask Dargle (src/ask) ──────────────────────────────────────
 
-RECORD_VERDICTS = "mcp__gmr__ask_record_verdicts"
+RECORD_CLAIMS = "mcp__gmr__ask_record_claims"
 LOG_GAP = "mcp__gmr__ask_log_gap"
 ADD_CHART = "mcp__gmr__ask_add_chart"
 ASK_PLOT_NAME = "Mock answer chart"
@@ -586,15 +586,21 @@ def _ask_sandbox_step(messages: list[dict]) -> dict:
 
 
 def _ask_check_step(messages: list[dict]) -> dict:
-    """A fact check: the verdicts recorded, then the answer."""
+    """A fact check: the claims recorded, then the answer.
+
+    The recorded claim carries a `verdict` on purpose. The tool has none, and a
+    model may add one anyway; what the page keeps must not (harness.CLAIM_FIELDS),
+    so the e2e suite can see the server drop it.
+    """
     done = _results_by_tool(messages)
-    if RECORD_VERDICTS not in done:
-        return {"tool": RECORD_VERDICTS, "args": {"claims": [{
-            "claim": "Mock claim", "verdict": "cant_check",
+    if RECORD_CLAIMS not in done:
+        return {"tool": RECORD_CLAIMS, "args": {"claims": [{
+            "claim": "Mock claim", "verdict": "not_supported",
             "summary": "Mock: Dargle does not hold this data."}]}}
-    if _FAILED in done[RECORD_VERDICTS]:
-        return {"text": "MOCK-FAIL: ask_record_verdicts errored. " + done[RECORD_VERDICTS][:200]}
-    return {"text": "MOCK-OK: can't check.\n\n## Mock claim\n\nDargle does not hold this data.\n"}
+    if _FAILED in done[RECORD_CLAIMS]:
+        return {"text": "MOCK-FAIL: ask_record_claims errored. " + done[RECORD_CLAIMS][:200]}
+    return {"text": "MOCK-OK: Dargle does not hold this data.\n\n## Mock claim\n\n"
+                    "Dargle does not hold this data.\n"}
 
 
 SCRIPTS = {

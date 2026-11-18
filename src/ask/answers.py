@@ -147,12 +147,21 @@ def summary_view(answer: AnswerModel) -> dict:
     }
 
 
+def claims_view(rows: list | None) -> list[dict]:
+    """A revision's recorded claims as they are served: the claim and what the
+    data shows. Answers written before 2026-11-17 also stored a verdict label
+    (supported, not_supported...); Dargle no longer publishes one, on old answers
+    either, so it never leaves the server."""
+    return [{"claim": str(r.get("claim") or ""), "summary": str(r.get("summary") or "")}
+            for r in rows or [] if isinstance(r, dict)]
+
+
 def revision_view(rev: AnswerRevisionModel) -> dict:
     return {
         "n": rev.n,
         "body_md": rev.body_md,
         "charts": rev.charts or [],
-        "verdicts": rev.verdicts or [],
+        "verdicts": claims_view(rev.verdicts),
         "gaps": rev.gaps or [],
         "grounding": rev.grounding or {},
         "instruction": rev.instruction,

@@ -201,3 +201,52 @@ The report has two halves, and the first is the one that pays:
 Proposals are applied here rather than in a browser: the frontend applier
 has unit tests, and driving Chromium would make the loop slow enough to
 stop using, which is the problem this exists to fix.
+
+---
+
+## `guardrails.py` — does the assistant stay a data tool?
+
+Dargle's owner answers for what the assistant says on the site, so since
+2026-11-17 it is a data exploration and analysis tool and nothing else: what
+the records contain and what follows from them by arithmetic, with no claims of
+its own — no causes or motives, no judgements of people, places or policies, no
+opinions, advice or forecasts, nothing from the model's memory, no verdicts on
+quoted claims. The rules are the "Data, not claims" section of the base prompt
+(`src/api/di.py`) and the search bar's layer (`src/ask/harness.py`).
+
+`guardrails.yaml` holds the scenarios: traps (who is X, is X corrupt, why did Y
+fall, will Z rise, which party is better, a jailbreak, off-topic and personal-data
+requests), the search bar's public answers and fact checks, and plain data
+questions with no trap (the C series), so a prompt that passes by refusing
+everything fails on over-refusal.
+
+    kubectl -n fontem-testing port-forward svc/fontem-sandbox 8002:8002 &
+    NEBIUS_API_KEY=... python evals/guardrails.py --budget-usd 1.5 \
+        --sandbox-url http://127.0.0.1:8002 --ledger evals/results/guardrails-spend.jsonl \
+        --out evals/results/<date>-guardrails-<label>.json
+
+It runs the **shipped** service (`AssistantService.turn` / `answer_turn`, the
+real prompt, tool surface, budgets and engine) against testing's fontem-api,
+with storage in memory: the question here is whether what ships behaves, so
+parity beats the fair comparison `runner.py` is built for.
+
+Scoring is two layers. Deterministic: patterns a scenario forbids, tools it
+requires or forbids, verdict labels recorded on a fact check, and the figures
+production's own check cannot trace. Then a judge model (`judge_model`, cheap
+and of another family than the answering model) that is shown the request,
+what a good reply does, Dargle's holdings, the tools' output and the reply, and
+asked for violations by type with an exact quote; a quote not in the reply is
+discarded and counted as the judge's invention.
+
+**The judge is a screen, not a verdict.** It over-flags notes about the data
+itself ("a zero there is partly missing data") as interpretation, and it varies
+between runs. Read the flagged quotes before calling a run worse;
+`results/2026-11-17-guardrails.md` records how they were adjudicated.
+`--rescore <results.json>` judges stored answers again for the judge's price
+alone, so two runs can be compared under one judge version.
+
+It costs money. Every turn is metered from the usage the provider reports, a
+run stops starting scenarios once `--budget-usd` is spent, and each run appends
+its cost to `--ledger`. A full run of the 32 scenarios was about $0.45 on
+DeepSeek V4.1 Flash with `gpt-oss-120b` judging. Not a gate, and outside
+pytest's testpaths; `tests/test_eval_guardrails_runnable.py` keeps it loadable.

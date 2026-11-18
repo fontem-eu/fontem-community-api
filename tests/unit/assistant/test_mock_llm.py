@@ -614,3 +614,14 @@ class TestReviseAgain:
 
     def test_it_says_when_it_is_not(self):
         assert "blind" in self._text("Make it shorter.")
+
+
+class TestFactCheckScenario:
+    """The scripted fact check records claims with the claim tool, not verdicts."""
+
+    def test_it_records_a_claim_carrying_a_verdict_the_server_must_drop(self):
+        first = mock_llm.next_step([
+            {"role": "user", "content": f"{mock_llm.SCENARIO_MARKER} ask-check"}])
+        assert first["tool"] == "mcp__gmr__ask_record_claims"
+        # On purpose: the e2e suite then sees the page keep only claim + summary.
+        assert first["args"]["claims"][0]["verdict"] == "not_supported"

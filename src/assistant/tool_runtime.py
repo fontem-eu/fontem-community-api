@@ -234,7 +234,7 @@ _TOOL_LABELS = {
     "mcp__gmr__studio_propose_query": "Proposing a query",
     "mcp__gmr__query_graph": "Probing the data store",
     "mcp__gmr__calculate": "Calculating",
-    "mcp__gmr__ask_record_verdicts": "Recording the verdicts",
+    "mcp__gmr__ask_record_claims": "Noting what the data shows for each claim",
     "mcp__gmr__ask_log_gap": "Noting missing data",
     "mcp__gmr__ask_add_chart": "Drawing the chart",
     # Legacy tools — still implemented for old conversations, but no
@@ -1235,7 +1235,7 @@ class ToolRuntime:
             # kept by the answer (src/ask/service.py reads it back).
             return await harness.add_chart(client, self._gmr_api_url, args)
         if name in harness.ASK_TOOLS:
-            # An answer's record of its verdicts or of a data gap: validated
+            # An answer's record of its claims or of a data gap: validated
             # and echoed. The ask service reads them back off the turn's tool
             # results (src/ask/service.py).
             return harness.answer(name, args)

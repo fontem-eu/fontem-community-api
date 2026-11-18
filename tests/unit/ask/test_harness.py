@@ -24,14 +24,26 @@ SPEC = {"sources": [{"name": "s1", "lang": "cypher", "query": "RETURN 1 AS v"}],
 
 
 class TestAskTools:
-    def test_verdicts_are_validated_against_the_scale(self):
-        ok = harness.answer(harness.RECORD_VERDICTS, {"claims": [
-            {"claim": "a", "verdict": "supported", "summary": "s"}]})
+    def test_a_claim_needs_what_the_data_shows(self):
+        ok = harness.answer(harness.RECORD_CLAIMS, {"claims": [
+            {"claim": "a", "summary": "The data holds 24%."}]})
         assert json.loads(ok) == {"recorded": 1}
-        bad = harness.answer(harness.RECORD_VERDICTS, {"claims": [
-            {"claim": "a", "verdict": "liar", "summary": "s"}]})
-        assert "unknown verdict" in json.loads(bad)["error"]
-        assert "error" in json.loads(harness.answer(harness.RECORD_VERDICTS, {"claims": []}))
+        bad = harness.answer(harness.RECORD_CLAIMS, {"claims": [{"claim": "a"}]})
+        assert "summary" in json.loads(bad)["error"]
+        assert "error" in json.loads(harness.answer(harness.RECORD_CLAIMS, {"claims": []}))
+
+    def test_a_verdict_a_model_adds_anyway_is_never_kept(self):
+        """Dargle publishes what the data shows next to a claim, never a verdict
+        on it (the owner, 2026-11-17): the page could print what is kept."""
+        kept = harness.recorded_claims({"claims": [
+            {"claim": "a", "verdict": "not_supported", "summary": "s", "rating": 1}, "junk"]})
+        assert kept == [{"claim": "a", "summary": "s"}]
+
+    def test_the_tool_offers_no_verdict_to_give(self):
+        params = harness.RECORD_CLAIMS_SPEC["function"]["parameters"]
+        item = params["properties"]["claims"]["items"]
+        assert set(item["properties"]) == {"claim", "summary"}
+        assert "verdict" not in json.dumps(item)
 
     def test_a_gap_needs_saying_what_is_missing(self):
         assert json.loads(harness.answer(harness.LOG_GAP, {"missing": "state aid"})) == {
@@ -88,8 +100,13 @@ class TestChart:
 class TestPrompt:
     def test_a_fact_check_adds_its_section_and_quotes_the_text(self):
         layer = harness.prompt_layer(Route.FACT_CHECK)
-        assert "ask_record_verdicts" in layer and "<<<" in layer
-        assert "ask_record_verdicts" not in harness.prompt_layer(Route.RESEARCH)
+        assert "ask_record_claims" in layer and "<<<" in layer
+        assert "ask_record_claims" not in harness.prompt_layer(Route.RESEARCH)
+
+    def test_a_fact_check_is_told_to_give_no_verdict(self):
+        layer = " ".join(harness.prompt_layer(Route.FACT_CHECK).split())
+        assert "Never give a verdict" in layer
+        assert "let the reader compare" in layer
 
     def test_every_answer_draws_its_charts_itself(self):
         layer = harness.prompt_layer(Route.RESEARCH)
@@ -139,7 +156,7 @@ class TestPrompt:
     def test_a_first_revision_has_no_earlier_requests_to_speak_of(self):
         message = harness.compose_revision_message(
             harness.CurrentAnswer("q", body="b"), "r")
-        assert "already asked" not in message and "Verdicts" not in message
+        assert "already asked" not in message and "claims it records" not in message
 
     def test_a_long_thread_keeps_the_latest_requests_and_their_numbers(self):
         requests = [f"request {n}" for n in range(1, harness.MAX_EARLIER_REQUESTS + 6)]
@@ -149,13 +166,16 @@ class TestPrompt:
         assert "6. request 6\n" in message
         assert f"{len(requests)}. request {len(requests)}" in message
 
-    def test_the_verdicts_and_gaps_it_holds_are_in_view(self):
+    def test_the_claims_and_gaps_it_holds_are_in_view_without_old_verdicts(self):
+        # An answer from before 2026-11-17 stored a verdict with each claim; shown
+        # to the model, the next version would copy it.
         current = harness.CurrentAnswer(
             "q", body="b",
             verdicts=[{"claim": "It is 90%.", "verdict": "not_supported", "summary": "It is 24%."}],
             gaps=[{"missing": "the plant's progress", "dataset": ""}])
         message = harness.compose_revision_message(current, "r")
-        assert "It is 90%.: not_supported. It is 24%." in message
+        assert "It is 90%.: It is 24%." in message
+        assert "not_supported" not in message
         assert "the plant's progress" in message
 
     def test_an_edit_is_told_to_edit(self):
@@ -185,7 +205,7 @@ class TestSurface:
 
     def test_no_studio_no_editing_no_navigating(self):
         offered = names(engine_tools.ask_tool_specs([], "fact_check"))
-        assert harness.RECORD_VERDICTS in offered
+        assert harness.RECORD_CLAIMS in offered
         assert not {t["function"]["name"] for t in studio_tools.STUDIO_TOOLS} & set(offered)
         assert "mcp__gmr__replace_body" not in offered
         assert "navigate" not in offered
@@ -206,8 +226,8 @@ def test_the_runtime_answers_the_ask_tools_without_a_request():
 
 
 class TestHowAnAnswerIsAskedToFinish:
-    def test_a_fact_check_must_record_its_verdicts_and_research_need_not(self):
-        assert harness.required_tools(Route.FACT_CHECK) == {harness.RECORD_VERDICTS}
+    def test_a_fact_check_must_record_its_claims_and_research_need_not(self):
+        assert harness.required_tools(Route.FACT_CHECK) == {harness.RECORD_CLAIMS}
         assert harness.required_tools(Route.RESEARCH) == frozenset()
 
     def test_the_closing_notice_of_an_edit_counts_the_current_answer_as_known(self):
@@ -215,11 +235,12 @@ class TestHowAnAnswerIsAskedToFinish:
         assert "the current answer" in notice and "write the complete new answer" in notice
         assert "ONE chart" not in notice
         assert "the current answer" not in harness.closing_directive(Route.RESEARCH)
-        assert "ask_record_verdicts" in harness.closing_directive(Route.FACT_CHECK, revising=True)
+        assert "ask_record_claims" in harness.closing_directive(Route.FACT_CHECK, revising=True)
 
-    def test_only_a_fact_check_is_told_to_record_verdicts_at_the_close(self):
-        assert "ask_record_verdicts" in harness.closing_directive(Route.FACT_CHECK)
-        assert "ask_record_verdicts" not in harness.closing_directive(Route.RESEARCH)
+    def test_only_a_fact_check_is_told_to_record_claims_at_the_close(self):
+        assert "ask_record_claims" in harness.closing_directive(Route.FACT_CHECK)
+        assert "ask_record_claims" not in harness.closing_directive(Route.RESEARCH)
+        assert "cant_check" not in harness.closing_directive(Route.FACT_CHECK)
         for route in (Route.FACT_CHECK, Route.RESEARCH):
             assert "ask_add_chart" in harness.closing_directive(route)
 
@@ -260,9 +281,15 @@ class TestAnAnswersChartIsOneCheckedQuery:
 class TestWhatTheAnswerIsAskedFor:
     LAYER = harness.prompt_layer(Route.RESEARCH)
 
-    def test_a_what_if_gets_an_estimate_with_its_assumptions_labelled(self):
-        assert "deserves an estimate" in " ".join(self.LAYER.split())
-        assert "as an assumption" in " ".join(self.LAYER.split())
+    def test_a_what_if_is_worked_out_on_the_terms_the_question_states_only(self):
+        """The owner, 2026-11-17: a scenario on the reader's stated parameters, and
+        never a law's terms supplied from memory, however sure the model is."""
+        layer = " ".join(self.LAYER.split())
+        assert "on the parameters the question itself states, and on no others" in layer
+        assert "do not supply them, however sure you are of them" in layer
+        assert "ask the reader to state the terms" in layer
+        assert "Never forecast" in layer
+        assert "as an assumption" not in layer
 
     def test_how_it_was_made_stays_out_of_the_answer(self):
         assert "Say nothing about how the answer was made" in self.LAYER
