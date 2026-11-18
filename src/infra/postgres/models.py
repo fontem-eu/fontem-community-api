@@ -1764,6 +1764,11 @@ class AnswerModel(Base):
     removed_by: Mapped[str | None] = mapped_column(
         UUID(as_uuid=False), ForeignKey("users.id", ondelete="SET NULL"), nullable=True,
     )
+    #: Whether administrators may read it while it is private. False for answers
+    #: written before the privacy policy said they would (migration 042).
+    reviewable: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=text("true"),
+    )
     created_at: Mapped[datetime] = mapped_column(
         TIMESTAMP(timezone=True), nullable=False, default=_utcnow,
     )

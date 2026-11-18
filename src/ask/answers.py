@@ -9,8 +9,8 @@ when whoever asked says so:
                 a signed-in user's answer        a visitor's answer (no owner)
 ==============  ===============================  ==============================
 owner           the account                      the browser holding its key
-read            owner; administrators; anyone    owner; administrators; anyone
-                once public                      once public
+read            owner; administrators (see       owner; administrators; anyone
+                below); anyone once public       once public
 publish         owner (the question is checked)  owner (the question is checked)
 unpublish       owner                            owner
 revise          owner; an administrator once     owner; an administrator
@@ -20,9 +20,11 @@ delete          owner; an administrator once     owner; an administrator
                 public
 ==============  ===============================  ==============================
 
-Administrators can read every answer, a signed-in user's private ones included:
-the platform answers for what its assistant says, and the privacy policy says
-they read it (src/assistant/audit_log.py keeps the same record of every turn).
+Administrators can read a signed-in user's private answer: the platform answers
+for what its assistant says, and the privacy policy says they read it
+(src/assistant/audit_log.py keeps the same record of every turn). Not one written
+before the policy said so (`reviewable` false, migration 042): that one was
+written under the promise that they could not, and to them it does not exist.
 Reading is all they may do with a signed-in user's private answer: revising or
 deleting it stays its owner's. Once its owner asks for it to go public it is
 "pending" (held for them by the question check, listed nowhere), then "public",
@@ -88,7 +90,14 @@ class Viewer:
 
 
 def can_view(answer: AnswerModel, viewer: Viewer) -> bool:
-    return viewer.admin or viewer.owns(answer) or answer.visibility == PUBLIC
+    if viewer.owns(answer) or answer.visibility == PUBLIC:
+        return True
+    if not viewer.admin:
+        return False
+    # Can_view is what every other right rests on, so an answer from before the
+    # policy stays out of reach until its owner puts it forward.
+    return (answer.owner_id is None or answer.reviewable
+            or answer.visibility in (PENDING, REMOVED))
 
 
 def _admin_acts(answer: AnswerModel, viewer: Viewer) -> bool:

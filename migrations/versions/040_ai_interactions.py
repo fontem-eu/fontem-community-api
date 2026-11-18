@@ -5,9 +5,11 @@ row per chat turn, question or new version of an answer, kept for its retention
 period whatever its owner deletes.
 
 Visitors' questions already in `ask_queries` are copied in, because the privacy
-policy has always told visitors that the administrators can read them. Signed-in
-users' earlier questions are not: they were asked under a policy that kept them
-from the administrators, and the policy that replaces it applies from now on.
+policy has always told visitors that the administrators can read them. Not all of
+them: an answer its visitor has since claimed by signing in was promised closed
+to the administrators, and one its visitor deleted is gone. Signed-in users'
+earlier questions are not copied either: they were asked under a policy that kept
+them from the administrators, and the policy that replaces it applies from now on.
 
 Revision ID: 040
 Revises: 039
@@ -42,7 +44,9 @@ SELECT gen_random_uuid(), q.created_at, q.finished_at, 'ask', 'visitor', NULL, q
                      ELSE 'cancelled' END,
        '', q.answer_id, q.id
 FROM ask_queries q
+LEFT JOIN answers a ON a.id = q.answer_id
 WHERE q.user_id IS NULL
+  AND (q.status IN ('routed', 'refused') OR (a.id IS NOT NULL AND a.owner_id IS NULL))
 """
 
 

@@ -56,7 +56,8 @@ class InMemoryAnswerRepository:
         now = datetime.now(timezone.utc)
         defaults = {"quote": "", "source_url": "", "visibility": "private",
                     "status": "answering", "revision": 0, "summary": "", "check_reason": "",
-                    "check_categories": [], "removed_reason": "", "created_at": now,
+                    "check_categories": [], "removed_reason": "", "reviewable": True,
+                    "created_at": now,
                     "updated_at": now}
         row = AnswerModel(**{**defaults, **fields})
         row.id = row.id or str(uuid4())
