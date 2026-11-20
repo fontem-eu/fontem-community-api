@@ -15,7 +15,7 @@ from src.domain.report import (
     Section,
     SectionVersion,
 )
-from src.repositories.report_repository import ReportRepository
+from src.repositories.report_repository import ReportRepository, search_words
 
 
 # One dict per entity is what an in-memory fake IS; collapsing them
@@ -94,11 +94,13 @@ class InMemoryReportRepository(ReportRepository):  # pylint: disable=too-many-pu
         date_from=None, date_to=None,
     ) -> list[Report]:
         allowed = ("public_open",) if not authenticated else ("public_open", "public_auth")
-        needle = query.lower()
+        words = [w.lower() for w in search_words(query)]
+        if not words:
+            return []
 
         def _matches(r):
             hay = f"{r.title or ''} {r.abstract or ''}".lower()
-            if needle not in hay:
+            if not all(w in hay for w in words):
                 return False
             if date_from is not None and (r.created_at or datetime.min) < date_from:
                 return False
@@ -111,6 +113,9 @@ class InMemoryReportRepository(ReportRepository):  # pylint: disable=too-many-pu
             if r.visibility in allowed and _matches(r)
         ]
         results.sort(key=lambda r: r.updated_at or r.created_at or datetime.min, reverse=True)
+        # Stories with every word in the title first (a stable sort keeps
+        # the newest first within each group), as in the Postgres repo.
+        results.sort(key=lambda r: not all(w in (r.title or "").lower() for w in words))
         return results[offset : offset + limit]
 
     # ── Tags ──────────────────────────────────────────────────

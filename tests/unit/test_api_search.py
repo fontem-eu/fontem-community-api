@@ -90,6 +90,29 @@ class TestDataStorySearch:
         body = client.get("/data-stories/search?q=%25").json()  # %25 == '%'
         assert body == []
 
+    def test_words_match_in_any_order_across_title_and_abstract(self, client, services):
+        _seed(services)
+        # "fruit" is in the abstract, "orchard" in the title, in the other order
+        body = client.get("/data-stories/search?q=fruit%20orchard").json()
+        assert _titles(body) == {"Apple orchard subsidies"}
+        # every word has to be there somewhere
+        assert client.get("/data-stories/search?q=apple%20banana").json() == []
+
+    def test_stories_with_every_word_in_the_title_come_first(self, client, services):
+        _seed(services)
+        # Newer than "Apple orchard subsidies" (2023), but the words are only
+        # in its abstract: it comes second.
+        _run(services["report_repo"].create(Report(
+            id="r-new", title="Weekly roundup", abstract="orchard subsidies and apple prices",
+            visibility="public_open", created_by=_stable_uuid("u1"), created_at=_dt(2024, 1, 1),
+            updated_at=_dt(2024, 1, 1))))
+        body = client.get("/data-stories/search?q=apple%20orchard").json()
+        assert [d["title"] for d in body] == ["Apple orchard subsidies", "Weekly roundup"]
+
+    def test_a_blank_query_matches_nothing(self, client, services):
+        _seed(services)
+        assert client.get("/data-stories/search?q=%20%20").json() == []
+
     def test_empty_query_rejected(self, client, services):
         _seed(services)
         assert client.get("/data-stories/search?q=").status_code == 422

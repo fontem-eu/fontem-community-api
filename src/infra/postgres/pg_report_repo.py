@@ -9,7 +9,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from uuid import uuid4
 
-from sqlalchemy import delete, func, or_, select, tuple_, update
+from sqlalchemy import and_, case, delete, func, or_, select, tuple_, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -37,7 +37,7 @@ from src.infra.postgres.models import (
     SectionVersionModel,
     StoryTagModel,
 )
-from src.repositories.report_repository import ReportRepository
+from src.repositories.report_repository import ReportRepository, search_words
 
 
 class PgReportRepository(ReportRepository):  # pylint: disable=too-many-public-methods
@@ -208,24 +208,32 @@ class PgReportRepository(ReportRepository):  # pylint: disable=too-many-public-m
         allowed = ["public_open"]
         if authenticated:
             allowed.append("public_auth")
-        # Escape LIKE wildcards in the user's query so a literal % or _
-        # can't widen the match into "everything".
-        esc = query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-        like = f"%{esc}%"
+        # Every word, in the title or the abstract, in any order. LIKE
+        # wildcards in the words are escaped so a literal % or _ can't
+        # widen the match into "everything".
+        words = search_words(query)
+        if not words:
+            return []
+        likes = [
+            "%" + w.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+            for w in words
+        ]
+        in_title = and_(*(ReportModel.title.ilike(like, escape="\\") for like in likes))
         stmt = (
             select(ReportModel)
             .where(ReportModel.visibility.in_(allowed))
-            .where(or_(
+            .where(*(or_(
                 ReportModel.title.ilike(like, escape="\\"),
                 ReportModel.abstract.ilike(like, escape="\\"),
-            ))
+            ) for like in likes))
         )
         if date_from is not None:
             stmt = stmt.where(ReportModel.created_at >= date_from)
         if date_to is not None:
             stmt = stmt.where(ReportModel.created_at <= date_to)
+        # Stories with every word in the title first, then the newest.
         stmt = (
-            stmt.order_by(ReportModel.updated_at.desc())
+            stmt.order_by(case((in_title, 0), else_=1), ReportModel.updated_at.desc())
             .limit(limit)
             .offset(offset)
         )

@@ -6,6 +6,8 @@ dossier nesting, permissions, and persistence across requests.
 """
 from __future__ import annotations
 
+from uuid import uuid4
+
 from tests.integration.conftest import make_headers
 
 
@@ -147,3 +149,27 @@ class TestReportPermissions:
         resp = client.get(f"/reports/{report['id']}", headers=h2)
         assert resp.status_code == 200
         assert resp.json()["title"] == "Public Report"
+
+
+class TestStorySearch:
+    """RPT-I20: public story search, against the real SQL."""
+
+    def test_every_word_in_any_order_and_title_matches_first(self, client, user_id):
+        h = make_headers(user_id)
+        mark = uuid4().hex[:10]  # this test's stories only, in a shared database
+
+        def story(title, abstract=""):
+            rid = client.post("/reports", json={"title": title, "abstract": abstract},
+                              headers=h).json()["id"]
+            resp = client.put(f"/reports/{rid}", json={"visibility": "public_open"}, headers=h)
+            assert resp.status_code == 200, resp.text
+            return rid
+
+        in_title = story(f"Water in Lisbon {mark}")
+        # Newer, but "lisbon" and "water" are only in its abstract.
+        in_abstract = story(f"Roundup {mark}", "Lisbon and its WATER supply")
+        story(f"Water in Porto {mark}")
+        body = client.get(f"/data-stories/search?q=lisbon%20water%20{mark}").json()
+        assert [d["id"] for d in body] == [in_title, in_abstract]
+        # A literal % in one of the words matches nothing, not everything.
+        assert client.get(f"/data-stories/search?q={mark}%20%25").json() == []

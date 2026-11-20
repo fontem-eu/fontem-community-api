@@ -17,6 +17,18 @@ from src.domain.report import (
 )
 
 
+#: The most words of a story search that a story has to contain; the rest
+#: of a long query is ignored rather than making the query ever narrower.
+MAX_SEARCH_WORDS = 8
+
+
+def search_words(query: str) -> list[str]:
+    """The words a story must all contain, in its title or its abstract, to
+    match ``query`` — in any order, so "lisbon water" finds "Water in
+    Lisbon". Used to be the whole query as one phrase."""
+    return query.split()[:MAX_SEARCH_WORDS]
+
+
 class ReportRepository(ABC):  # pylint: disable=too-many-public-methods
     # Interface mirrors the report aggregate (see PgReportRepository).
     @abstractmethod
