@@ -58,16 +58,17 @@ async def _own_turn(runner: TurnRunner, turn_id: str, user: User) -> TurnRecord:
     return record
 
 
-_NOT_YOURS = {404: {"description": "No such turn, or not this user's."}}
-
-
 @router.get(
     "/turns/{turn_id}/events",
     response_class=StreamingResponse,
-    responses={**_NOT_YOURS, 200: {"description": ("Server-sent event stream of the turn's events "
-                                      "numbered above `after`, then each new one, until "
-                                      "it ends."),
-                     "content": {"text/event-stream": {}}}},
+    # Written out, not shared through a constant: SonarQube (S8415) reads the
+    # literal to see that the 404 `_own_turn` raises is documented.
+    responses={
+        404: {"description": "No such turn, or not this user's."},
+        200: {"description": ("Server-sent event stream of the turn's events numbered "
+                              "above `after`, then each new one, until it ends."),
+              "content": {"text/event-stream": {}}},
+    },
 )
 @inject
 async def follow_turn(
@@ -85,7 +86,8 @@ async def follow_turn(
                              media_type="text/event-stream", headers=SSE_HEADERS)
 
 
-@router.post("/turns/{turn_id}/stop", status_code=202, responses=_NOT_YOURS)
+@router.post("/turns/{turn_id}/stop", status_code=202,
+             responses={404: {"description": "No such turn, or not this user's."}})
 @inject
 async def stop_turn(
     turn_id: UuidPath,
