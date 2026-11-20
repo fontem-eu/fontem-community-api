@@ -23,6 +23,7 @@ import httpx
 import pytest
 
 from src.assistant import local_models, mock_llm
+from src.assistant.turn_steps import HAND_OVER, NO_MORE_TOOLS
 
 pytestmark = pytest.mark.usefixtures("mock_enabled")
 
@@ -142,6 +143,29 @@ class TestTheScriptedChain:
         # A route the app actually has. /companies is not one, and asking
         # for it meant the panel correctly refused to draw a consent prompt.
         assert step["args"]["path"] == mock_llm.NAVIGATE_TARGET
+
+    def test_it_answers_after_the_server_tells_it_to_hand_over(self):
+        # What ASSIST-21 sends: once `navigate` has put a page to the user,
+        # the server ends the turn with its hand-over notice as the last user
+        # message (#397). The script still knows which one it is running.
+        msgs = _history(
+            ("mcp__gmr__search_entities", _search_result([{"gmr_id": "x-1", "name": "Siemens AG"}])),
+            ("mcp__gmr__investigate_entity", json.dumps({"props": {"contract_count": 7}})),
+            ("get_doc", json.dumps({"body": "..."})),
+            ("navigate", json.dumps({"ok": True, "navigated_to": mock_llm.NAVIGATE_TARGET})),
+        )
+        assert mock_llm.scenario_of(msgs) == "toolchain"
+        expected = mock_llm.next_step(msgs)
+        msgs.append({"role": "user", "content": HAND_OVER})
+        assert mock_llm.scenario_of(msgs) == "toolchain"
+        assert mock_llm.next_step(msgs) == expected
+        assert "text" in expected and not expected["text"].startswith("MOCK-OK: no scenario")
+
+    @pytest.mark.parametrize("notice", [NO_MORE_TOOLS, "You have finished looking: the look-up "
+                                        "tools are closed. (1) write the answer."])
+    def test_the_other_notices_the_server_adds_are_read_past_too(self, notice):
+        msgs = _history() + [{"role": "user", "content": notice}]
+        assert mock_llm.scenario_of(msgs) == "toolchain"
 
     def test_the_final_answer_carries_the_count_the_tool_reported(self):
         msgs = _history(

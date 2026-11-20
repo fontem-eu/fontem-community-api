@@ -35,6 +35,8 @@ import time
 import uuid
 from typing import Any
 
+from src.assistant.turn_steps import HAND_OVER, NO_MORE_TOOLS
+
 #: Reserved id. Deliberately not in ``LOCAL_MODELS`` — it must never appear
 #: in the picker, and a user who somehow stored it in a live environment
 #: gets the default back rather than a scripted answer.
@@ -62,6 +64,20 @@ def enabled() -> bool:
 #: message); both end the same way.
 _SENT_BACK_MARK = "retry_feedback>"
 
+#: What the server itself adds as the last user message of a request
+#: (pydantic_ai_client._stage_notices): the stage's directive, once. It is not
+#: the user speaking either, and a model reads past it to the question; the
+#: script must too. Without this, the hand-over notice (#397) that follows a
+#: proposed card or page left every script with "no scenario requested" one
+#: step before its answer (ASSIST-21 in promote 29762, 2026-11-20).
+_SERVER_NOTICES = (HAND_OVER, NO_MORE_TOOLS)
+_CLOSING_NOTICE_START = "You have finished looking:"  # ask.harness.closing_directive
+
+
+def _is_server_notice(text: str) -> bool:
+    text = text.strip()
+    return text in _SERVER_NOTICES or text.startswith(_CLOSING_NOTICE_START)
+
 
 def _last_user_text(messages: list[dict]) -> str:
     for msg in reversed(messages):
@@ -72,7 +88,7 @@ def _last_user_text(messages: list[dict]) -> str:
             text = " ".join(p.get("text", "") for p in content if isinstance(p, dict))
         else:
             text = str(content or "")
-        if _SENT_BACK_MARK not in text:
+        if _SENT_BACK_MARK not in text and not _is_server_notice(text):
             return text
     return ""
 
