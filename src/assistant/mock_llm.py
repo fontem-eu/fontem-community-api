@@ -395,6 +395,122 @@ def _newstory_step(messages: list[dict]) -> dict:
     return {"text": f"MOCK-OK: wrote story {story}."}
 
 
+# ── charts in a story (chart placement regressions) ───────────
+
+CREATE_PROJECT = "mcp__gmr__studio_create_project"
+ADD_PLOT = "mcp__gmr__studio_add_plot"
+INSERT_PLOT = "mcp__gmr__insert_studio_plot"
+#: Three charts, named so their order in a story can be read off it.
+CHART_NAMES = ("MOCK chart A", "MOCK chart B", "MOCK chart C")
+#: A plot whose query costs nothing, like the ask scenario's.
+CHART_SPEC = {"sources": [{"name": "e2e", "lang": "cypher",
+                           "query": "RETURN 'e2e' AS label, 1234 AS value"}],
+              "chart": "bar_h", "x": "label", "y": "value"}
+#: The story the scripts write: a placeholder per chart, each followed by a
+#: paragraph naming it, so a chart in the wrong place reads as one.
+CHART_BODY = "<p>Intro.</p>" + "".join(
+    f"<p>[[chart: {n}]]</p><p>After {n}.</p>" for n in CHART_NAMES)
+#: body_text once every chart has taken its placeholder's place.
+CHARTS_PLACED = "\n\n".join(
+    ["Intro."] + [f"[[chart {i}: {n}]]\n\nAfter {n}." for i, n in enumerate(CHART_NAMES, 1)])
+
+
+def _results_named(messages: list[dict], tool: str) -> list[str]:
+    """Every result of `tool` this conversation, oldest first."""
+    return [raw for name, raw in _tool_results(messages) if name == tool]
+
+
+def _json_field(raw: str, field: str):
+    try:
+        return json.loads(raw).get(field)
+    except (ValueError, AttributeError):
+        return None
+
+
+def _chart_plots(messages: list[dict]) -> tuple[dict | None, str, dict]:
+    """A Studio project with the three plots, made through the Studio tools.
+
+    Returns (the next step, or None once they exist; the project id; plot
+    id by name). The plots are made together, in one response.
+    """
+    created = _results_named(messages, CREATE_PROJECT)
+    if not created:
+        words = scenario_tail(messages).split()
+        name = words[1] if len(words) > 1 else "MOCK-CHARTS"
+        return {"tool": CREATE_PROJECT, "args": {"name": name}}, "", {}
+    project = _json_field(created[-1], "id")
+    if not project:
+        return {"text": "MOCK-FAIL: studio_create_project errored. " + created[-1][:200]}, "", {}
+    plots = {_json_field(r, "name"): _json_field(r, "id") for r in _results_named(messages, ADD_PLOT)}
+    if not plots:
+        return {"tools": [{"tool": ADD_PLOT, "args": {
+            "project_id": project, "name": n, "spec": CHART_SPEC}} for n in CHART_NAMES]}, project, {}
+    if set(plots) != set(CHART_NAMES) or not all(plots.values()):
+        return {"text": f"MOCK-FAIL: studio_add_plot made {plots}."}, project, plots
+    return None, project, plots
+
+
+def _insert_charts(project: str, plots: dict, story: str | None = None) -> list[dict]:
+    """One insert_studio_plot per chart, in the reverse of the story's order:
+    a chart must land at its placeholder, not where it was asked for."""
+    extra = {"story_id": story} if story else {}
+    return [{"tool": INSERT_PLOT, "args": {"project_id": project, "plot_id": plots[n], **extra}}
+            for n in reversed(CHART_NAMES)]
+
+
+def _charts_story(results: dict) -> tuple[dict | None, str]:
+    """The story `charts` writes, with its body: (the next step, or None once
+    both exist; the story id)."""
+    story = _json_field(results.get(CREATE_STORY, "{}"), "story_id")
+    if not story:
+        return ({"tool": CREATE_STORY, "args": {"title": f"{CHART_NAMES[0]} story"}}
+                if CREATE_STORY not in results else
+                {"text": "MOCK-FAIL: create_story errored. " + results[CREATE_STORY][:200]}), ""
+    if REPLACE_BODY not in results:
+        return {"tool": REPLACE_BODY, "args": {"story_id": story, "content": CHART_BODY}}, story
+    return None, story
+
+
+def _charts_step(messages: list[dict]) -> dict:
+    """Write a story by id, then insert its three charts: each must take its
+    placeholder's place (2026-09-02 and 2026-11-19 lost or misplaced them)."""
+    step, project, plots = _chart_plots(messages)
+    if step:
+        return step
+    results = _results_by_tool(messages)
+    step, story = _charts_story(results)
+    if step:
+        return step
+    inserted = _results_named(messages, INSERT_PLOT)
+    if not inserted:
+        return {"tools": _insert_charts(project, plots, story)}
+    if READ_DOCUMENT not in results:
+        return {"tool": READ_DOCUMENT, "args": {"story_id": story}}
+    placed = [_json_field(r, "placed") for r in inserted]
+    body = _json_field(results[READ_DOCUMENT], "body_text")
+    if placed != ["placeholder"] * len(CHART_NAMES) or body != CHARTS_PLACED:
+        return {"text": f"MOCK-FAIL: charts misplaced: placed={placed} body={body!r}"[:600]}
+    return {"text": f"MOCK-OK: charts placed in story {story}, project {project}."}
+
+
+def _chart_cards_step(messages: list[dict]) -> dict:
+    """The story open in the editor, reviewed card by card: the body and its
+    charts proposed together, for the user to apply in quick succession."""
+    step, project, plots = _chart_plots(messages)
+    if step:
+        return step
+    results = _results_by_tool(messages)
+    if READ_DOCUMENT not in results:
+        return {"tool": READ_DOCUMENT, "args": {}}
+    if REPLACE_BODY not in results:
+        return {"tools": [{"tool": REPLACE_BODY, "args": {"content": CHART_BODY}},
+                          *_insert_charts(project, plots)]}
+    cards = [results[REPLACE_BODY], *_results_named(messages, INSERT_PLOT)]
+    if not all(_json_field(c, "proposed") is True for c in cards):
+        return {"text": "MOCK-FAIL: not every card was proposed. " + " | ".join(c[:120] for c in cards)}
+    return {"text": f"MOCK-OK: proposed the body and {len(cards) - 1} charts, project {project}."}
+
+
 PROPOSE_QUERY = "mcp__gmr__studio_propose_query"
 
 #: What each script proposes, per query language. Working text for the
@@ -659,6 +775,8 @@ SCRIPTS = {
     "echo": _echo_step,
     "edit": _edit_step,
     "newstory": _newstory_step,
+    "charts": _charts_step,
+    "chart-cards": _chart_cards_step,
     "studio": _studio_good_step,
     "studio-bad": _studio_bad_step,
     "studio-write": _studio_write_step,
@@ -691,23 +809,29 @@ def _envelope(model: str, delta: dict, finish: str | None) -> dict:
     }
 
 
+def _calls(step: dict) -> list[dict]:
+    """The step's tool calls in OpenAI's shape: one for `tool`, several for
+    `tools` (made together, in one response, as a model batching them does)."""
+    wanted = step.get("tools") or [step]
+    return [{
+        "index": i,
+        "id": "call_" + uuid.uuid4().hex[:16],
+        "type": "function",
+        "function": {"name": t["tool"], "arguments": json.dumps(t.get("args") or {})},
+    } for i, t in enumerate(wanted)]
+
+
 def stream_chunks(step: dict, model: str) -> list[str]:
     """The SSE body for one decision, in OpenAI's streaming shape."""
-    if "tool" in step:
-        call = {
-            "index": 0,
-            "id": "call_" + uuid.uuid4().hex[:16],
-            "type": "function",
-            "function": {"name": step["tool"],
-                         "arguments": json.dumps(step.get("args") or {})},
-        }
+    if "tool" in step or "tools" in step:
+        calls = _calls(step)
         # Some models say something first; a tool step can script that with `say`.
         said = [_chunk(_envelope(model, {"role": "assistant", "content": step["say"]}, None))
                 ] if step.get("say") else []
         return [
             *said,
             _chunk(_envelope(model, {"role": "assistant",
-                                     "tool_calls": [call]}, None)),
+                                     "tool_calls": calls}, None)),
             _chunk(_envelope(model, {}, "tool_calls")),
             "data: [DONE]\n\n",
         ]
@@ -724,16 +848,12 @@ def stream_chunks(step: dict, model: str) -> list[str]:
 
 def completion(step: dict, model: str) -> dict:
     """The non-streaming shape, for clients that ask for one."""
-    if "tool" in step:
+    if "tool" in step or "tools" in step:
         message: dict[str, Any] = {
             "role": "assistant",
             "content": None,
-            "tool_calls": [{
-                "id": "call_" + uuid.uuid4().hex[:16],
-                "type": "function",
-                "function": {"name": step["tool"],
-                             "arguments": json.dumps(step.get("args") or {})},
-            }],
+            "tool_calls": [{k: v for k, v in c.items() if k != "index"}
+                           for c in _calls(step)],
         }
         finish = "tool_calls"
     else:
