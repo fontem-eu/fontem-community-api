@@ -50,7 +50,6 @@ from src.assistant import (
     engine_tools,
     tool_runtime,
     navigation,
-    studio_tools,
     tool_budget,
     tool_trace,
 )
@@ -59,7 +58,6 @@ from src.assistant.tool_runtime import (
     _DEFAULT_GMR_API,
     _sse,
     _system_prompt_with_today,
-    _tool_detail,
     resolve_route,
     ToolRuntime,
 )
@@ -271,6 +269,9 @@ class LangGraphProxyClient:
         nav = payload.get("nav") or {}
         nav_routes = nav.get("routes") or []
         anonymous = bool(payload.get("anonymous"))
+        # The turn's stories: what the tools act on, and what decides which
+        # edits are cards. Never a signed-out visitor's.
+        doc = None if anonymous else payload.get("doc_ops")
         # The query open in the Data Studio editor, when the service bound
         # one: the Studio's own editing surface, gating propose_query the
         # way has_editor gates the document verbs.
@@ -314,7 +315,7 @@ class LangGraphProxyClient:
                     pending_nav, name_cache,
                     ctx=tool_runtime.ToolTurnContext(
                         allowed=allowed_tools_for(payload),
-                        doc=None if anonymous else payload.get("doc_ops"),
+                        doc=doc,
                         turn_lock=payload.get("turn_lock"),
                         studio_editor=studio_editor,
                     ),
@@ -337,7 +338,7 @@ class LangGraphProxyClient:
                                      system_prompt=system)
                 async for event in self._run(
                     agent, message, start, seen, traced, pending_nav,
-                    name_cache,
+                    name_cache, doc=doc,
                 ):
                     yield event
         except (httpx.HTTPError, ValueError, TypeError, KeyError,
@@ -352,7 +353,7 @@ class LangGraphProxyClient:
         yield _sse("done", {})
 
     def _announce(self, seen: list, announced: int, name_cache: dict,
-                  start: float):
+                  start: float, doc=None):
         """Emit one status per tool call the graph has run but not announced.
 
         Returns the events and the new watermark. Split out of the stream
@@ -363,25 +364,9 @@ class LangGraphProxyClient:
         while announced < len(seen):
             name, args = seen[announced]
             announced += 1
-            status = {
-                "phase": "tool_use", "tool": name,
-                "detail": _tool_detail(name, args, name_cache),
-                "elapsed": round(time.time() - start, 1),
-            }
-            # The frontend renders the Apply card off this field.
-            if name == "mcp__gmr__propose_edit":
-                status["proposal"] = args
-            elif name in tool_runtime.PROPOSAL_TOOL_ACTIONS:
-                # The split tools carry the action in their NAME; the card
-                # renderer still dispatches on an `action` field, so it is
-                # restored here.
-                status["proposal"] = {
-                    **args,
-                    "action": tool_runtime.PROPOSAL_TOOL_ACTIONS[name],
-                }
-            elif name in studio_tools.STUDIO_ACTIONS:
-                status["studio_action"] = {"action": name, "args": args}
-            events.append(_sse("status", status))
+            # The frontend renders the Apply card off this event.
+            events.append(_sse("status", tool_runtime.tool_use_status(
+                name, args, name_cache, start, doc)))
         return events, announced
 
     #: Content-block types that are reasoning, not answer. LangChain carries
@@ -449,7 +434,8 @@ class LangGraphProxyClient:
 
     async def _run(self, agent, message: str, start: float, seen: list,
                    traced: list, pending_nav: list | None = None,
-                   name_cache: dict | None = None) -> AsyncIterator[str]:
+                   name_cache: dict | None = None,
+                   doc=None) -> AsyncIterator[str]:
         """Translate the graph's event stream into our SSE vocabulary.
 
         Deliberately narrow: the panel understands five event types and five
@@ -468,7 +454,7 @@ class LangGraphProxyClient:
         ):
             if mode == "updates":
                 events, state["announced"] = self._announce(
-                    seen, state["announced"], state["name_cache"], start)
+                    seen, state["announced"], state["name_cache"], start, doc)
                 # Navigations after the traces, so the panel has drawn
                 # the tool bubble before it is asked to move.
                 for ev in (events + drain_traces(traced)

@@ -51,6 +51,9 @@ OFFERED_BUILTINS = (
     # advertised. In the sessions that motivated the split it was never
     # called once.
     "mcp__gmr__read_document",
+    # Any story the user can open, by id -- not only the one on screen.
+    "mcp__gmr__list_stories",
+    "mcp__gmr__create_story",
     "mcp__gmr__set_title",
     "mcp__gmr__set_abstract",
     "mcp__gmr__replace_body",
@@ -281,7 +284,8 @@ def turn_tool_specs(gen_tools: list[dict], has_editor: bool,
         offered = COMPACT_BUILTINS if compact else OFFERED_BUILTINS
         builtins = [t for t in _builtin_tools()
                     if t["function"]["name"] in offered]
-        specs = list(navigation.scope_tools(builtins, has_editor=has_editor))
+        specs = list(navigation.scope_tools(builtins, has_editor=has_editor,
+                                            compact=compact))
         studio = [t for t in studio_tools.STUDIO_TOOLS
                   if not compact
                   or t["function"]["name"] in COMPACT_STUDIO]

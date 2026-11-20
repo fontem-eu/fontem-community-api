@@ -39,40 +39,109 @@ PROPOSAL_TOOL_ACTIONS = {
     "mcp__gmr__studio_propose_query": "propose_query",
 }
 
+#: Every document verb takes one. Without it a verb means the story open in
+#: the editor, which is what every call meant before stories were reachable
+#: by id -- so a model that never names one behaves exactly as it used to.
+_STORY_ID = {
+    "type": "string",
+    "description": (
+        "The story to act on, from list_stories or create_story. Omit for "
+        "the story open in the user's editor."
+    ),
+}
+
+#: How an edit lands, said once and appended to each edit verb.
+_LANDS = (
+    " Saved to the story's draft at once (the published version changes "
+    "only when the user publishes); the result confirms it. On the story "
+    "open in the editor while the user reviews edits, it is shown as a "
+    "card for them to accept instead."
+)
+
+_AFTER_TEXT = (
+    "PREFERRED. A short phrase from the paragraph this should follow, quoted "
+    "exactly; it lands immediately after that paragraph. It is matched "
+    "against the story as it stands when the insert is applied, so it works "
+    "for text written moments ago -- even a card the user has not accepted "
+    "yet, which has no offsets to measure. Not found means it appends."
+)
+
+_AT_CHAR = (
+    "A character offset into body_text from read_document; it lands after "
+    "the paragraph that offset falls in. Ignored when after_text is given. "
+    "Omit both to append at the end."
+)
+
 DOC_TOOLS: list[dict] = [
     {
         "type": "function",
         "function": {
             "name": "mcp__gmr__read_document",
             "description": (
-                "Reads the report this conversation is about: title, "
-                "abstract, and the body as PLAIN TEXT (`body_text`) — the "
-                "one representation, and the coordinate space every edit "
-                "verb measures in. A chart appears in it as a "
-                "`[[chart N: label]]` marker, which IS the chart: keep the "
+                "Reads a story: title, abstract, and the body as PLAIN TEXT "
+                "(`body_text`) — the one representation, and the coordinate "
+                "space every edit verb measures in. A chart appears in it as "
+                "a `[[chart N: label]]` marker, which IS the chart: keep the "
                 "marker to keep the chart, move it to move the chart, leave "
                 "it out to remove the chart. The label names that chart, so "
-                "two charts built over the same query still read "
-                "differently — check it before assuming which chart is "
-                "which. Returns the last SAVED version "
-                "— the user's editor buffer may be newer. Call this BEFORE "
-                "proposing any edit; you cannot revise what you have not "
-                "read."
+                "check it before assuming which chart is which. "
+                "`[[chart: label]]` without a number is a placeholder where a "
+                "chart is meant to go. Read a story BEFORE editing it; you "
+                "cannot revise what you have not read."
             ),
-            "parameters": {"type": "object", "properties": {}},
+            "parameters": {"type": "object",
+                           "properties": {"story_id": _STORY_ID}},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "mcp__gmr__list_stories",
+            "description": (
+                "Lists the user's data stories (their own and those shared "
+                "with them), newest first, with ids for the other story tools "
+                "and which one is open in the editor."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string",
+                              "description": "Optional words from the title."},
+                    "limit": {"type": "integer",
+                              "description": "At most this many (default 20)."},
+                },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "mcp__gmr__create_story",
+            "description": (
+                "Creates a new data story owned by the user, private until "
+                "they share it, and returns its story_id. Write it with the "
+                "other story tools; navigate to its path to show it."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "title": {"type": "string"},
+                    "abstract": {"type": "string",
+                                 "description": "Optional one-paragraph summary."},
+                },
+                "required": ["title"],
+            },
         },
     },
     {
         "type": "function",
         "function": {
             "name": "mcp__gmr__set_title",
-            "description": (
-                "Proposes a new title for the report. Renders as an "
-                "Apply/Reject card; nothing changes until the user applies."
-            ),
+            "description": "Sets the story's title." + _LANDS,
             "parameters": {
                 "type": "object",
-                "properties": {"title": {"type": "string"}},
+                "properties": {"title": {"type": "string"},
+                               "story_id": _STORY_ID},
                 "required": ["title"],
             },
         },
@@ -81,13 +150,11 @@ DOC_TOOLS: list[dict] = [
         "type": "function",
         "function": {
             "name": "mcp__gmr__set_abstract",
-            "description": (
-                "Proposes a new abstract for the report. Renders as an "
-                "Apply/Reject card; nothing changes until the user applies."
-            ),
+            "description": "Sets the story's abstract." + _LANDS,
             "parameters": {
                 "type": "object",
-                "properties": {"abstract": {"type": "string"}},
+                "properties": {"abstract": {"type": "string"},
+                               "story_id": _STORY_ID},
                 "required": ["abstract"],
             },
         },
@@ -97,22 +164,22 @@ DOC_TOOLS: list[dict] = [
         "function": {
             "name": "mcp__gmr__replace_body",
             "description": (
-                "Proposes a replacement for the WHOLE article body, as "
-                "HTML. One card, one review: read the document first, "
-                "produce the complete revised text, and propose it in a "
-                "single call — not paragraph by paragraph. Carry every "
-                "`[[chart N: ...]]` marker from body_text into the HTML you "
-                "send, or those charts are removed: HTML cannot express a "
-                "chart, and the marker is the only way to say one is there. "
-                "To change a passage rather than the whole article, prefer "
-                "replace_part."
+                "Replaces the WHOLE body of a story with HTML: read it first, "
+                "write the complete revised text, send it in one call. Carry "
+                "every `[[chart N: ...]]` marker from body_text into the HTML, "
+                "or those charts are removed: HTML cannot express a chart. "
+                "Where a chart you have not inserted yet belongs, write "
+                "`[[chart: <plot name>]]` on its own line; insert_studio_plot "
+                "then puts that plot there. To change a passage rather than "
+                "the whole story, prefer replace_part." + _LANDS
             ),
             "parameters": {
                 "type": "object",
-                "properties": {"content": {
-                    "type": "string",
-                    "description": "The complete new body, HTML.",
-                }},
+                "properties": {
+                    "content": {"type": "string",
+                                "description": "The complete new body, HTML."},
+                    "story_id": _STORY_ID,
+                },
                 "required": ["content"],
             },
         },
@@ -122,10 +189,9 @@ DOC_TOOLS: list[dict] = [
         "function": {
             "name": "mcp__gmr__insert_widget",
             "description": (
-                "Proposes inserting an interactive widget into the report. "
-                "Validated server-side before it is proposed: the widget "
-                "type must exist and the entity must resolve, so a card "
-                "that reaches the user is one that will render."
+                "Inserts an interactive widget into a story. Validated first: "
+                "the widget type must exist and the entity must resolve, so "
+                "what is inserted renders." + _LANDS
             ),
             "parameters": {
                 "type": "object",
@@ -138,32 +204,9 @@ DOC_TOOLS: list[dict] = [
                     },
                     "depth": {"type": "integer",
                               "description": "Graph depth, 1-3."},
-                    "after_text": {
-                        "type": "string",
-                        "description": (
-                            "PREFERRED. A short phrase from the paragraph "
-                            "this should follow, quoted exactly; it lands "
-                            "immediately after that paragraph. Use this "
-                            "whenever you have proposed body text in this "
-                            "same turn: your proposal is a card the user has "
-                            "not accepted yet, so read_document still "
-                            "returns the last SAVED text and there are no "
-                            "offsets to measure. The phrase is matched when "
-                            "the edit is applied, against the article as it "
-                            "then stands. Not found means it appends."
-                        ),
-                    },
-                    "at_char": {
-                        "type": "integer",
-                        "description": (
-                            "A character offset into body_text from "
-                            "read_document; the widget lands after the "
-                            "paragraph that offset falls in. Only meaningful "
-                            "for text ALREADY SAVED — prefer after_text. "
-                            "Ignored when after_text is given. Omit both to "
-                            "append at the end."
-                        ),
-                    },
+                    "after_text": {"type": "string", "description": _AFTER_TEXT},
+                    "at_char": {"type": "integer", "description": _AT_CHAR},
+                    "story_id": _STORY_ID,
                 },
                 "required": ["widget_type", "entityId"],
             },
@@ -174,17 +217,17 @@ DOC_TOOLS: list[dict] = [
         "function": {
             "name": "mcp__gmr__insert_studio_plot",
             "description": (
-                "Proposes inserting a chart you built in Data Studio into "
-                "the report. Give it the project and plot ids from "
-                "studio_list_projects / studio_get_project. The chart is "
-                "embedded as a live recipe — its queries and transform re-run "
-                "when a reader opens the article, so it follows the data "
-                "rather than freezing a picture of it. Validated server-side: "
-                "the plot must exist, belong to you, and have a chart "
-                "configured. Renders as an Apply/Reject card. The result "
-                "carries a `marker` for this chart: put THAT in any "
-                "replace_body you write in the same turn, because the chart "
-                "is not in the saved document yet and has no number to quote."
+                "Inserts a chart you built in Data Studio into a story, by the "
+                "project and plot ids from studio_list_projects / "
+                "studio_get_project. It is embedded as a live recipe that "
+                "re-runs when a reader opens the story. Validated first: the "
+                "plot must exist, be yours, and have a chart configured. It "
+                "goes where a `[[chart: <its plot name>]]` placeholder is, "
+                "else after after_text or at at_char, else at the end; the "
+                "result says which, and gives its `[[chart N: ...]]` marker. "
+                "On the story open in the editor while the user reviews edits "
+                "it is a card, and its marker is how to place it in a "
+                "replace_body written in the same turn." + _LANDS
             ),
             "parameters": {
                 "type": "object",
@@ -197,32 +240,9 @@ DOC_TOOLS: list[dict] = [
                         "type": "string",
                         "description": "Plot id from studio_get_project.",
                     },
-                    "after_text": {
-                        "type": "string",
-                        "description": (
-                            "PREFERRED. A short phrase from the paragraph "
-                            "this should follow, quoted exactly; it lands "
-                            "immediately after that paragraph. Use this "
-                            "whenever you have proposed body text in this "
-                            "same turn: your proposal is a card the user has "
-                            "not accepted yet, so read_document still "
-                            "returns the last SAVED text and there are no "
-                            "offsets to measure. The phrase is matched when "
-                            "the edit is applied, against the article as it "
-                            "then stands. Not found means it appends."
-                        ),
-                    },
-                    "at_char": {
-                        "type": "integer",
-                        "description": (
-                            "A character offset into body_text from "
-                            "read_document; the chart lands after the "
-                            "paragraph that offset falls in. Only meaningful "
-                            "for text ALREADY SAVED — prefer after_text. "
-                            "Ignored when after_text is given. Omit both to "
-                            "append at the end."
-                        ),
-                    },
+                    "after_text": {"type": "string", "description": _AFTER_TEXT},
+                    "at_char": {"type": "integer", "description": _AT_CHAR},
+                    "story_id": _STORY_ID,
                 },
                 "required": ["project_id", "plot_id"],
             },
@@ -233,22 +253,21 @@ DOC_TOOLS: list[dict] = [
         "function": {
             "name": "mcp__gmr__find_in_document",
             "description": (
-                "Finds a substring in the article body and returns its "
-                "character offsets, for use with replace_part or at_char. "
-                "Also returns how many times it occurs: if that is more "
-                "than 1, quote a longer, unique phrase before editing, or "
-                "you will change the wrong one. Reads only — proposes "
-                "nothing and changes nothing."
+                "Finds a substring in a story's body and returns its "
+                "character offsets, for replace_part or at_char, and how many "
+                "times it occurs: if more than 1, quote a longer, unique "
+                "phrase before editing. Changes nothing."
             ),
             "parameters": {
                 "type": "object",
-                "properties": {"substring": {
-                    "type": "string",
-                    "description": (
-                        "Text to locate, exactly as it appears in "
-                        "body_text from read_document."
-                    ),
-                }},
+                "properties": {
+                    "substring": {
+                        "type": "string",
+                        "description": ("Text to locate, exactly as it appears "
+                                        "in body_text from read_document."),
+                    },
+                    "story_id": _STORY_ID,
+                },
                 "required": ["substring"],
             },
         },
@@ -258,16 +277,13 @@ DOC_TOOLS: list[dict] = [
         "function": {
             "name": "mcp__gmr__replace_part",
             "description": (
-                "Proposes replacing ONE PASSAGE of the body, addressed by "
-                "character offsets into body_text from read_document. Use "
-                "this, not replace_body, to change a sentence, fix a "
-                "figure or add a paragraph: replace_body costs the whole "
-                "article and risks dropping text you were not asked to "
-                "touch. Get offsets from find_in_document. Within one "
+                "Replaces ONE PASSAGE of a story's body, addressed by character "
+                "offsets into body_text from read_document (get them from "
+                "find_in_document). Use this, not replace_body, to change a "
+                "sentence, fix a figure or add a paragraph. Within one "
                 "paragraph the replacement is exact; a span crossing "
-                "paragraphs replaces every paragraph it touches. Blank "
-                "lines in new_text start new paragraphs. Renders as one "
-                "Apply/Reject card showing the whole revised body."
+                "paragraphs replaces every paragraph it touches. Blank lines "
+                "in new_text start new paragraphs." + _LANDS
             ),
             "parameters": {
                 "type": "object",
@@ -284,6 +300,7 @@ DOC_TOOLS: list[dict] = [
                                      "Replacement text. Empty deletes the "
                                      "span."
                                  )},
+                    "story_id": _STORY_ID,
                 },
                 "required": ["start", "end", "new_text"],
             },

@@ -44,7 +44,7 @@ from datetime import datetime, timezone
 
 import httpx
 
-from src.assistant import (calc_tools, doc_edit, doc_tools, generated_tools,
+from src.assistant import (calc_tools, doc_edit, doc_ops, doc_tools, generated_tools, html_doc,
                            legacy_tools, probe_tools)
 from src.assistant.freshness import _format_freshness_summary
 
@@ -226,11 +226,15 @@ _TOOL_LABELS = {
     "mcp__gmr__investigate_entity": "Investigating",
     "mcp__gmr__find_paths": "Finding connections",
     "mcp__gmr__propose_edit": "Proposing report edit",
-    "mcp__gmr__read_document": "Reading the document",
-    "mcp__gmr__set_title": "Proposing a title",
-    "mcp__gmr__set_abstract": "Proposing an abstract",
-    "mcp__gmr__replace_body": "Proposing a rewrite",
-    "mcp__gmr__insert_widget": "Proposing a widget",
+    "mcp__gmr__read_document": "Reading the story",
+    "mcp__gmr__list_stories": "Listing stories",
+    "mcp__gmr__create_story": "Creating a story",
+    "mcp__gmr__set_title": "Setting the title",
+    "mcp__gmr__set_abstract": "Setting the abstract",
+    "mcp__gmr__replace_body": "Writing the story",
+    "mcp__gmr__replace_part": "Editing a passage",
+    "mcp__gmr__insert_widget": "Adding a widget",
+    "mcp__gmr__insert_studio_plot": "Adding a chart",
     "mcp__gmr__studio_propose_query": "Proposing a query",
     "mcp__gmr__query_graph": "Probing the data store",
     "mcp__gmr__calculate": "Calculating",
@@ -675,7 +679,7 @@ def _targets_open_query_text(name: str, args: dict,
     return args.get("query") is not None
 
 
-async def _document_is_readable(doc) -> bool:
+async def _document_is_readable(doc, story_id=None) -> bool:
     """Whether the conversation's document can be read at all.
 
     The order-independent half of the blind-rewrite guard: parallel tool
@@ -685,7 +689,7 @@ async def _document_is_readable(doc) -> bool:
     if doc is None:
         return False
     try:
-        body = json.loads(await doc.read())
+        body = json.loads(await doc.read(story_id))
     except (TypeError, ValueError, AttributeError):
         return False
     return isinstance(body, dict) and not body.get("error")
@@ -700,9 +704,12 @@ async def _answer_doc_edit(doc, name: str, args: dict) -> str:
     """
     if doc is None:
         return json.dumps({"error": "no document is open in this conversation"})
-    content = await doc.content()
+    content = await doc.content(args.get("story_id"))
     if content is None:
-        return json.dumps({"error": "cannot read this document"})
+        return json.dumps({
+            "error": "cannot read this story" if doc.target(args.get("story_id"))
+                     else doc_ops.NO_OPEN_STORY,
+            "hint": "pass a story_id from list_stories"})
     if name == "mcp__gmr__find_in_document":
         return json.dumps(
             doc_edit.find(content, str(args.get("substring") or "")))
@@ -727,7 +734,7 @@ async def _resolve_at_block(doc, name: str, args: dict) -> int | None:
         return None
     if args.get("at_char") is None or doc is None:
         return None
-    content = await doc.content()
+    content = await doc.content(args.get("story_id"))
     if content is None:
         return None
     try:
@@ -783,11 +790,73 @@ def _replace_part_result(content, args: dict) -> str:
     })
 
 
-def _has_read_document(traced: list | None) -> bool:
+async def _write_field(doc, name: str, args: dict) -> str:
+    """A saved set_title, set_abstract or replace_body."""
+    field = doc_tools.FIELD_PROPOSALS[name]
+    value = str(args.get(field) or "")
+    if not value.strip():
+        return json.dumps({"error": f"{field} is required and was empty"})
+    story = args.get("story_id")
+    if name == "mcp__gmr__set_title":
+        return await doc.set_meta(story, title=value)
+    if name == "mcp__gmr__set_abstract":
+        return await doc.set_meta(story, abstract=value)
+    return await doc.write(story, lambda current: _rewritten(current, value))
+
+
+#: The story verbs that read, list or create rather than edit.
+_STORY_READS = ("mcp__gmr__read_document", "mcp__gmr__list_stories",
+                "mcp__gmr__create_story")
+
+
+async def _read_story(doc, name: str, args: dict) -> str:
+    """read_document, list_stories and create_story, against the turn's DocOps.
+
+    Without a story_id a read means the one OPEN in the editor -- not the
+    report this conversation is about, which is what pointed the tools at a
+    deleted story in production. See _document_under_edit in service.py.
+    """
+    if doc is None:
+        return json.dumps({"error": "no document is open in this conversation"
+                           if name == "mcp__gmr__read_document"
+                           else "stories are not available on this turn"})
+    if name == "mcp__gmr__read_document":
+        return await doc.read(args.get("story_id"))
+    if name == "mcp__gmr__list_stories":
+        return await doc.list_stories(args.get("query") or "", args.get("limit") or 20)
+    return await doc.create_story(args.get("title") or "", args.get("abstract") or "")
+
+
+def _rewritten(current, html: str):
+    """A saved replace_body: the new HTML as blocks, charts carried over.
+
+    A marker naming a chart the story has keeps it, wherever the new text
+    puts it; one naming a chart it has not got becomes a placeholder for
+    insert_studio_plot to fill (doc_edit.insert_block).
+    """
+    blocks = html_doc.blocks_from_html(html)
+    if not blocks:
+        return {"error": "the new body has no text in it"}
+    return doc_edit.with_blocks(
+        current, doc_edit.restore_widgets(blocks, current, keep_unresolved=True))
+
+
+def _spliced(current, start: int, end: int, new_text: str):
+    """A saved replace_part, with any markers in the new text resolved the
+    way a whole-body rewrite resolves them."""
+    revised = doc_edit.replace_span(current, start, end, new_text)
+    if "error" in revised:
+        return revised
+    return doc_edit.with_blocks(revised, doc_edit.restore_widgets(
+        doc_edit.blocks_of(revised), current, keep_unresolved=True))
+
+
+def _has_read_document(traced: list | None, story: str | None = None) -> bool:
     """Whether this turn has actually seen the document.
 
     A failed read does not count: the point is that the model has the
-    text in front of it, not that it went through the motions.
+    text in front of it, not that it went through the motions. Nor does a
+    read of a different story, now that the tools reach more than one.
     """
     for entry in traced or []:
         if entry.get("tool") != "mcp__gmr__read_document":
@@ -796,9 +865,50 @@ def _has_read_document(traced: list | None) -> bool:
             body = json.loads(entry.get("result") or "{}")
         except (TypeError, ValueError):
             continue
-        if isinstance(body, dict) and not body.get("error"):
+        if not isinstance(body, dict) or body.get("error"):
+            continue
+        read = body.get("story_id") or body.get("report_id")
+        if story is None or read is None or read == story:
             return True
     return False
+
+
+#: The edit verbs. On a story that is not a card's (see DocOps.proposes)
+#: each one is saved by `_write_story` instead of proposed.
+STORY_WRITE_TOOLS = frozenset({
+    "mcp__gmr__set_title", "mcp__gmr__set_abstract", "mcp__gmr__replace_body",
+    "mcp__gmr__replace_part", "mcp__gmr__insert_widget",
+    "mcp__gmr__insert_studio_plot",
+})
+
+
+def tool_use_status(name: str, args: dict, name_cache: dict, start: float,
+                    doc=None) -> dict:
+    """The `tool_use` status for one call, with the card it proposes, if any.
+
+    Both engines announce calls through this. The card is drawn from this
+    event, before the call has run, so whether there IS a card is decided
+    here: an edit that will be saved straight to a story gets none. Drawing
+    one anyway left an Apply button that would apply the edit to whichever
+    story the user had open -- not necessarily the one it was written for.
+    """
+    status = {
+        "phase": "tool_use", "tool": name,
+        "detail": _tool_detail(name, args, name_cache),
+        "elapsed": round(time.time() - start, 1),
+    }
+    saved = (doc is not None and name in STORY_WRITE_TOOLS
+             and not doc.proposes(args.get("story_id")))
+    if name == "mcp__gmr__propose_edit":
+        status["proposal"] = args
+    elif name in PROPOSAL_TOOL_ACTIONS and not saved:
+        # The split tools carry the action in their NAME; the card
+        # renderer still dispatches on an `action` field, so it is
+        # restored here.
+        status["proposal"] = {**args, "action": PROPOSAL_TOOL_ACTIONS[name]}
+    elif name in studio_tools.STUDIO_ACTIONS:
+        status["studio_action"] = {"action": name, "args": args}
+    return status
 
 
 #: What a look-up says when the service gave back nothing at all. It happens when
@@ -935,7 +1045,9 @@ class ToolRuntime:
         # their own work. A rewrite is the one edit that destroys
         # everything it does not reproduce, so it is the one that must
         # not be written blind.
-        if name == "mcp__gmr__replace_body" and not _has_read_document(traced):
+        story = doc.target(args.get("story_id")) if doc is not None else None
+        if (name == "mcp__gmr__replace_body"
+                and not _has_read_document(traced, story)):
             # Not in this turn's trace — but a model may issue the read and
             # the rewrite in ONE parallel batch, and then the rewrite can
             # reach here before the read has been recorded. Refusing on
@@ -944,7 +1056,7 @@ class ToolRuntime:
             # read cannot be rewritten. That is the prod failure verbatim —
             # read_document answered "not found" and the model proposed a
             # full replacement anyway.
-            if not await _document_is_readable(doc):
+            if not await _document_is_readable(doc, args.get("story_id")):
                 out = json.dumps({
                     "error": "replace_body needs the current document first, "
                              "and this one could not be read",
@@ -1028,34 +1140,20 @@ class ToolRuntime:
         doc=None, studio_editor: dict | None = None,
     ) -> tuple[str, int]:
         """The dispatch itself, once provenance is in scope."""
-        if name == "mcp__gmr__read_document":
-            # Server-side, as the asking user, against the article the
-            # user has OPEN — which is not the same as the report this
-            # conversation is about, and reading it as such is what
-            # pointed the tools at a deleted story in production. `doc`
-            # is absent when no article is open, where there is nothing
-            # to read. See _document_under_edit in service.py.
-            if doc is None:
-                out = json.dumps({
-                    "error": "no document is open in this conversation",
-                })
-                _record_call(traced, call_id, name, args, out, started, 0)
-                return out, 0
-            out = await doc.read()
-            capped, budget[0] = tool_budget.cap_tool_result(
-                out, budget[0], tool_budget.per_result_cap(budget))
-            _record_call(traced, call_id, name, args, capped, started, len(out))
-            return capped, len(out)
-
-        # The character-addressed edits. Both need the STORED document, and
-        # both are answered here rather than in _propose for the same reason
-        # read_document is: `doc` is bound to the turn.
-        if name in ("mcp__gmr__find_in_document", "mcp__gmr__replace_part"):
-            out = await _answer_doc_edit(doc, name, args)
-            capped, budget[0] = tool_budget.cap_tool_result(
-                out, budget[0], tool_budget.per_result_cap(budget))
-            _record_call(traced, call_id, name, args, capped, started, len(out))
-            return capped, len(out)
+        # The story verbs that need the turn's bound DocOps: reads, the
+        # listing and creation, and every edit that is saved rather than
+        # proposed. None means the call is a card or not a story verb.
+        story = await self._answer_story(client, name, args, doc=doc,
+                                         studio=studio)
+        if story is not None:
+            out, counted = story
+            # A save receipt is answered locally, like the Studio's: 0.
+            raw_len = len(out) if counted else 0
+            if counted:
+                out, budget[0] = tool_budget.cap_tool_result(
+                    out, budget[0], tool_budget.per_result_cap(budget))
+            _record_call(traced, call_id, name, args, out, started, raw_len)
+            return out, raw_len
 
         # `at_char` is the model's coordinate; `at_block` is the editor's.
         # Converted here, once, where the stored document is in scope —
@@ -1344,6 +1442,90 @@ class ToolRuntime:
         receipt["columns"] = list(verdict.columns)
         receipt["warnings"] = list(verdict.warnings)
         return json.dumps(receipt)
+
+    async def _answer_story(self, client, name: str, args: dict, *, doc,
+                            studio) -> tuple[str, bool] | None:
+        """A story verb answered against the turn's DocOps, or None.
+
+        Returns (result, whether it counts against the turn's tool budget).
+        Reads do -- a story is the largest thing a tool returns -- and a save
+        receipt does not. None leaves the call to the card path below: an
+        edit to the story the user is reviewing in their editor.
+        """
+        if name in _STORY_READS:
+            return await _read_story(doc, name, args), True
+        saved = (name in STORY_WRITE_TOOLS and doc is not None
+                 and not doc.proposes(args.get("story_id")))
+        if name == "mcp__gmr__find_in_document" or (
+                name == "mcp__gmr__replace_part" and not saved):
+            # Both need the STORED document; replace_part here is the card,
+            # computed server-side so what the user sees is what was checked.
+            return await _answer_doc_edit(doc, name, args), True
+        if saved:
+            # Saved, not proposed: any story but the one the user is
+            # reviewing edits to in their editor. See DocOps.proposes.
+            return await self._write_story(client, name, args, doc=doc,
+                                           studio=studio), False
+        return None
+
+    async def _write_story(self, client, name: str, args: dict, *, doc,
+                           studio) -> str:
+        """One edit, saved to the story's draft as the asking user.
+
+        Each verb validates to the same standard as its card: what would
+        not render is refused before anything is written. The result is the
+        save's receipt, with the charts and placeholders now in the story,
+        so the model can check its work without another read.
+        """
+        story = args.get("story_id")
+        if name in doc_tools.FIELD_PROPOSALS:
+            return await _write_field(doc, name, args)
+        if name == "mcp__gmr__replace_part":
+            try:
+                start, end = int(args.get("start")), int(args.get("end"))
+            except (TypeError, ValueError):
+                return json.dumps({"error": "start and end must be integers, as "
+                                            "returned by find_in_document"})
+            new_text = str(args.get("new_text") or "")
+            return await doc.write(story, lambda current: _spliced(
+                current, start, end, new_text), retry=False)
+        node = await self._chart_node(client, name, args, studio)
+        if "error" in node:
+            return json.dumps(node)
+        placed: dict = {}
+
+        def insert(current):
+            revised, placed["placed"] = doc_edit.insert_block(
+                current, node, after_text=args.get("after_text"),
+                at_char=args.get("at_char"))
+            return revised
+        out = json.loads(await doc.write(story, insert))
+        if out.get("saved"):
+            out.update(placed)
+            out["inserted"] = doc_edit.label_for(node)
+        return json.dumps(out)
+
+    async def _chart_node(self, client, name: str, args: dict, studio) -> dict:
+        """The widget an insert verb would add, validated, or {"error": ...}."""
+        if name == "mcp__gmr__insert_studio_plot":
+            checked = json.loads(await self._validate_studio_plot(studio, args))
+            if checked.get("error"):
+                return checked
+            return {"type": "widget", "attrs": {
+                "widget_type": "pipeline", "schema_version": 1,
+                # The plot's own name: what its marker says, and what a
+                # placeholder written before it was inserted is matched by.
+                "title": checked["plot_name"],
+                "data_params": checked["data_params"],
+                "ui_params": checked["ui_params"]}}
+        checked = json.loads(await self._validate_widget(client, args))
+        if checked.get("error"):
+            return checked
+        attrs = {"widget_type": args["widget_type"], "schema_version": 1,
+                 "entityId": str(args["entityId"]).strip()}
+        if args.get("depth"):
+            attrs["depth"] = int(args["depth"])
+        return {"type": "widget", "attrs": attrs}
 
     async def _validate_studio_plot(self, studio, args: dict) -> str:
         """Resolve the plot before it becomes a card.

@@ -52,20 +52,25 @@ def test_tool_surface_matches_the_native_engine_exactly():
         assert mine == native, f"surface drifted at has_editor={has_editor}"
 
 
-def test_document_tools_are_scoped_out_without_an_editor():
-    """The scoping rule that cost a day to find must hold in both engines.
+def test_document_tools_reach_stories_from_any_page():
+    """Since 2026-11-20 a story need not be open to be read or written: the
+    full surface offers the document tools with or without an editor. A
+    compact model still gets them only with one -- its width is the limit
+    small models were measured to cope with.
 
-    propose_edit was retired from the advertised surface (it joins
-    find_paths: implemented for stored conversations, not offered); the
-    rule it pinned now covers the whole document surface that replaced it.
+    propose_edit stays retired from the advertised surface (it joins
+    find_paths: implemented for stored conversations, not offered).
     """
     routes = [{"path": "/map", "description": "Atlas"}]
     with_editor = _names(turn_tool_specs([], True, routes))
     without = _names(turn_tool_specs([], False, routes))
+    compact_without = _names(turn_tool_specs([], False, routes, compact=True))
     for tool in ("mcp__gmr__read_document", "mcp__gmr__replace_body",
-                 "mcp__gmr__insert_widget"):
+                 "mcp__gmr__insert_widget", "mcp__gmr__list_stories",
+                 "mcp__gmr__create_story"):
         assert tool in with_editor
-        assert tool not in without
+        assert tool in without
+        assert tool not in compact_without
     assert "mcp__gmr__propose_edit" not in with_editor
 
 

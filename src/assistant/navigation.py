@@ -152,27 +152,33 @@ def navigate_result(path: str, routes: list[dict]) -> tuple[str, dict | None]:
 # a turn discovering that, and learns to distrust what it is offered.
 
 #: Tools that require an editing surface to be registered.
+#:
+#: Only the legacy propose_edit, since 2026-11-20. The document verbs used to
+#: be here: they could act only on the story open in the editor. They take a
+#: story_id now, and a story need not be open to be read or written.
 EDITOR_ONLY_TOOLS = frozenset({
     "mcp__gmr__propose_edit",
-    "mcp__gmr__read_document",
-    "mcp__gmr__set_title",
-    "mcp__gmr__set_abstract",
-    "mcp__gmr__replace_body",
-    "mcp__gmr__insert_widget",
-    "mcp__gmr__insert_studio_plot",
-    # Both address the open article by character offset. Without one there
-    # is nothing to search and nothing to patch, and the model would spend
-    # a turn finding that out.
-    "mcp__gmr__find_in_document",
-    "mcp__gmr__replace_part",
 })
 
 
-def scope_tools(tools: list[dict], *, has_editor: bool) -> list[dict]:
+#: The document verbs. Offered on every page to a full-surface model; a
+#: compact one gets them only with an editor open, where the surface stays
+#: within the width small models were measured to cope with.
+DOCUMENT_TOOLS = frozenset({
+    "mcp__gmr__read_document", "mcp__gmr__set_title", "mcp__gmr__set_abstract",
+    "mcp__gmr__replace_body", "mcp__gmr__insert_widget",
+    "mcp__gmr__insert_studio_plot", "mcp__gmr__find_in_document",
+    "mcp__gmr__replace_part", "mcp__gmr__list_stories", "mcp__gmr__create_story",
+})
+
+
+def scope_tools(tools: list[dict], *, has_editor: bool,
+                compact: bool = False) -> list[dict]:
     """Drop tools that cannot do anything from where the user currently is."""
     if has_editor:
         return tools
+    withheld = EDITOR_ONLY_TOOLS | DOCUMENT_TOOLS if compact else EDITOR_ONLY_TOOLS
     return [
         t for t in tools
-        if (t.get("function", {}).get("name") or t.get("name")) not in EDITOR_ONLY_TOOLS
+        if (t.get("function", {}).get("name") or t.get("name")) not in withheld
     ]

@@ -100,7 +100,7 @@ def test_a_refused_read_reaches_the_model_as_a_reason():
     reports.get = AsyncMock(side_effect=PermissionError("not yours"))
     doc = DocOps(reports, "u-2", "r-1")
     out, _ = _dispatch(_runtime(), "mcp__gmr__read_document", {}, doc=doc)
-    assert "cannot read this document" in json.loads(out)["error"]
+    assert "cannot read story r-1" in json.loads(out)["error"]
 
 
 def test_an_oversize_document_is_truncated_with_a_marker():
@@ -259,15 +259,25 @@ def test_the_pydantic_engine_threads_doc_into_dispatch():
 
 # ── writing blind ─────────────────────────────────────────────
 
-class _UnreadableDoc:
+class _OpenStory:
+    """The open story, while the user reviews edits: every edit is a card."""
+
+    def target(self, story_id=None):
+        return story_id or "r-1"
+
+    def proposes(self, story_id=None):
+        return story_id in (None, "r-1")
+
+
+class _UnreadableDoc(_OpenStory):
     """A document that cannot be read — the prod case exactly."""
 
-    async def read(self):
+    async def read(self, _story_id=None):
         return json.dumps({"error": "cannot read this document: not found"})
 
 
-class _ReadableDoc:
-    async def read(self):
+class _ReadableDoc(_OpenStory):
+    async def read(self, _story_id=None):
         return json.dumps({"title": "T", "sections": "[]"})
 
 
@@ -362,8 +372,8 @@ def test_an_article_with_nothing_saved_is_empty_not_unreadable():
 def test_a_first_draft_of_an_empty_article_is_allowed():
     """The other half of the same lesson: the guard must not stand
     between a user and the first draft they asked for."""
-    class _EmptyDoc:
-        async def read(self):
+    class _EmptyDoc(_OpenStory):
+        async def read(self, _story_id=None):
             return json.dumps({"sections": "[]", "revision": None,
                                "note": "no saved text yet — first draft"})
 

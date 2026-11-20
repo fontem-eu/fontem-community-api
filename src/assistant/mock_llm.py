@@ -77,14 +77,19 @@ def _last_user_text(messages: list[dict]) -> str:
     return ""
 
 
-def scenario_of(messages: list[dict]) -> str:
-    """Which script this turn is running, '' when none was asked for."""
+def scenario_tail(messages: list[dict]) -> str:
+    """Everything after the last scenario marker, '' when there is none."""
     text = _last_user_text(messages)
     if SCENARIO_MARKER not in text:
         return ""
     # The last marker: a revision's message repeats the question (with its
     # marker) before the feedback, and the feedback names the script.
-    tail = text.rsplit(SCENARIO_MARKER, 1)[1].strip()
+    return text.rsplit(SCENARIO_MARKER, 1)[1].strip()
+
+
+def scenario_of(messages: list[dict]) -> str:
+    """Which script this turn is running, '' when none was asked for."""
+    tail = scenario_tail(messages)
     # The name is the first token; the rest of the prompt is prose for the
     # transcript's benefit.
     return tail.split()[0].strip(".,;:").lower() if tail else ""
@@ -351,6 +356,45 @@ def _edit_step(messages: list[dict]) -> dict:
     return {"text": "MOCK-OK: proposed a rewrite of the draft."}
 
 
+CREATE_STORY = "mcp__gmr__create_story"
+READ_DOCUMENT = "mcp__gmr__read_document"
+REPLACE_BODY = "mcp__gmr__replace_body"
+#: What the new story says, so the smoke test can find it was written.
+NEWSTORY_TEXT = "MOCK-NEWSTORY written without opening it."
+
+
+def _newstory_step(messages: list[dict]) -> dict:
+    """Create a story, write it by id, read it back: no editor involved.
+
+    The scripted twin of "write me a story about X" asked from any page
+    (2026-11-20). The token after the scenario name titles the story, so a
+    test can find and delete the one it made. Each step takes the story id
+    from the previous tool's result, never from the prompt.
+    """
+    results = _results_by_tool(messages)
+    if CREATE_STORY not in results:
+        words = scenario_tail(messages).split()
+        title = words[1] if len(words) > 1 else "MOCK-NEWSTORY"
+        return {"tool": CREATE_STORY, "args": {"title": title}}
+    try:
+        story = json.loads(results[CREATE_STORY])["story_id"]
+    except (ValueError, KeyError, TypeError):
+        return {"text": "MOCK-FAIL: create_story errored. " + results[CREATE_STORY][:200]}
+    # Each step in turn: the call to make, and what its result must hold.
+    steps = (
+        (REPLACE_BODY, {"story_id": story, "content": f"<p>{NEWSTORY_TEXT}</p>"},
+         '"saved": true', "replace_body did not save"),
+        (READ_DOCUMENT, {"story_id": story}, NEWSTORY_TEXT,
+         "the story does not say what was written"),
+    )
+    for tool, args, expected, failure in steps:
+        if tool not in results:
+            return {"tool": tool, "args": args}
+        if expected not in results[tool]:
+            return {"text": f"MOCK-FAIL: {failure}. " + results[tool][:200]}
+    return {"text": f"MOCK-OK: wrote story {story}."}
+
+
 PROPOSE_QUERY = "mcp__gmr__studio_propose_query"
 
 #: What each script proposes, per query language. Working text for the
@@ -614,6 +658,7 @@ SCRIPTS = {
     "marathon": _marathon_step,
     "echo": _echo_step,
     "edit": _edit_step,
+    "newstory": _newstory_step,
     "studio": _studio_good_step,
     "studio-bad": _studio_bad_step,
     "studio-write": _studio_write_step,

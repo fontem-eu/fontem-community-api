@@ -40,7 +40,13 @@ class _Doc:
     def __init__(self, content=None):
         self._content = DOC if content is None else content
 
-    async def content(self):
+    def target(self, story_id=None):
+        return story_id or "r-1"
+
+    def proposes(self, _story_id=None):
+        return True
+
+    async def content(self, _story_id=None):
         return self._content
 
 

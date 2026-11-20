@@ -403,6 +403,16 @@ def _as_doc(original: Any, blocks: list[dict]) -> dict:
     return {"type": "doc", "content": blocks}
 
 
+def with_blocks(original: Any, blocks: list[dict]) -> dict:
+    """`blocks` as the body of `original`, in the shape it arrived in."""
+    return _as_doc(original, blocks)
+
+
+def blocks_of(doc: Any) -> list[dict]:
+    """The document's top-level blocks."""
+    return _top_blocks(doc)
+
+
 def _normalised(text: str) -> str:
     """Collapse whitespace and case, for anchor matching.
 
@@ -445,7 +455,14 @@ def widgets_of(doc: Any) -> list[dict]:
     return [b for b in _top_blocks(doc) if b.get("type") == "widget"]
 
 
-def _split_on_markers(block: dict, widgets: list[dict]) -> list[dict]:
+def _placeholder(label: str) -> dict:
+    """A paragraph holding only a marker for a chart the story has not got."""
+    return {"type": "paragraph",
+            "content": [{"type": "text", "text": f"[[chart: {label}]]"}]}
+
+
+def _split_on_markers(block: dict, widgets: list[dict],
+                      keep_unresolved: bool = False) -> list[dict]:
     """One incoming text block, with its markers turned back into widgets.
 
     A marker normally arrives as a paragraph of its own, because that is how
@@ -457,6 +474,13 @@ def _split_on_markers(block: dict, widgets: list[dict]) -> list[dict]:
     as literal text. It means the model asked for a chart the document has
     not got, and printing the brackets into a published article is the one
     outcome nobody wants.
+
+    Unless `keep_unresolved`: an edit the server saves to the author's draft
+    keeps it as a placeholder paragraph, which the chart inserted next fills
+    (see `insert_block`). A model writing a story writes the prose first and
+    the charts after it; dropping the marker sent every chart to the end of
+    the article, and keeping it as text left brackets where the chart should
+    have been (2026-11-19, World Children's Day: five placeholders, no charts).
     """
     text = _text_of(block)
     if not MARKER_RE.search(text):
@@ -471,6 +495,8 @@ def _split_on_markers(block: dict, widgets: list[dict]) -> list[dict]:
         widget = _widget_named(match, widgets)
         if widget is not None:
             out.append(widget)
+        elif keep_unresolved and (match.group(2) or "").strip():
+            out.append(_placeholder(match.group(2).strip()))
         cursor = match.end()
     tail = text[cursor:].strip()
     if tail:
@@ -508,7 +534,8 @@ def _widget_named(match, widgets: list[dict]) -> dict | None:
     return None
 
 
-def restore_widgets(blocks: list[dict], previous: Any) -> list[dict]:
+def restore_widgets(blocks: list[dict], previous: Any, *,
+                    keep_unresolved: bool = False) -> list[dict]:
     """Put the charts back into a body the model rewrote as text.
 
     `replace_body` speaks HTML, and HTML cannot carry a widget's
@@ -532,5 +559,70 @@ def restore_widgets(blocks: list[dict], previous: Any) -> list[dict]:
     widgets = widgets_of(previous)
     out: list[dict] = []
     for block in blocks:
-        out.extend(_split_on_markers(block, widgets))
+        out.extend(_split_on_markers(block, widgets, keep_unresolved))
     return out
+
+
+def _placeholder_label(block: dict) -> str | None:
+    """The label of a placeholder paragraph, or None for anything else."""
+    if block.get("type") != "paragraph":
+        return None
+    match = MARKER_RE.fullmatch(_text_of(block).strip())
+    if not match or match.group(1):
+        return None
+    return (match.group(2) or "").strip() or None
+
+
+def placeholders(doc: Any) -> list[str]:
+    """Labels of the charts the story names but has not got, in order."""
+    return [label for label in (_placeholder_label(b) for b in _top_blocks(doc))
+            if label]
+
+
+def _placeholder_index(blocks: list[dict], label: str) -> int | None:
+    """Which placeholder a chart called `label` fills.
+
+    The same name first, compared the way anchors are. Then, only when it is
+    the ONLY candidate, a placeholder whose label contains the name or is
+    contained in it: a model shortens a long plot name, and "Child poverty
+    rate" is plainly the slot for "Child poverty rate by country, 2015-2024".
+    Two candidates is a guess, and a guess puts a chart beside the wrong
+    paragraph, so then nothing is filled.
+    """
+    wanted = _normalised(label)
+    if not wanted:
+        return None
+    found = [(i, _normalised(lab)) for i, lab in
+             ((i, _placeholder_label(b)) for i, b in enumerate(blocks)) if lab]
+    for i, lab in found:
+        if lab == wanted:
+            return i
+    loose = [i for i, lab in found if lab in wanted or wanted in lab]
+    return loose[0] if len(loose) == 1 else None
+
+
+def insert_block(doc: Any, node: dict, *, after_text: str | None = None,
+                 at_char: int | None = None) -> tuple[dict, str]:
+    """The document with `node` (a chart) added, and where it went.
+
+    A placeholder naming this chart wins: it is where the author's own prose
+    said the chart belongs. Then `after_text`, then `at_char`, then the end.
+    The second value says which, so the model can tell a chart that landed
+    where it asked from one that fell through to the end.
+    """
+    blocks = _top_blocks(doc)
+    slot = _placeholder_index(blocks, label_for(node))
+    if slot is not None:
+        return _as_doc(doc, blocks[:slot] + [node] + blocks[slot + 1:]), "placeholder"
+    index, where = None, "end"
+    if after_text:
+        index = block_after_anchor(doc, after_text)
+        where = "after_text" if index is not None else "end (after_text not found)"
+    elif at_char is not None:
+        try:
+            index, where = block_index_at(doc, int(at_char)), "at_char"
+        except (TypeError, ValueError):
+            index = None
+    if index is None:
+        index = len(blocks)
+    return _as_doc(doc, blocks[:index] + [node] + blocks[index:]), where

@@ -101,6 +101,7 @@ class AssistChatBody(BaseModel):
             "inferring it from context_block."
         ),
     )
+    auto_apply: bool | None = None  # accept-all: edits to the open story are saved, not carded
     report_id: str | None = Field(
         None,
         description=(
@@ -371,6 +372,7 @@ async def chat_stream(
             context_block=body.context_block,
             has_editor=body.has_editor,
             report_id=body.report_id,
+            auto_apply=bool(body.auto_apply),
             nav=body.nav,
             credential=credential,
             local_model_id=local_model_id,

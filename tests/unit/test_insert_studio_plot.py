@@ -139,13 +139,15 @@ class TestTheToolSurface:
         assert doc_tools.PROPOSAL_TOOL_ACTIONS["mcp__gmr__insert_studio_plot"] \
             == "insert_studio_plot"
 
-    def test_it_is_withdrawn_when_there_is_nothing_to_insert_into(self):
-        # Same rule as every other document verb: no editor, no offer.
-        assert "mcp__gmr__insert_studio_plot" in navigation.EDITOR_ONLY_TOOLS
+    def test_it_is_offered_without_an_editor_except_to_a_compact_model(self):
+        # Same rule as every other document verb: it can write to a story
+        # that is not open, by story_id. A compact model's surface is kept
+        # to the width it was measured to cope with, so it waits for one.
         spec = next(t for t in doc_tools.DOC_TOOLS
                     if t["function"]["name"] == "mcp__gmr__insert_studio_plot")
-        assert navigation.scope_tools([spec], has_editor=False) == []
-        assert navigation.scope_tools([spec], has_editor=True) == [spec]
+        assert navigation.scope_tools([spec], has_editor=False) == [spec]
+        assert navigation.scope_tools([spec], has_editor=False, compact=True) == []
+        assert navigation.scope_tools([spec], has_editor=True, compact=True) == [spec]
 
     def test_it_takes_ids_only_and_both_are_required(self):
         # The lesson from propose_edit: required params only, no flags whose
@@ -160,8 +162,10 @@ class TestTheToolSurface:
         spec = next(t for t in doc_tools.DOC_TOOLS
                     if t["function"]["name"] == "mcp__gmr__insert_studio_plot")
         params = spec["function"]["parameters"]
+        # story_id is the same kind of optional: absent means the story in
+        # the editor, and it is valid with any pair of ids.
         assert set(params["properties"]) == {
-            "project_id", "plot_id", "at_char", "after_text"}
+            "project_id", "plot_id", "at_char", "after_text", "story_id"}
         assert set(params["required"]) == {"project_id", "plot_id"}
 
     def test_a_studio_plot_is_not_smuggled_into_the_entity_widget_enum(self):

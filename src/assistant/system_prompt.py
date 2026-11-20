@@ -177,6 +177,24 @@ conventions are not guessable, and a wrong direction returns zero rows
 without an error.
 """
 
+#: Since 2026-11-20. Before, the document tools reached only the story open
+#: in the editor, and only as cards: "write a story for World Children's Day
+#: with these charts" needed the user to create and open it first, and then
+#: lost its charts to edits that were cards when the next one was written.
+_STORIES = """\
+## Data stories
+
+You can work on any story the user can open, not only the one on screen:
+list_stories finds them, create_story starts one, and every document tool
+takes a story_id (without one it means the story open in the editor). Your
+edits are saved to the user's draft as you make them, so read the story again
+to check them. The one exception is the story open in the editor while the
+user reviews edits: there each edit is a card for them to accept. To put a
+Studio chart in a story use insert_studio_plot. Writing the text first, mark
+where each chart goes with [[chart: <plot name>]]; each plot you insert
+afterwards fills the placeholder with its name.
+"""
+
 
 def _places(how: str) -> str:
     """Where places live, and how whoever is reading can query them."""
@@ -232,7 +250,7 @@ you cannot see earlier messages and ask for the whole question.
 """
 
 BASE_SYSTEM_PROMPT = "\n".join((
-    _SHARED, _CONTINUING, _FOLLOW_LEADS, _STUDIO,
+    _SHARED, _CONTINUING, _FOLLOW_LEADS, _STUDIO, _STORIES,
     _places("query_graph with lang=sql, or a Studio query"), _LIMITS,
 ))
 

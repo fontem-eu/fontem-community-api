@@ -380,6 +380,43 @@ class TestEditScenario:
         assert "MOCK-OK" in step["text"]
 
 
+class TestNewStoryScenario:
+    """A story created and written by id, from a page with no editor."""
+
+    def _msgs(self, results=()):
+        msgs = [{"role": "user",
+                 "content": "E2E-SCENARIO: newstory NEWSTORY-run7 write it"}]
+        for name, result in results:
+            msgs.append({"role": "tool", "name": name, "content": result})
+        return msgs
+
+    def test_it_creates_the_story_named_in_the_prompt(self):
+        assert mock_llm.next_step(self._msgs()) == {
+            "tool": "mcp__gmr__create_story", "args": {"title": "NEWSTORY-run7"}}
+
+    def test_it_writes_and_reads_the_story_create_returned(self):
+        created = ("mcp__gmr__create_story", '{"created": true, "story_id": "s-9"}')
+        step = mock_llm.next_step(self._msgs([created]))
+        assert step["tool"] == "mcp__gmr__replace_body"
+        assert step["args"]["story_id"] == "s-9"
+        saved = ("mcp__gmr__replace_body", '{"saved": true, "story_id": "s-9"}')
+        step = mock_llm.next_step(self._msgs([created, saved]))
+        assert step == {"tool": "mcp__gmr__read_document", "args": {"story_id": "s-9"}}
+        read = ("mcp__gmr__read_document",
+                json.dumps({"body_text": mock_llm.NEWSTORY_TEXT}))
+        assert mock_llm.next_step(self._msgs([created, saved, read]))["text"] == \
+            "MOCK-OK: wrote story s-9."
+
+    def test_a_proposal_instead_of_a_save_fails_loudly(self):
+        """The point of the scenario: a story that is not open is written,
+        not carded. A card here would never reach it."""
+        step = mock_llm.next_step(self._msgs([
+            ("mcp__gmr__create_story", '{"story_id": "s-9"}'),
+            ("mcp__gmr__replace_body", '{"proposed": true}'),
+        ]))
+        assert step["text"].startswith("MOCK-FAIL")
+
+
 def _marathon_history(*pairs) -> list[dict]:
     msgs: list[dict] = [{"role": "user",
                          "content": "E2E-SCENARIO: marathon investigate it all"}]

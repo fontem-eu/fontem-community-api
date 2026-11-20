@@ -94,5 +94,5 @@ def test_at_char_still_resolves_when_no_anchor_is_given():
 
 
 class _Doc:
-    async def content(self):
+    async def content(self, _story_id=None):
         return DOC

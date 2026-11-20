@@ -42,6 +42,8 @@ def test_the_offered_surface_is_deliberately_small():
         "mcp__gmr__search_entities",
         "mcp__gmr__investigate_entity",
         "mcp__gmr__read_document",
+        "mcp__gmr__list_stories",
+        "mcp__gmr__create_story",
         "mcp__gmr__set_title",
         "mcp__gmr__set_abstract",
         "mcp__gmr__replace_body",
@@ -123,22 +125,13 @@ def test_studio_tools_need_no_open_project():
     assert "mcp__gmr__propose_edit" not in without_editor
 
 
-def test_the_only_ui_gated_tool_is_the_one_that_needs_a_surface():
+def test_no_tool_is_gated_on_the_editor_any_more():
+    """The document surface used to need the editor: it could act only on
+    the story open in it. It reaches any story by id now (2026-11-20), so
+    a full-surface model is offered the same tools on every page."""
     with_editor = _names(turn_tool_specs(GENERATED, True, ROUTES))
     without = _names(turn_tool_specs(GENERATED, False, ROUTES))
-    # The whole document surface needs the editor: reading a document you
-    # cannot propose into invites edits with nowhere to land.
-    assert set(with_editor) - set(without) == {
-        "mcp__gmr__read_document",
-        "mcp__gmr__set_title",
-        "mcp__gmr__set_abstract",
-        "mcp__gmr__replace_body",
-        "mcp__gmr__insert_widget",
-        "mcp__gmr__insert_studio_plot",
-        # Character-addressed editing needs the article it addresses.
-        "mcp__gmr__find_in_document",
-        "mcp__gmr__replace_part",
-    }
+    assert set(with_editor) == set(without)
 
 
 def test_reading_comes_before_writing_in_the_array():

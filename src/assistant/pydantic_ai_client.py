@@ -44,7 +44,6 @@ from src.assistant import (
     context_budget,
     engine_tools,
     local_models,
-    studio_tools,
     tool_budget,
     tool_runtime,
     tool_trace,
@@ -54,7 +53,6 @@ from src.assistant.tool_runtime import (
     _DEFAULT_GMR_API,
     _sse,
     _system_prompt_with_today,
-    _tool_detail,
     resolve_route,
     ToolRuntime,
 )
@@ -453,6 +451,9 @@ class PydanticAIProxyClient:
         nav = payload.get("nav") or {}
         nav_routes = nav.get("routes") or []
         anonymous = bool(payload.get("anonymous"))
+        # The turn's stories: what the tools act on, and what decides which
+        # edits are cards. Never a signed-out visitor's.
+        doc = None if anonymous else payload.get("doc_ops")
         # The query open in the Data Studio editor, when the service bound
         # one: the Studio's own editing surface, gating propose_query the
         # way has_editor gates the document verbs.
@@ -492,7 +493,7 @@ class PydanticAIProxyClient:
                     pending_nav, name_cache, traced,
                     ctx=tool_runtime.ToolTurnContext(
                         allowed=allowed_tools_for(payload),
-                        doc=None if anonymous else payload.get("doc_ops"),
+                        doc=doc,
                         turn_lock=payload.get("turn_lock"),
                         studio_editor=studio_editor,
                     ),
@@ -530,6 +531,7 @@ class PydanticAIProxyClient:
                 async for event in self._run(
                     agent, message, start, pending_nav, name_cache, traced,
                     request_limit=steps.request_limit, live_usage=live_usage,
+                    doc=doc,
                 ):
                     yield event
         except (httpx.HTTPError, ValueError, TypeError, KeyError,
@@ -551,7 +553,8 @@ class PydanticAIProxyClient:
                    name_cache: dict | None = None,
                    traced: list | None = None,
                    request_limit: int = REQUEST_LIMIT,
-                   live_usage: dict | None = None) -> AsyncIterator[str]:
+                   live_usage: dict | None = None,
+                   doc=None) -> AsyncIterator[str]:
         """Translate PydanticAI's event stream into our SSE vocabulary.
 
         The per-event decision lives in `_translate`, flat, rather than as a
@@ -561,7 +564,9 @@ class PydanticAIProxyClient:
         state = {"streaming": False, "text_len": 0, "tool_calls": 0,
                  "name_cache": name_cache if name_cache is not None else {},
                  "usage": _usage_counts(None),
-                 "gate": MarkupGate(), "request_limit": request_limit}
+                 "gate": MarkupGate(), "request_limit": request_limit,
+                 # Which edits are cards: see tool_runtime.tool_use_status.
+                 "doc": doc}
         _, limit_exceeded, unexpected = _limits_api()
         spent = False
         try:
@@ -623,7 +628,8 @@ class PydanticAIProxyClient:
         if kind == "function_tool_call":
             state["tool_calls"] += 1
             return [*self._flushed(state, start),
-                    self._tool_status(ev, state["name_cache"], start)]
+                    self._tool_status(ev, state["name_cache"], start,
+                                      state.get("doc"))]
 
         if kind == "agent_run_result":
             state["usage"] = self._usage_of(ev) or state["usage"]
@@ -713,7 +719,7 @@ class PydanticAIProxyClient:
         return content if isinstance(content, str) else ""
 
     @staticmethod
-    def _tool_status(ev, name_cache: dict, start: float) -> str:
+    def _tool_status(ev, name_cache: dict, start: float, doc=None) -> str:
         """A tool_use status, with the proposal the Apply card renders from."""
         part = getattr(ev, "part", None)
         name = getattr(part, "tool_name", "") or ""
@@ -724,24 +730,8 @@ class PydanticAIProxyClient:
             args = {}
         if not isinstance(args, dict):
             args = {}
-        status = {
-            "phase": "tool_use", "tool": name,
-            "detail": _tool_detail(name, args, name_cache),
-            "elapsed": round(time.time() - start, 1),
-        }
-        if name == "mcp__gmr__propose_edit":
-            status["proposal"] = args
-        elif name in tool_runtime.PROPOSAL_TOOL_ACTIONS:
-            # The split tools carry the action in their NAME; the card
-            # renderer still dispatches on an `action` field, so it is
-            # restored here.
-            status["proposal"] = {
-                **args,
-                "action": tool_runtime.PROPOSAL_TOOL_ACTIONS[name],
-            }
-        elif name in studio_tools.STUDIO_ACTIONS:
-            status["studio_action"] = {"action": name, "args": args}
-        return _sse("status", status)
+        return _sse("status", tool_runtime.tool_use_status(
+            name, args, name_cache, start, doc))
 
     @staticmethod
     def _usage_of(ev) -> dict | None:

@@ -20,40 +20,51 @@ from src.assistant.doc_tools import (
     WIDGET_TYPES,
 )
 
+#: Every document verb takes an optional story_id (2026-11-20): without one
+#: it means the story open in the editor, as every call did before stories
+#: were reachable by id.
+_S = {"story_id": "string"}
+
 # name -> (required params, all params, {param: type})
 EXPECTED_TOOLS = {
-    "mcp__gmr__read_document": ([], [], {}),
-    "mcp__gmr__set_title": (["title"], ["title"], {"title": "string"}),
-    "mcp__gmr__set_abstract": (["abstract"], ["abstract"], {"abstract": "string"}),
-    "mcp__gmr__replace_body": (["content"], ["content"], {"content": "string"}),
+    "mcp__gmr__list_stories": ([], ["query", "limit"],
+                               {"query": "string", "limit": "integer"}),
+    "mcp__gmr__create_story": (["title"], ["title", "abstract"],
+                               {"title": "string", "abstract": "string"}),
+    "mcp__gmr__read_document": ([], ["story_id"], _S),
+    "mcp__gmr__set_title": (["title"], ["title", "story_id"], {"title": "string", **_S}),
+    "mcp__gmr__set_abstract": (["abstract"], ["abstract", "story_id"],
+                               {"abstract": "string", **_S}),
+    "mcp__gmr__replace_body": (["content"], ["content", "story_id"],
+                               {"content": "string", **_S}),
     # Both positions are optional: a widget with neither still appends,
     # which is what every call did before positions existed. `after_text`
     # names the paragraph to follow and is resolved where the edit is
     # applied; `at_char` is an offset into the last SAVED text.
     "mcp__gmr__insert_widget": (
         ["widget_type", "entityId"],
-        ["widget_type", "entityId", "depth", "at_char", "after_text"],
+        ["widget_type", "entityId", "depth", "at_char", "after_text", "story_id"],
         {"widget_type": "string", "entityId": "string", "depth": "integer",
-         "at_char": "integer", "after_text": "string"},
+         "at_char": "integer", "after_text": "string", **_S},
     ),
     # Ids only, both required. A Studio plot has no entity to hang off, so
     # it is its own verb rather than a widget_type with a conditionally
     # required entityId — the shape that got propose_edit retired.
     "mcp__gmr__insert_studio_plot": (
         ["project_id", "plot_id"],
-        ["project_id", "plot_id", "at_char", "after_text"],
+        ["project_id", "plot_id", "at_char", "after_text", "story_id"],
         {"project_id": "string", "plot_id": "string", "at_char": "integer",
-         "after_text": "string"},
+         "after_text": "string", **_S},
     ),
     # Character-addressed editing. Offsets are into body_text from
     # read_document; see assistant/doc_edit.py for the coordinate space.
     "mcp__gmr__find_in_document": (
-        ["substring"], ["substring"], {"substring": "string"},
+        ["substring"], ["substring", "story_id"], {"substring": "string", **_S},
     ),
     "mcp__gmr__replace_part": (
         ["start", "end", "new_text"],
-        ["start", "end", "new_text"],
-        {"start": "integer", "end": "integer", "new_text": "string"},
+        ["start", "end", "new_text", "story_id"],
+        {"start": "integer", "end": "integer", "new_text": "string", **_S},
     ),
 }
 
@@ -126,13 +137,12 @@ def test_proposal_actions_map_advertised_tools_to_frontend_actions():
         assert tool_name in advertised, f"{tool_name} is mapped but not advertised"
 
 
-def test_read_document_takes_no_parameters():
-    # It reads the bound document; taking arguments would let the model
-    # aim it somewhere else.
-    params = _by_name()["mcp__gmr__read_document"]["function"]["parameters"]
-    # `in` before value: .get(..., {}) would let a renamed key pass.
-    assert "properties" in params and params["properties"] == {}
-    assert params.get("required", []) == []
+def test_no_story_tool_requires_a_story_id():
+    # Without one, a verb means the story open in the editor. Requiring it
+    # would make the common case -- "fix this paragraph" -- a two-call job.
+    for tool in DOC_TOOLS:
+        params = tool["function"]["parameters"]
+        assert "story_id" not in params.get("required", []), tool["function"]["name"]
 
 
 def test_tool_names_are_mcp_namespaced():
