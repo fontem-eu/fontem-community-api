@@ -58,10 +58,13 @@ async def _own_turn(runner: TurnRunner, turn_id: str, user: User) -> TurnRecord:
     return record
 
 
+_NOT_YOURS = {404: {"description": "No such turn, or not this user's."}}
+
+
 @router.get(
     "/turns/{turn_id}/events",
     response_class=StreamingResponse,
-    responses={200: {"description": ("Server-sent event stream of the turn's events "
+    responses={**_NOT_YOURS, 200: {"description": ("Server-sent event stream of the turn's events "
                                       "numbered above `after`, then each new one, until "
                                       "it ends."),
                      "content": {"text/event-stream": {}}}},
@@ -82,7 +85,7 @@ async def follow_turn(
                              media_type="text/event-stream", headers=SSE_HEADERS)
 
 
-@router.post("/turns/{turn_id}/stop", status_code=202)
+@router.post("/turns/{turn_id}/stop", status_code=202, responses=_NOT_YOURS)
 @inject
 async def stop_turn(
     turn_id: UuidPath,

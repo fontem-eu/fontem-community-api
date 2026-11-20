@@ -170,17 +170,17 @@ class InMemoryTurnStore(TurnStore):
         self.finished_at: dict[str, datetime] = {}
 
     async def begin(self, user_id, conversation_key, *, stale_before, purge_before):
-        for old, at in list(self.finished_at.items()):
-            if at < purge_before:
-                self.turns.pop(old, None)
-                self.events.pop(old, None)
-                self.finished_at.pop(old)
+        expired = [old for old, at in self.finished_at.items() if at < purge_before]
+        for old in expired:
+            self.turns.pop(old, None)
+            self.events.pop(old, None)
+            self.finished_at.pop(old)
         live = await self.running_turn(user_id, conversation_key)
         if live is not None:
             if live.heartbeat_at >= stale_before:
                 raise TurnInProgress(live.id)
-            await self._close(live.id, INTERRUPTED,
-                              [_sse("error", {"error": LOST}), _sse("done", {})])
+            self._close(live.id, INTERRUPTED,
+                        [_sse("error", {"error": LOST}), _sse("done", {})])
         record = TurnRecord(str(uuid.uuid4()), user_id, conversation_key, RUNNING, 0,
                             False, _now())
         self.turns[record.id] = record
@@ -199,9 +199,9 @@ class InMemoryTurnStore(TurnStore):
     async def finish(self, turn_id, status, lines):
         record = self.turns.get(turn_id)
         if record is not None and record.running:
-            await self._close(turn_id, status, lines)
+            self._close(turn_id, status, lines)
 
-    async def _close(self, turn_id: str, status: str, lines: list[str]) -> None:
+    def _close(self, turn_id: str, status: str, lines: list[str]) -> None:
         self.events[turn_id].extend(lines)
         self.turns[turn_id] = replace(self.turns[turn_id], status=status,
                                       last_seq=len(self.events[turn_id]))
@@ -228,7 +228,7 @@ class InMemoryTurnStore(TurnStore):
         record = self.turns.get(turn_id)
         if record is None or not record.running or record.heartbeat_at >= stale_before:
             return False
-        await self._close(turn_id, INTERRUPTED, lines)
+        self._close(turn_id, INTERRUPTED, lines)
         return True
 
 
@@ -397,23 +397,36 @@ class TurnRunner:
                 continue
             if ended:
                 return
-            record = await self._store.get(turn_id)
-            if record is None:
+            running = await self._still_running(turn_id)
+            if running is None:
                 return
-            if not record.running:
+            if not running:
                 # Its last events were written with its status, in one
                 # transaction: one more read collects any written meanwhile.
                 ended = True
-                continue
-            stale_before = _now() - timedelta(seconds=self._timing.stale_seconds)
-            if record.heartbeat_at < stale_before:
-                await self._store.give_up(turn_id, stale_before,
-                                          [_sse("error", {"error": LOST}), _sse("done", {})])
                 continue
             if time.monotonic() - quiet_since >= self._timing.keepalive_seconds:
                 quiet_since = time.monotonic()
                 yield KEEPALIVE
             await asyncio.sleep(self._timing.poll_seconds)
+
+    async def _still_running(self, turn_id: str) -> bool | None:
+        """Whether the turn is running; None when there is no such turn.
+
+        A turn whose heartbeat stopped has lost its pod, and is closed here as
+        interrupted. If closing it fails, it beat again or another follower
+        closed it first: it counts as running until the next look says which.
+        """
+        record = await self._store.get(turn_id)
+        if record is None:
+            return None
+        if not record.running:
+            return False
+        stale_before = _now() - timedelta(seconds=self._timing.stale_seconds)
+        if record.heartbeat_at >= stale_before:
+            return True
+        return not await self._store.give_up(
+            turn_id, stale_before, [_sse("error", {"error": LOST}), _sse("done", {})])
 
     async def shutdown(self, grace: float = 5.0) -> None:
         """Close this runner's turns as interrupted: the pod is going away."""
@@ -431,6 +444,6 @@ class TurnRunner:
 
     @classmethod
     async def shutdown_all(cls) -> None:
-        for runner in list(cls._live):
+        for runner in cls._live:
             with contextlib.suppress(Exception):
                 await runner.shutdown()
