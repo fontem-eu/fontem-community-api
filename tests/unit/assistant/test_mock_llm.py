@@ -686,3 +686,28 @@ class TestFactCheckScenario:
         assert first["tool"] == "mcp__gmr__ask_record_claims"
         # On purpose: the e2e suite then sees the page keep only claim + summary.
         assert first["args"]["claims"][0]["verdict"] == "not_supported"
+
+
+def _slow_history(calculations: int) -> list[dict]:
+    msgs: list[dict] = [{"role": "user", "content": "E2E-SCENARIO: slow"}]
+    for i in range(calculations):
+        msgs.append({"role": "assistant", "content": None, "tool_calls": [
+            {"id": f"s{i}", "type": "function", "function": {"name": "mcp__gmr__calculate"}}]})
+        msgs.append({"role": "tool", "tool_call_id": f"s{i}", "name": "mcp__gmr__calculate",
+                     "content": '{"value": 7}'})
+    return msgs
+
+
+class TestSlowScenario:
+    """A turn long enough to drop the connection in the middle of."""
+
+    def test_three_paused_calculations_then_the_marker(self):
+        steps = [mock_llm.next_step(_slow_history(n)) for n in range(4)]
+        assert [s.get("tool") for s in steps[:3]] == ["mcp__gmr__calculate"] * 3
+        assert steps[3]["text"].startswith("MOCK-SLOW-DONE")
+        assert all(mock_llm.pause_of(s) == mock_llm.SLOW_PAUSE for s in steps)
+
+    def test_a_pause_is_bounded_and_garbage_is_no_pause(self):
+        assert mock_llm.pause_of({"pause": 600}) == mock_llm.MAX_PAUSE
+        assert mock_llm.pause_of({"pause": "soon"}) == 0.0
+        assert mock_llm.pause_of({}) == 0.0

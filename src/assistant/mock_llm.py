@@ -343,6 +343,30 @@ def _first_int(raw: str) -> int | None:
     return int(m.group()) if m else None
 
 
+#: Seconds the `slow` script waits before each step.
+SLOW_PAUSE = 3.0
+
+#: The longest pause any step may ask for: a script cannot hold a request open
+#: for long, whatever it says.
+MAX_PAUSE = 10.0
+
+#: How many calculations the `slow` script makes before answering.
+SLOW_STEPS = 3
+
+
+def _slow_step(messages: list[dict]) -> dict:
+    """Three calculations and an answer, each after a pause: about twelve
+    seconds, long enough to drop the connection in the middle of the turn and
+    find it finished on coming back (smoke ASSIST-DETACHED, 2026-11-20). Only
+    the calculator, so the pauses are the whole of its length."""
+    done = [name for name, _ in _tool_results(messages)].count(CALCULATE)
+    if done < SLOW_STEPS:
+        return {"tool": CALCULATE, "args": {"expression": f"{done + 1} * 7"},
+                "pause": SLOW_PAUSE}
+    return {"text": f"MOCK-SLOW-DONE: {SLOW_STEPS} calculations ran while nobody "
+                    "had to watch.", "pause": SLOW_PAUSE}
+
+
 def _echo_step(messages: list[dict]) -> dict:
     """No tools, one deterministic sentence. For turns that only need a
     reply — checking the stream itself rather than the tool loop."""
@@ -788,6 +812,7 @@ SCRIPTS = {
     "ask-revise-again": _ask_revise_again_step,
     "toolchain": _toolchain_step,
     "marathon": _marathon_step,
+    "slow": _slow_step,
     "echo": _echo_step,
     "edit": _edit_step,
     "newstory": _newstory_step,
@@ -797,6 +822,14 @@ SCRIPTS = {
     "studio-bad": _studio_bad_step,
     "studio-write": _studio_write_step,
 }
+
+
+def pause_of(step: dict) -> float:
+    """How long to wait before answering with `step`, within MAX_PAUSE."""
+    try:
+        return max(0.0, min(float(step.get("pause") or 0), MAX_PAUSE))
+    except (TypeError, ValueError):
+        return 0.0
 
 
 def next_step(messages: list[dict]) -> dict:

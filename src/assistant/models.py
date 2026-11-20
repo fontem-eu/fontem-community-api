@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 from uuid import uuid4
 
 from sqlalchemy import (
+    Boolean,
     CheckConstraint,
     ForeignKey,
     Index,
@@ -124,3 +125,49 @@ class AssistMessageModel(Base):
     created_at: Mapped[datetime] = mapped_column(
         TIMESTAMP(timezone=True), nullable=False, default=_utcnow,
     )
+
+
+class AssistTurnModel(Base):
+    """A signed-in turn running on its own, or recently ended (migration 043).
+
+    Written and read by src/assistant/pg_turns.py, in SQL; declared here so a
+    schema built from the models has it, as the integration tests' is.
+    """
+
+    __tablename__ = "assist_turns"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('running', 'done', 'stopped', 'interrupted')",
+            name="ck_assist_turns_status",
+        ),
+        # One running turn per conversation.
+        Index("uq_assist_turns_one_running", "user_id", "conversation_key",
+              unique=True, postgresql_where=text("status = 'running'")),
+        Index("ix_assist_turns_finished", "finished_at"),
+    )
+
+    id: Mapped[str] = mapped_column(UUID(as_uuid=False), primary_key=True, default=_new_uuid)
+    user_id: Mapped[str] = mapped_column(
+        UUID(as_uuid=False), ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    conversation_key: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, server_default="running")
+    stop_requested: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=text("false"))
+    last_seq: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    started_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True), nullable=False, server_default=text("now()"))
+    heartbeat_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True), nullable=False, server_default=text("now()"))
+    finished_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
+
+
+class AssistTurnEventModel(Base):
+    """One SSE event a turn streamed, numbered from 1 (migration 043)."""
+
+    __tablename__ = "assist_turn_events"
+
+    turn_id: Mapped[str] = mapped_column(
+        UUID(as_uuid=False), ForeignKey("assist_turns.id", ondelete="CASCADE"),
+        primary_key=True)
+    seq: Mapped[int] = mapped_column(Integer, primary_key=True)
+    line: Mapped[str] = mapped_column(Text, nullable=False)

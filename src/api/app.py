@@ -29,6 +29,8 @@ from src.api.routers import (
 )
 from src.assistant import mock_llm
 from src.assistant import router as assistant_router
+from src.assistant import turn_routes
+from src.assistant.turns import TurnRunner
 from src.services.exceptions import (
     Conflict,
     InvalidInput,
@@ -176,6 +178,9 @@ async def lifespan(application: FastAPI) -> AsyncGenerator[None, None]:
         yield
     finally:
         warm.cancel()
+        # Turns still running on this pod end as interrupted, so a panel
+        # following one says so instead of waiting on a pod that is gone.
+        await TurnRunner.shutdown_all()
 
 
 async def _activity_for(request):
@@ -239,6 +244,7 @@ def _include_routers(application: FastAPI) -> None:
     """Mount every router. Order is behaviour: Starlette serves the first
     route that matches, so a later mount never shadows an earlier one."""
     application.include_router(assistant_router.router)
+    application.include_router(turn_routes.router)
     application.include_router(ask.router)
     application.include_router(answers.router)
     _mount_mocks(application)

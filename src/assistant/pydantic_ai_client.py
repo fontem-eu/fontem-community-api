@@ -566,7 +566,9 @@ class PydanticAIProxyClient:
                  "usage": _usage_counts(None),
                  "gate": MarkupGate(), "request_limit": request_limit,
                  # Which edits are cards: see tool_runtime.tool_use_status.
-                 "doc": doc}
+                 "doc": doc,
+                 # The run's usage as it grows, for `_usage_so_far`.
+                 "live_usage": live_usage}
         _, limit_exceeded, unexpected = _limits_api()
         spent = False
         try:
@@ -627,7 +629,7 @@ class PydanticAIProxyClient:
 
         if kind == "function_tool_call":
             state["tool_calls"] += 1
-            return [*self._flushed(state, start),
+            return [*self._flushed(state, start), *self._usage_so_far(state),
                     self._tool_status(ev, state["name_cache"], start,
                                       state.get("doc"))]
 
@@ -667,6 +669,24 @@ class PydanticAIProxyClient:
         gate = state.setdefault("gate", MarkupGate())
         held = gate.next_part() if kind == "part_start" else ""
         return self._reader_text(held + gate.feed(text), state, start)
+
+    @staticmethod
+    def _usage_so_far(state: dict) -> list[str]:
+        """A usage event with the run's usage so far, when it has grown.
+
+        Sent as each model request that called tools ends, so the turn is
+        charged step by step (service._Meter): a turn that never reaches its
+        end, stopped or cut off, has still paid for the requests it made.
+        pydantic-ai updates the usage object in place, so the one the stage
+        notices kept is current here."""
+        live = (state.get("live_usage") or {}).get("usage")
+        if live is None:
+            return []
+        counts = _usage_counts(live)
+        if counts == state.get("usage_sent"):
+            return []
+        state["usage_sent"] = counts
+        return [_sse("usage", counts)]
 
     def _flushed(self, state: dict, start: float) -> list[str]:
         """What the gate was still holding: the part it was reading is over."""
