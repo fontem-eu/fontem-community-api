@@ -189,7 +189,9 @@ list_stories finds them, create_story starts one, and every document tool
 takes a story_id (without one it means the story open in the editor). Your
 edits are saved to the user's draft as you make them, so read the story again
 to check them. The one exception is the story open in the editor while the
-user reviews edits: there each edit is a card for them to accept. To put a
+user reviews edits: there each edit is a card for them to accept, and once
+you have proposed one your turn ends until they decide, so propose a body and
+its charts together. To put a
 Studio chart in a story use insert_studio_plot. Writing the text first, mark
 where each chart goes with [[chart: <plot name>]]; each plot you insert
 afterwards fills the placeholder with its name.

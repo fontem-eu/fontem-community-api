@@ -47,6 +47,48 @@ NO_MORE_TOOLS = (
 )
 
 
+#: What the model is told once it has put a decision to the user: a card to
+#: apply or reject, a query diff, a page to open. Since 2026-11-20 the turn
+#: ends there. Before, the model kept going, and the cards the user had to
+#: act on scrolled away under the rest of its output.
+HAND_OVER = (
+    "You have asked the user to decide something: it is in front of them as a "
+    "card to apply or reject, or a page to open. Stop here and hand over. In "
+    "one or two short sentences, say what you are asking them to decide and "
+    "what you will do next. Do not write a tool call. Their decision comes "
+    "back to you as their next message, and you continue from it."
+)
+
+
+def _result_of(part):
+    """A tool return's content as a dict, or None."""
+    content = getattr(part, "content", None)
+    if isinstance(content, str):
+        try:
+            content = json.loads(content)
+        except ValueError:
+            return None
+    return content if isinstance(content, dict) else None
+
+
+def awaiting_user(messages) -> bool:
+    """Whether a tool in this turn has put a decision to the user.
+
+    A proposal (`"proposed": true`) is a card only they can apply; a
+    navigation is a page they are asked to open. An edit the server saved
+    itself, or a refused proposal, decides nothing and does not count.
+    """
+    for msg in messages or ():
+        for part in getattr(msg, "parts", ()):
+            if getattr(part, "part_kind", "") != "tool-return":
+                continue
+            result = _result_of(part)
+            if result and (result.get("proposed") is True
+                           or (result.get("ok") is True and "navigated_to" in result)):
+                return True
+    return False
+
+
 def _call_key(part) -> str:
     """One tool call as a comparable string: name and canonical arguments."""
     args = part.args
@@ -112,7 +154,7 @@ class StepBudget:  # pylint: disable=too-many-instance-attributes
         return 1 + self.closing_steps
 
     def stage(self, ctx) -> str:
-        if repeated_call(ctx.messages, REPEATS_TO_CLOSE):
+        if repeated_call(ctx.messages, REPEATS_TO_CLOSE) or awaiting_user(ctx.messages):
             return FINAL
         if ctx.run_step < self.lookups:
             return OPEN
@@ -155,7 +197,7 @@ class StepBudget:  # pylint: disable=too-many-instance-attributes
         """What the model has to be told at this stage, if anything."""
         stage = self.stage(ctx)
         if stage == FINAL:
-            return NO_MORE_TOOLS
+            return HAND_OVER if awaiting_user(ctx.messages) else NO_MORE_TOOLS
         return (self.closing_directive or None) if stage == CLOSING else None
 
 

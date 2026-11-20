@@ -55,7 +55,7 @@ _LANDS = (
     " Saved to the story's draft at once (the published version changes "
     "only when the user publishes); the result confirms it. On the story "
     "open in the editor while the user reviews edits, it is shown as a "
-    "card for them to accept instead."
+    "card for them to accept instead, and the turn pauses until they decide."
 )
 
 _AFTER_TEXT = (
