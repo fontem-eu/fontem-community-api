@@ -21,6 +21,8 @@ not something to leave standing on those grounds alone.
 """
 from __future__ import annotations
 
+import asyncio
+
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
@@ -43,6 +45,10 @@ async def chat_completions(request: Request):
     messages = body.get("messages") or []
     model = body.get("model") or mock_llm.MOCK_MODEL_ID
     step = mock_llm.next_step(messages)
+    # A model takes time; a script that needs a slow turn says how long.
+    pause = mock_llm.pause_of(step)
+    if pause:
+        await asyncio.sleep(pause)
 
     if not body.get("stream"):
         return JSONResponse(mock_llm.completion(step, model))

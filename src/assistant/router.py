@@ -8,6 +8,9 @@ No business logic lives here.
 # FastAPI needs the response_model class objects to be eagerly
 # resolvable (not ForwardRefs) so the serializer can build at startup.
 # Same call as src/api/routers/auth.py.
+# One route per thing the panel does, thin each, and past pylint's 1,000 lines by
+# a little; the turn routes already live apart, in turn_routes.py.
+# pylint: disable=too-many-lines
 
 from collections.abc import AsyncGenerator
 from datetime import datetime
@@ -40,6 +43,8 @@ from src.assistant.service import (
     AssistantService,
     ChatRequest,
 )
+from src.assistant.turn_routes import SSE_HEADERS, ActiveTurn, turn_stream
+from src.assistant.turns import TurnRunner
 from src.domain.user import User
 
 
@@ -214,6 +219,9 @@ class ConversationPageResponse(ConversationResponse):
     """A page of history, oldest-first, with a cursor flag."""
 
     has_more: bool
+    #: Set while a turn is running in this conversation, as when the panel
+    #: was reloaded or reopened during one.
+    active_turn: ActiveTurn | None = None
 
 
 class AssistantModelInfo(BaseModel):
@@ -293,6 +301,8 @@ async def _admit_visitor(request: Request, message: str, visitors: VisitorSpend)
             "description": "Server-sent event stream of the assistant turn.",
             "content": {"text/event-stream": {}},
         },
+        409: {"description": ("A turn is already running in this conversation "
+                              "(reason turn_running, with its turn_id).")},
         422: {"description": "The prompt exceeds the anonymous character cap."},
         429: {"description": ("The anonymous per-IP allowance for this window is "
                               "spent, today's cap on all signed-out turns is "
@@ -303,8 +313,8 @@ async def _admit_visitor(request: Request, message: str, visitors: VisitorSpend)
 @inject
 # One more argument than pylint's default since `request` joined for the
 # rate-limit key. Same call as the auth handlers, which take it for the same
-# reason: the client address is only knowable from the request.
-# pylint: disable-next=too-many-arguments
+# reason: the client address is only knowable from the request. Plus the runner.
+# pylint: disable-next=too-many-arguments,too-many-locals
 async def chat_stream(
     request: Request,
     body: AssistChatBody,
@@ -315,9 +325,11 @@ async def chat_stream(
     achievements: FromDishka[AchievementService],
     spend: FromDishka[DailySpend],
     visitors: FromDishka[VisitorSpend],
+    runner: FromDishka[TurnRunner],
     user: Annotated[User | None, Depends(get_optional_user)],
 ):
-    """Stream an assistant reply via SSE.
+    """Stream an assistant reply via SSE. A signed-in turn runs on its own and
+    this stream follows it, which may stop without stopping it (turn_routes.py).
 
     Open to signed-out visitors, who get a reduced assistant: read-only tools,
     nothing persisted, and a daily cap on what all of their turns together may
@@ -382,20 +394,17 @@ async def chat_stream(
             locale=request.query_params.get("lang"),
         )
 
+        return await turn_stream(runner, req)
+
+    # A visitor's turn still runs inside this request: nothing of it is kept,
+    # so there would be nothing to come back to.
     async def generator() -> AsyncGenerator[str, None]:
         async for line in service.turn(req):
             yield line
         yield "event: done\ndata: {}\n\n"
 
-    return StreamingResponse(
-        generator(),
-        media_type="text/event-stream",
-        headers={
-            "Cache-Control": "no-cache",
-            "Connection": "keep-alive",
-            "X-Accel-Buffering": "no",
-        },
-    )
+    return StreamingResponse(generator(), media_type="text/event-stream",
+                             headers=SSE_HEADERS)
 
 
 @router.get("/usage")
@@ -525,10 +534,13 @@ def _decode_cursor(raw: str) -> tuple[datetime, str] | None:
 @router.get("/conversations/{conversation_key:path}/messages",
             response_model=ConversationPageResponse)
 @inject
+# One injected dependency over pylint's default: the turn runner.
+# pylint: disable-next=too-many-arguments
 async def page_conversation_messages(
     conversation_key: str,
     *,
     service: FromDishka[AssistantService],
+    runner: FromDishka[TurnRunner],
     user: Annotated[User, Depends(get_current_user)],
     before: str = "",
     limit: int = DEFAULT_PAGE_SIZE,
@@ -543,6 +555,9 @@ async def page_conversation_messages(
     newest page.
     """
     limit = max(1, min(limit, MAX_PAGE_SIZE))
+    # Before the rows: a turn ending in between is then still reported, and
+    # following it finds its end at once. After, this page could lack its answer.
+    running = await runner.store.running_turn(user.id, conversation_key)
     # pylint: disable=protected-access
     conv = await service._repo.find_or_create_conversation(user.id, conversation_key)
     rows = await service._repo.page_messages(
@@ -571,6 +586,8 @@ async def page_conversation_messages(
         "messages": messages,
         "has_more": has_more,
         "next_before": _encode_cursor(messages[0]) if has_more and messages else "",
+        "active_turn": (None if running is None
+                        else {"turn_id": running.id, "last_seq": running.last_seq}),
     }
 
 

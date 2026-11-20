@@ -11,7 +11,7 @@ newly migrated ones use dishka. Once all endpoints are migrated,
 """
 from __future__ import annotations
 
-from dishka import Provider, Scope, provide, make_async_container
+from dishka import AsyncContainer, Provider, Scope, provide, make_async_container
 
 from tests.ask_fakes import (
     FakeCheck, InMemoryAllowanceRepository, InMemoryAnswerRepository, InMemoryAskRepository,
@@ -30,6 +30,7 @@ from src.assistant.model_prefs import ModelPreferenceRepository
 from src.assistant.credential_repository import CredentialRepository, McpTokenRepository
 from src.assistant.repository import AssistRepository, InMemoryAssistRepository
 from src.assistant.service import AssistantService
+from src.assistant.turns import InMemoryTurnStore, Timing, TurnRunner, scoped_service
 from src.assistant.context import TurnLimits
 from src.repositories.group_repository import GroupRepository
 from src.repositories.investigation_repository import InvestigationRepository
@@ -403,6 +404,14 @@ class InMemoryProvider(Provider):  # pylint: disable=too-many-public-methods
                           self._svc.get("ask_router") or AskRouter(None, None),
                           self._svc.setdefault("question_check", FakeCheck()), audit)
 
+    @provide(scope=Scope.APP)
+    def turn_runner(self, container: AsyncContainer) -> TurnRunner:
+        # The real runner on an in-memory store, at test speed. A test reads the
+        # store under "turn_store"; one about timing passes its own "turn_timing".
+        store = self._svc.setdefault("turn_store", InMemoryTurnStore())
+        timing = self._svc.get("turn_timing") or FAST_TURNS
+        return TurnRunner(store, scoped_service(container), timing)
+
     @provide(scope=Scope.REQUEST)
     def assistant_service(
         self, repo: AssistRepository, proxy: ClaudeProxyClient, audit: AuditLog,
@@ -419,6 +428,11 @@ class InMemoryProvider(Provider):  # pylint: disable=too-many-public-methods
             context_char_budget=3000,
             audit=audit,
         )
+
+
+#: Turn timing for tests: the same behaviour, in hundredths of the time.
+FAST_TURNS = Timing(flush_seconds=0.01, heartbeat_seconds=0.05, stale_seconds=5.0,
+                    poll_seconds=0.01, keepalive_seconds=1.0, max_seconds=30.0)
 
 
 def make_test_container(services: dict):

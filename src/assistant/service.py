@@ -23,6 +23,7 @@ fake. The service itself has no httpx dependency.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 from collections.abc import AsyncIterator
@@ -217,6 +218,37 @@ def _document_under_edit(req: ChatRequest) -> str | None:
     if req.conversation_key.startswith("report:"):
         return req.conversation_key.split(":", 1)[1]
     return None
+
+
+class _Meter:
+    """What a turn's usage events add, so each can be charged as it comes.
+
+    The engine reports the run's usage so far after each model request that
+    called tools, and the whole of it at the end. Charging only the last one
+    left a turn that never reached its end (stopped, timed out, its pod gone)
+    uncharged, although the provider had billed every request it made.
+    """
+
+    def __init__(self) -> None:
+        self._seen = TokenUsage(0, 0, 0)
+
+    def new(self, line: str) -> TokenUsage | None:
+        """For a usage event, what it adds to the ones before; else None."""
+        parsed = _parse_sse_line(line)
+        usage = parse_sse_usage(*parsed) if parsed else None
+        if usage is None:
+            return None
+        seen = self._seen
+        added = TokenUsage(
+            max(0, usage.input_tokens - seen.input_tokens),
+            max(0, usage.output_tokens - seen.output_tokens),
+            max(0, usage.cached_tokens - seen.cached_tokens))
+        self._seen = TokenUsage(max(usage.input_tokens, seen.input_tokens),
+                                max(usage.output_tokens, seen.output_tokens),
+                                max(usage.cached_tokens, seen.cached_tokens))
+        if not (added.input_tokens or added.output_tokens or added.cached_tokens):
+            return None
+        return added
 
 
 class AssistantService:
@@ -417,6 +449,10 @@ class AssistantService:
             tokens_out=None,
             model=None,
         )
+        # Kept now, not at the end: a turn runs on its own (turns.py) and can
+        # be stopped or lose its pod part-way, and the question must survive
+        # either. Before, a turn cut short kept nothing, not even this row.
+        await self._repo.commit()
 
         # Stream through the proxy, accumulating text for the assistant row.
         assistant_buf: list[str] = []
@@ -584,6 +620,10 @@ class AssistantService:
                         await self._persist_tool_call(
                             conv.id, req.user_id, data,
                             reasoning="".join(reasoning_buf))
+                        # Each step kept as it happens, for the same reason as
+                        # the question; under the lock, as nothing else may use
+                        # the session meanwhile.
+                        await self._repo.commit()
                     reasoning_buf.clear()
                 elif event == "error":
                     errored = True
@@ -591,6 +631,12 @@ class AssistantService:
                     usage = parse_sse_usage(event, data)
                     if usage is not None:
                         real_usage = usage
+        except asyncio.CancelledError:
+            # Stopped, timed out, or the pod is going away. What the user has
+            # already read stays in the conversation, marked as cut short.
+            await self._keep_cut_short(conv.id, req.user_id, assistant_buf, answered_by)
+            audit_context.reset(audit_token)
+            raise
         except Exception:  # pylint: disable=broad-exception-caught
             # Last-resort netting at the stream boundary. The engines catch
             # what they anticipate; what they don't (the 2026-08-28 case: a
@@ -728,25 +774,29 @@ class AssistantService:
                        "and open pages. It saves nothing and does not remember "
                        "earlier messages."),
         })
+        meter = _Meter()
         async for line in self._proxy.stream(payload):
             if self._visitor_spend is not None:
-                parsed = _parse_sse_line(line)
-                usage = parse_sse_usage(*parsed) if parsed else None
+                usage = meter.new(line)
                 if usage is not None:
                     await self._visitor_spend.charge_for(model_id, usage)
             yield line
 
     async def _charged(self, payload: dict, req: ChatRequest) -> AsyncIterator[str]:
-        """The model's stream, with what it cost charged to whoever asked. On the
-        usage event, which comes after every tool has finished: nothing else is
-        using this request's session by then."""
+        """The model's stream, with what it cost charged to whoever asked, as
+        each usage event arrives (see `_Meter`)."""
+        meter = _Meter()
+        # The engine may be running a tool on the same session when a usage
+        # event between tool calls arrives: the charge waits its turn on the
+        # lock the tools take.
+        lock = payload.get("turn_lock") or contextlib.nullcontext()
         async for line in self._proxy.stream(payload):
             if self._spend is not None and req.user_id is not None:
-                parsed = _parse_sse_line(line)
-                usage = parse_sse_usage(*parsed) if parsed else None
+                usage = meter.new(line)
                 if usage is not None:
-                    await self._spend.charge(
-                        req.user_id, req.credential, req.local_model_id, usage)
+                    async with lock:
+                        await self._spend.charge(
+                            req.user_id, req.credential, req.local_model_id, usage)
             yield line
 
     async def answer_turn(self, req: ChatRequest) -> AsyncIterator[str]:
@@ -910,6 +960,24 @@ class AssistantService:
                 local_model_id, extra_prefix_chars).history_chars,
             keep_fraction=self._turn_limits.keep_fraction,
         )
+
+    async def _keep_cut_short(self, conversation_id: str, user_id: str,
+                              written: list[str], model: str | None) -> None:
+        """The answer so far of a turn that was cancelled, kept and committed.
+
+        Best effort: the cancellation can land mid-write, leaving the session
+        unusable, and then only what was committed before it survives.
+        """
+        try:
+            if written:
+                await self._repo.append_message(
+                    conversation_id=conversation_id, user_id=user_id, role="assistant",
+                    content="".join(written), tokens_in=None, tokens_out=None,
+                    model=model, extras={"cut_short": True})
+            await self._repo.commit()
+        except Exception:  # pylint: disable=broad-exception-caught
+            logger.warning("could not keep a cut-short turn conversation=%s",
+                           conversation_id, exc_info=True)
 
     async def _persist_tool_call(
         self, conversation_id: str, user_id: str, data: str,

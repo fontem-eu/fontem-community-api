@@ -27,6 +27,8 @@ from src.assistant import langgraph_client, pydantic_ai_client, schema_context
 from src.assistant.catalogue import CatalogueContext
 from src.assistant.tool_runtime import _DEFAULT_GMR_API
 from src.assistant.pg_repository import PgAssistRepository
+from src.assistant.pg_turns import PgTurnStore
+from src.assistant.turns import TurnRunner, TurnStore, scoped_service
 from src.assistant.proxy_client import ClaudeProxyClient
 from src.assistant.repository import AssistRepository
 from src.assistant.credential_repository import CredentialRepository, McpTokenRepository
@@ -801,6 +803,17 @@ class AssistantProvider(Provider):
             # as the asking user, with the service checking access per call.
             report_service=reports,
         )
+
+    @provide(scope=Scope.APP)
+    def turn_store(self, factory: async_sessionmaker[AsyncSession]) -> TurnStore:
+        return PgTurnStore(factory)
+
+    @provide(scope=Scope.APP)
+    def turn_runner(self, store: TurnStore, container: AsyncContainer) -> TurnRunner:
+        # APP-scoped: it owns the turns running in this process, which outlive
+        # the requests that start them. Each turn opens its own request scope
+        # of this container (turns.scoped_service), with a session of its own.
+        return TurnRunner(store, scoped_service(container))
 
     @provide(scope=Scope.APP)
     def ask_router(self) -> AskRouter:
