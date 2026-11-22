@@ -98,7 +98,8 @@ class BriefingService:
             # imply a narrowing that does not happen.
             return [EVERYWHERE]
         if len(regions) > _MAX_REGIONS:
-            raise InvalidInput(f"At most {_MAX_REGIONS} regions can be watched at once")
+            raise InvalidInput(f"At most {_MAX_REGIONS} regions can be watched at once",
+                               code="too_many_regions", params={"max": _MAX_REGIONS})
         for region in regions:
             if len(region) > _MAX_REGION_LEN or not region.isalnum():
                 raise InvalidInput(f"'{region}' is not a NUTS region code")
@@ -140,7 +141,8 @@ class BriefingService:
 
         if len(await self._feed.list_watches(user_id)) >= MAX_WATCHES:
             raise InvalidInput(
-                f"You can hold {MAX_WATCHES} watches at once. Remove one first.")
+                f"You can hold {MAX_WATCHES} watches at once. Remove one first.",
+                code="too_many_watches", params={"max": MAX_WATCHES})
 
         watch = await self._feed.create_watch(Watch(
             user_id=user_id, group_id=group.id, nuts=regions,
@@ -166,7 +168,7 @@ class BriefingService:
         if watch is None:
             raise NotFound(f"Watch {watch_id} not found")
         if watch.user_id != user_id:
-            raise PermissionDenied("That watch belongs to someone else")
+            raise PermissionDenied("That watch belongs to someone else", code="not_allowed")
         if nuts is not None:
             watch.nuts = self._clean_regions(nuts)
         if volume is not None:
@@ -184,7 +186,7 @@ class BriefingService:
         if watch is None:
             raise NotFound(f"Watch {watch_id} not found")
         if watch.user_id != user_id:
-            raise PermissionDenied("That watch belongs to someone else")
+            raise PermissionDenied("That watch belongs to someone else", code="not_allowed")
         await self._feed.delete_watch(watch_id)
 
     # ── the feed itself ──────────────────────────────────────

@@ -61,6 +61,7 @@ from src.services.upload_urls import presign_uploads
 from src.services.email_verification_service import EmailVerificationService
 from src.services.password_reset_service import PasswordResetService
 from src.services import passwords
+from src.api.http_errors import CodedHTTPException
 
 # /auth/* surface returns 400 (body validation), 401 (bad credentials),
 # 409 (email already registered), and 429 (rate-limited by the
@@ -312,7 +313,7 @@ async def _verify_google_token(credential: str) -> dict:
 
     parts = credential.split(".")
     if len(parts) != 3:
-        raise HTTPException(status_code=401, detail="Invalid Google token: not a JWT")
+        raise CodedHTTPException(401, "Invalid Google token: not a JWT", code="google_sign_in_failed")
     header_segment = parts[0]
     padding = 4 - len(header_segment) % 4
     if padding != 4:
@@ -320,8 +321,8 @@ async def _verify_google_token(credential: str) -> dict:
     try:
         header = json.loads(base64.urlsafe_b64decode(header_segment))
     except ValueError as exc:
-        raise HTTPException(
-            status_code=401, detail="Invalid Google token: malformed header",
+        raise CodedHTTPException(
+            401, "Invalid Google token: malformed header", code="google_sign_in_failed",
         ) from exc
     kid = header.get("kid")
 
@@ -330,7 +331,7 @@ async def _verify_google_token(credential: str) -> dict:
         None,
     )
     if matching_key is None:
-        raise HTTPException(status_code=401, detail="Invalid Google token: unknown key")
+        raise CodedHTTPException(401, "Invalid Google token: unknown key", code="google_sign_in_failed")
 
     try:
         # PyJWT needs a key object, not a raw JWK dict, and its `issuer`
@@ -345,15 +346,15 @@ async def _verify_google_token(credential: str) -> dict:
             options={"verify_iss": False},
         )
     except Exception as exc:
-        raise HTTPException(status_code=401, detail="Invalid Google token") from exc
+        raise CodedHTTPException(401, "Invalid Google token", code="google_sign_in_failed") from exc
 
     if payload.get("iss") not in (
         "accounts.google.com", "https://accounts.google.com",
     ):
-        raise HTTPException(status_code=401, detail="Invalid Google token: issuer")
+        raise CodedHTTPException(401, "Invalid Google token: issuer", code="google_sign_in_failed")
 
     if not payload.get("email_verified", False):
-        raise HTTPException(status_code=401, detail="Email not verified by Google")
+        raise CodedHTTPException(401, "Email not verified by Google", code="google_email_unverified")
 
     return payload
 
@@ -410,7 +411,7 @@ async def google_login(
 
     sanction = await user_repo.get_active_sanction(user.id)
     if sanction is not None and sanction.type == "ban":
-        raise HTTPException(status_code=401, detail=_BANNED_DETAIL)
+        raise CodedHTTPException(401, _BANNED_DETAIL, code="account_banned")
 
     return await _issue_session(
         user, request, response, refresh_service, storage, user_repo)
@@ -494,13 +495,15 @@ async def register(
     clicks the link. See the authz policy's _VERIFIED_REQUIRED set.
     """
     if len(body.password) < 8:
-        raise HTTPException(status_code=400, detail="Password must be at least 8 characters")
+        raise CodedHTTPException(400, "Password must be at least 8 characters",
+                                 code="password_too_short", params={"min": 8})
     if not passwords.fits(body.password):
-        raise HTTPException(status_code=400, detail=passwords.TOO_LONG)
+        raise CodedHTTPException(400, passwords.TOO_LONG, code="password_too_long",
+                                 params={"max": passwords.MAX_PASSWORD_BYTES})
 
     existing = await user_repo.get_by_email(body.email)
     if existing is not None:
-        raise HTTPException(status_code=409, detail="Email already registered")
+        raise CodedHTTPException(409, "Email already registered", code="email_registered")
 
     user_id = str(uuid.uuid4())
     user = User(
@@ -567,24 +570,24 @@ async def login(
     password_ok = _check_password(body.password, candidate_hash)
 
     if user is None or user.password_hash is None:
-        raise HTTPException(status_code=401, detail="Invalid email or password")
+        raise CodedHTTPException(401, "Invalid email or password", code="invalid_credentials")
 
     # Lockout check (account-level brute-force protection)
     if user.locked_until is not None and user.locked_until > datetime.now(timezone.utc):
-        raise HTTPException(
-            status_code=429,
-            detail=f"Account temporarily locked. Try again in {_LOCKOUT_MINUTES} minutes.",
+        raise CodedHTTPException(
+            429, f"Account temporarily locked. Try again in {_LOCKOUT_MINUTES} minutes.",
+            code="account_locked", params={"minutes": _LOCKOUT_MINUTES},
         )
 
     if not password_ok:
         await user_repo.register_failed_login(
             body.email, _MAX_LOGIN_ATTEMPTS, _LOCKOUT_MINUTES,
         )
-        raise HTTPException(status_code=401, detail="Invalid email or password")
+        raise CodedHTTPException(401, "Invalid email or password", code="invalid_credentials")
 
     sanction = await user_repo.get_active_sanction(user.id)
     if sanction is not None and sanction.type == "ban":
-        raise HTTPException(status_code=401, detail=_BANNED_DETAIL)
+        raise CodedHTTPException(401, _BANNED_DETAIL, code="account_banned")
 
     await user_repo.clear_failed_logins(user.id)
 
@@ -656,7 +659,7 @@ async def refresh(
         else:
             await refresh_service.revoke_family(issued.family.id, "banned")
         _clear_refresh_cookie(response)
-        raise HTTPException(status_code=401, detail=_BANNED_DETAIL)
+        raise CodedHTTPException(401, _BANNED_DETAIL, code="account_banned")
 
     # `plaintext is None` means this refresh was accepted inside the grace
     # window without rotating: another tab in this same browser rotated
@@ -759,9 +762,9 @@ async def verify_email(
     """
     user = await verify_service.consume(body.token)
     if user is None:
-        raise HTTPException(
-            status_code=400,
-            detail="Verification link is invalid, expired, or already used.",
+        raise CodedHTTPException(
+            400, "Verification link is invalid, expired, or already used.",
+            code="verify_link_invalid",
         )
     return SimpleOk(ok=True)
 
@@ -836,11 +839,12 @@ async def reset_password(
     # Refused before the token is looked at, so the link survives a
     # password bcrypt cannot take and the reader can simply try again.
     if not passwords.fits(body.new_password):
-        raise HTTPException(status_code=400, detail=passwords.TOO_LONG)
+        raise CodedHTTPException(400, passwords.TOO_LONG, code="password_too_long",
+                                 params={"max": passwords.MAX_PASSWORD_BYTES})
     ok = await reset_service.reset(body.token, body.new_password)
     if not ok:
-        raise HTTPException(
-            status_code=400,
-            detail="Reset link is invalid, expired, or already used.",
+        raise CodedHTTPException(
+            400, "Reset link is invalid, expired, or already used.",
+            code="reset_link_invalid",
         )
     return SimpleOk(ok=True)

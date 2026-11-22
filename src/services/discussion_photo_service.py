@@ -104,19 +104,21 @@ class DiscussionPhotoService:
         if post is None or post.author_id != user_id:
             raise NotFound(NO_POST)
         if post.status not in _OPEN_POST:
-            raise InvalidInput("photos can only be added to a post that is still up")
+            raise InvalidInput("photos can only be added to a post that is still up", code="photo_post_removed")
         caption = (caption or "").strip()
         if len(caption) > MAX_CAPTION:
-            raise InvalidInput(f"the caption is longer than {MAX_CAPTION} characters")
+            raise InvalidInput(f"the caption is longer than {MAX_CAPTION} characters",
+                               code="caption_too_long", params={"max": MAX_CAPTION})
         if await self._repo.photo_count(post.id) >= MAX_PHOTOS_PER_POST:
-            raise InvalidInput(f"a post can carry at most {MAX_PHOTOS_PER_POST} photos")
+            raise InvalidInput(f"a post can carry at most {MAX_PHOTOS_PER_POST} photos",
+                               code="too_many_photos", params={"max": MAX_PHOTOS_PER_POST})
         since = self._clock() - timedelta(days=1)
         if await self._repo.photos_since(user_id, since) >= self._max_per_day:
-            raise TooSoon("you have added many photos today; try again tomorrow",
+            raise TooSoon("you have added many photos today; try again tomorrow", code="photos_daily_limit",
                           payload={"reason": "photos_daily"}, retry_after=3600)
         cleaned = scan_and_sanitise(raw, clamd_client=self._clamd)
         if cleaned.content_type not in ALLOWED_RASTER_MIMES:
-            raise InvalidInput("a photo must be a JPEG, PNG or WebP image")
+            raise InvalidInput("a photo must be a JPEG, PNG or WebP image", code="photo_type")
         key = self._storage.upload(f"discussions/{post.discussion_id}", cleaned.data,
                                    cleaned.content_type)
         photo = await self._repo.add_photo(Photo(
@@ -129,10 +131,10 @@ class DiscussionPhotoService:
     async def remove(self, user_id: str, photo_id: str) -> dict:
         principal, moderator = await self._principal_moderator(user_id)
         if principal is None:
-            raise PermissionDenied("sign in to remove a photo")
+            raise PermissionDenied("sign in to remove a photo", code="sign_in_required")
         photo = await self._photo(photo_id)
         if photo.author_id != user_id and not moderator:
-            raise PermissionDenied("only the author or a moderator can remove a photo")
+            raise PermissionDenied("only the author or a moderator can remove a photo", code="author_or_moderator_only")
         return await self._decide(photo, "removed", user_id, "")
 
     async def decide(self, user_id: str, photo_id: str, decision: str, reason: str = "") -> dict:

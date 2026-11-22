@@ -567,6 +567,12 @@ def _tool_detail(name: str, args: dict, name_cache: dict[str, str]) -> str:
     has them, so the user sees "Investigating: Metro Mondego, S. A."
     instead of a UUID."""
     label = _TOOL_LABELS.get(name, name)
+    subject = _tool_subject(args, name_cache)
+    return f'{label}: "{subject}"' if subject else label
+
+
+def _tool_subject(args: dict, name_cache: dict[str, str]) -> str:
+    """What a call is about: its query or entity, by name when known."""
     raw = (
         args.get("query")
         or args.get("entity_id")
@@ -574,10 +580,7 @@ def _tool_detail(name: str, args: dict, name_cache: dict[str, str]) -> str:
         or args.get("from_id")
         or ""
     )
-    if not raw:
-        return label
-    pretty = name_cache.get(raw, raw)
-    return f'{label}: "{pretty}"'
+    return name_cache.get(raw, raw) if raw else ''
 
 
 def _system_prompt_with_today(base: str) -> str:
@@ -897,6 +900,11 @@ def tool_use_status(name: str, args: dict, name_cache: dict, start: float,
         "detail": _tool_detail(name, args, name_cache),
         "elapsed": round(time.time() - start, 1),
     }
+    # What the step is about, on its own: the web names the step in the
+    # reader's language from `tool` and shows this beside it.
+    subject = _tool_subject(args, name_cache)
+    if subject:
+        status["subject"] = subject
     saved = (doc is not None and name in STORY_WRITE_TOOLS
              and not doc.proposes(args.get("story_id")))
     if name == "mcp__gmr__propose_edit":

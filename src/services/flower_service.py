@@ -102,10 +102,12 @@ class FlowerService:
         except IntegrityError as e:
             raise InvalidInput(
                 f"flower cap of {MAX_FLOWERS_PER_USER} reached for this story",
+                code="flower_cap", params={"max": MAX_FLOWERS_PER_USER},
             ) from e
         if mine is None:
             raise InvalidInput(
                 f"flower cap of {MAX_FLOWERS_PER_USER} reached for this story",
+                code="flower_cap", params={"max": MAX_FLOWERS_PER_USER},
             )
         # Re-read total via the aggregate query rather than tracking
         # the delta in-memory — keeps the response consistent with

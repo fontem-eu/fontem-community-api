@@ -39,6 +39,7 @@ from src.services.exceptions import (
     StoreUnavailable,
     TooSoon,
 )
+from src.api.http_errors import CodedHTTPException, coded_http_handler
 
 
 # Route prefixes for the dual-mount rename window. /data-stories
@@ -379,13 +380,15 @@ def build_app(database_url: str | None = None) -> FastAPI:
     # when other engineers grep for "request: Request".
     # pylint: disable=unused-argument
 
+    application.add_exception_handler(CodedHTTPException, coded_http_handler)
+
     @application.exception_handler(PermissionDenied)
     async def permission_denied_handler(request: Request, exc: PermissionDenied) -> JSONResponse:
-        return JSONResponse(status_code=403, content={"detail": exc.message})
+        return JSONResponse(status_code=403, content=exc.body())
 
     @application.exception_handler(NotFound)
     async def not_found_handler(request: Request, exc: NotFound) -> JSONResponse:
-        return JSONResponse(status_code=404, content={"detail": exc.message})
+        return JSONResponse(status_code=404, content=exc.body())
 
     @application.exception_handler(Conflict)
     async def conflict_handler(request: Request, exc: Conflict) -> JSONResponse:
@@ -395,7 +398,7 @@ def build_app(database_url: str | None = None) -> FastAPI:
         # second round trip.
         return JSONResponse(
             status_code=409,
-            content={"detail": exc.message, **getattr(exc, "payload", {})},
+            content={**exc.body(), **getattr(exc, "payload", {})},
         )
 
     @application.exception_handler(InvalidInput)
@@ -403,7 +406,7 @@ def build_app(database_url: str | None = None) -> FastAPI:
         # 400 for value-level constraint violations the service layer
         # raises (per-user flower cap, etc.). Routers no longer need a
         # per-route try/except: the service raises, this handler maps.
-        return JSONResponse(status_code=400, content={"detail": exc.message})
+        return JSONResponse(status_code=400, content=exc.body())
 
     @application.exception_handler(StoreUnavailable)
     async def store_unavailable_handler(
@@ -413,7 +416,7 @@ def build_app(database_url: str | None = None) -> FastAPI:
         # for them to fix. Retry-After tells a scheduled re-validation to
         # come back rather than record a verdict it never obtained.
         return JSONResponse(
-            status_code=503, content={"detail": exc.message},
+            status_code=503, content=exc.body(),
             headers={"Retry-After": "60"},
         )
 
@@ -422,7 +425,7 @@ def build_app(database_url: str | None = None) -> FastAPI:
         # 429 with the reason and the time it ends, so the composer can say
         # "you can post again at 14:20" rather than just refusing.
         return JSONResponse(
-            status_code=429, content={"detail": exc.message, **exc.payload},
+            status_code=429, content={**exc.body(), **exc.payload},
             headers={"Retry-After": str(exc.retry_after)},
         )
 

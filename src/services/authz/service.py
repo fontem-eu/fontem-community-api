@@ -25,6 +25,7 @@ from src.services.authz.audit import AuditLogger
 from src.services.authz.policy import (
     Decision,
     Principal,
+    TRUST_RANK,
     ResourceRef,
     evaluate,
 )
@@ -96,7 +97,7 @@ class AuthorizationService:
         """
         verdict = await self.decide(principal, action, resource)
         if not verdict.allowed:
-            raise PermissionDenied(verdict.reason)
+            raise PermissionDenied(verdict.reason, code=denial_code(verdict.reason))
 
     def can_do(
         self,
@@ -117,3 +118,23 @@ class AuthorizationService:
 
 
 __all__ = ["AuthorizationService"]
+
+
+def denial_code(reason: str) -> str:
+    """The code the web says a denial by (src/services/exceptions.py).
+
+    The policy's reasons are for the audit log ("trust_level<commenter",
+    "not owner of story 42"); a reader is told what they can do about it.
+    """
+    if reason == "unauthenticated":
+        return "sign_in_required"
+    if reason == "email not verified":
+        return "email_not_verified"
+    if reason.startswith("banned:"):
+        return "account_banned"
+    if reason.startswith(("suspended:", "sanctioned:")):
+        return "account_restricted"
+    level = reason.removeprefix("trust_level<")
+    if level != reason and level in TRUST_RANK:
+        return f"trust_level_{level}"
+    return "not_allowed"

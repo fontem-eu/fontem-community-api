@@ -62,7 +62,7 @@ class IssueService:
         if issue is None:
             raise NotFound(f"Issue {issue_id} not found")
         if issue.status in ("closed", "resolved", "rejected"):
-            raise Conflict(f"Issue {issue_id} is {issue.status} — no new comments")
+            raise Conflict(f"Issue {issue_id} is {issue.status} — no new comments", code="issue_closed")
         principal = await self._authz.principal(user_id)
         await self._authz.require(
             principal, Action.ISSUES_COMMENT, ResourceRef.for_issue(issue),

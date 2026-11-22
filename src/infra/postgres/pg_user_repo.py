@@ -77,7 +77,7 @@ class PgUserRepository(UserRepository):
         except IntegrityError as exc:
             await self._session.rollback()
             if "email" in str(exc).lower():
-                raise Conflict(f"Email {user.email} already registered") from exc
+                raise Conflict(f"Email {user.email} already registered", code="email_registered") from exc
             raise
         return await self.get_by_id(user_id)  # type: ignore[return-value]
 

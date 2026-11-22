@@ -109,7 +109,7 @@ class DossierService:
         principal = await self._authz.principal(user_id)
         await self._authz.require(principal, Action.DOSSIERS_CREATE)
         if not name.strip():
-            raise InvalidInput("Dossier name cannot be empty")
+            raise InvalidInput("Dossier name cannot be empty", code="name_required")
         d = await self._dossiers.create(Dossier(
             name=name.strip(), investigation_id=investigation_id, created_by=user_id,
         ))
@@ -128,7 +128,7 @@ class DossierService:
         d = await self._load(dossier_id)
         await self._require(user_id, d, Action.DOSSIERS_EDIT)
         if not name.strip():
-            raise InvalidInput("Dossier name cannot be empty")
+            raise InvalidInput("Dossier name cannot be empty", code="name_required")
         d.name = name.strip()
         updated = await self._dossiers.update(d)
         await self._activity.record(user_id, "dossier", dossier_id, "updated", updated.name)
