@@ -19,8 +19,10 @@ class CodedHTTPException(HTTPException):
         self.params = params or {}
 
 
-async def coded_http_handler(_request: Request, exc: CodedHTTPException) -> JSONResponse:
-    """Answer {detail, code, params}, keeping the exception's headers."""
+def coded_http_handler(_request: Request, exc: CodedHTTPException) -> JSONResponse:
+    """Answer {detail, code, params}, keeping the exception's headers.
+
+    Plain, not async: it awaits nothing, and Starlette takes either."""
     content = {"detail": exc.detail, "code": exc.code}
     if exc.params:
         content["params"] = exc.params
