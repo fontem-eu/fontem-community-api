@@ -432,7 +432,7 @@ class ReportService:  # pylint: disable=too-many-public-methods,too-many-instanc
             current = (await self._reports.get_revision(head_id)
                        if head_id else None)
             raise Conflict(
-                "the document changed since you loaded it",
+                "the document changed since you loaded it", code="changed_since_opened",
                 payload={
                     "current_revision": head_id,
                     "current_doc": current.content_json if current else None,
@@ -520,7 +520,7 @@ class ReportService:  # pylint: disable=too-many-public-methods,too-many-instanc
         if moved is None:
             current = await self.draft_head(user_id, report_id)
             raise Conflict(
-                "the document changed while this save was in flight",
+                "the document changed while this save was in flight", code="changed_since_opened",
                 payload={
                     "current_revision": current.id if current else None,
                     "current_doc": current.content_json if current else None,
@@ -706,11 +706,11 @@ class ReportService:  # pylint: disable=too-many-public-methods,too-many-instanc
         await self._load_for(user_id, report_id, Action.STORIES_EDIT)
         draft = await self._reports.get_branch(report_id, user_id)
         if draft is None:
-            raise InvalidInput("You have no draft to propose.")
+            raise InvalidInput("You have no draft to propose.", code="review_no_draft")
 
         main_head = await self.document_head(report_id)
         if main_head is not None and draft.head_revision_id == main_head.id:
-            raise InvalidInput("Your draft matches the published text.")
+            raise InvalidInput("Your draft matches the published text.", code="review_draft_unchanged")
 
         open_changes = await self._reports.list_reviews(
             report_id, "open", "change")
@@ -746,7 +746,7 @@ class ReportService:  # pylint: disable=too-many-public-methods,too-many-instanc
         head = (await self.draft_head(user_id, report_id)
                 or await self.document_head(report_id))
         if head is None:
-            raise InvalidInput("This article has nothing to review yet.")
+            raise InvalidInput("This article has nothing to review yet.", code="review_nothing_yet")
         return await self._reports.add_review(Review(
             report_id=report_id, kind="article", author_id=user_id,
             title=title or "Article review", body=body,
@@ -925,7 +925,7 @@ class ReportService:  # pylint: disable=too-many-public-methods,too-many-instanc
         """Leave an inline comment, anchored to a block of the document."""
         review = await self._review_or_404(user_id, report_id, review_id)
         if not body.strip():
-            raise InvalidInput("A comment needs something in it.")
+            raise InvalidInput("A comment needs something in it.", code="comment_empty")
         comment = await self._reports.add_review_comment(ReviewComment(
             review_id=review.id, author_id=user_id, anchor=anchor,
             body=body.strip(),
@@ -964,9 +964,9 @@ class ReportService:  # pylint: disable=too-many-public-methods,too-many-instanc
         await self._load_for(user_id, report_id, Action.STORIES_EDIT)
         review = await self._review_or_404(user_id, report_id, review_id)
         if review.kind != "change":
-            raise InvalidInput("An article review has nothing to publish.")
+            raise InvalidInput("An article review has nothing to publish.", code="review_nothing_to_publish")
         if review.state != "open":
-            raise InvalidInput(f"This review is already {review.state}.")
+            raise InvalidInput(f"This review is already {review.state}.", code="review_closed")
 
         behind = await self._behind_by(report_id, review.target_base)
         if behind != 0:
@@ -974,7 +974,7 @@ class ReportService:  # pylint: disable=too-many-public-methods,too-many-instanc
             base = (await self._reports.get_revision(review.target_base)
                     if review.target_base else None)
             raise Conflict(
-                "the published text moved on since this was proposed",
+                "the published text moved on since this was proposed", code="review_behind",
                 payload={
                     "behind": behind,
                     "current_revision": main_head.id if main_head else None,
@@ -1015,7 +1015,7 @@ class ReportService:  # pylint: disable=too-many-public-methods,too-many-instanc
         """
         review = await self._review_or_404(user_id, report_id, review_id)
         if review.state != "open":
-            raise InvalidInput(f"This review is already {review.state}.")
+            raise InvalidInput(f"This review is already {review.state}.", code="review_closed")
         review.state = "completed" if state == "completed" else "closed"
         return await self._review_view(
             await self._reports.update_review(review))

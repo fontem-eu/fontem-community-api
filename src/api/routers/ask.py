@@ -29,6 +29,7 @@ from src.assistant.credentials import CredentialEncryptionUnavailable
 from src.assistant.model_prefs import ModelPreferenceRepository
 from src.assistant.spending import DailySpend, spend_cap_refusal
 from src.domain.user import User
+from src.api.http_errors import CodedHTTPException
 
 router = APIRouter(prefix="/ask", tags=["ask"])
 
@@ -67,7 +68,7 @@ async def route_query(
 ) -> dict:
     """Which kind of answer this query gets. Runs no model."""
     if not ask_route_allowed(request):
-        raise HTTPException(status_code=429, detail="Too many queries from this address.")
+        raise CodedHTTPException(429, "Too many queries from this address.", code="ask_rate_limited")
     return (await service.route(body.query, body.quote)).as_dict()
 
 

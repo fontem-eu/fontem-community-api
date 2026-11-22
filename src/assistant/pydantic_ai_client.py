@@ -436,7 +436,8 @@ class PydanticAIProxyClient:
             (agent_cls, model_cls, provider_cls, tool_cls,
              settings_cls) = _import_pydantic_ai()
         except PydanticAIUnavailable as exc:
-            yield _sse("error", {"error": f"pydantic-ai engine unavailable: {exc}"})
+            yield _sse("error", {"error": f"pydantic-ai engine unavailable: {exc}",
+                                  "code": "assistant_unavailable"})
             yield _sse("done", {})
             return
 
@@ -536,7 +537,8 @@ class PydanticAIProxyClient:
                     yield event
         except (httpx.HTTPError, ValueError, TypeError, KeyError,
                 RuntimeError) as exc:
-            yield _sse("error", {"error": f"{type(exc).__name__}: {exc}"})
+            yield _sse("error", {"error": f"{type(exc).__name__}: {exc}",
+                                  "code": "assistant_failed"})
         except Exception as exc:  # pylint: disable=broad-exception-caught
             # Anything not anticipated above used to escape this generator
             # and close the SSE stream with no error event and no log — a
@@ -545,7 +547,8 @@ class PydanticAIProxyClient:
             # this). At the stream boundary, unexpected means "tell the
             # client and log loudly", never "vanish".
             logger.exception("pydantic-ai stream died unexpectedly")
-            yield _sse("error", {"error": f"{type(exc).__name__}: {exc}"})
+            yield _sse("error", {"error": f"{type(exc).__name__}: {exc}",
+                                  "code": "assistant_failed"})
         yield _sse("done", {})
 
     async def _run(self, agent, message: str, start: float,

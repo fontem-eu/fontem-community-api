@@ -4,7 +4,7 @@ from __future__ import annotations
 from typing import Annotated
 
 from dishka.integrations.fastapi import FromDishka, inject
-from fastapi import APIRouter, Depends, HTTPException, Path
+from fastapi import APIRouter, Depends, Path
 from pydantic import BaseModel, Field
 
 from src.api.auth import get_current_user
@@ -16,6 +16,7 @@ from src.services.tag_service import (
     MAX_TAGS_PER_STORY,
     TagService,
 )
+from src.api.http_errors import from_service
 
 
 router = APIRouter(tags=["tags"], responses=RESOURCE_RESPONSES)
@@ -56,11 +57,11 @@ async def put_story_tags(
     try:
         tags = await svc.set_story_tags(user.id, report_id, body.tags)
     except NotFound as e:
-        raise HTTPException(status_code=404, detail=e.message) from e
+        raise from_service(404, e) from e
     except PermissionDenied as e:
-        raise HTTPException(status_code=403, detail=e.message) from e
+        raise from_service(403, e) from e
     except InvalidInput as e:
-        raise HTTPException(status_code=400, detail=e.message) from e
+        raise from_service(400, e) from e
     return {"tags": tags}
 
 
@@ -137,7 +138,7 @@ async def follow_tag(
     try:
         slug = await svc.follow(user.id, body.tag)
     except InvalidInput as e:
-        raise HTTPException(status_code=400, detail=e.message) from e
+        raise from_service(400, e) from e
     return {"tag": slug}
 
 
@@ -162,5 +163,5 @@ async def unfollow_tag(
     try:
         await svc.unfollow(user.id, tag)
     except InvalidInput as e:
-        raise HTTPException(status_code=400, detail=e.message) from e
+        raise from_service(400, e) from e
     return None

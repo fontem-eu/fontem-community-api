@@ -180,7 +180,7 @@ class InMemoryTurnStore(TurnStore):
             if live.heartbeat_at >= stale_before:
                 raise TurnInProgress(live.id)
             self._close(live.id, INTERRUPTED,
-                        [_sse("error", {"error": LOST}), _sse("done", {})])
+                        [_sse("error", {"error": LOST, "code": "turn_lost"}), _sse("done", {})])
         record = TurnRecord(str(uuid.uuid4()), user_id, conversation_key, RUNNING, 0,
                             False, _now())
         self.turns[record.id] = record
@@ -325,11 +325,12 @@ class TurnRunner:
                     closing.append(_sse("stopped", {"reason": "asked"}))
         except TimeoutError:
             status = STOPPED
-            closing.append(_sse("stopped", {"reason": "time", "detail": TOO_LONG}))
+            closing.append(_sse("stopped", {"reason": "time", "detail": TOO_LONG,
+                                            "code": "turn_too_long"}))
         except asyncio.CancelledError:
             # This pod is shutting down.
             status = INTERRUPTED
-            closing.append(_sse("error", {"error": RESTARTED}))
+            closing.append(_sse("error", {"error": RESTARTED, "code": "turn_restarted"}))
             raise
         finally:
             await self._settle(worker, closing)
@@ -374,7 +375,7 @@ class TurnRunner:
             return
         if not worker.cancelled() and worker.exception() is not None:
             logger.error("assistant turn failed", exc_info=worker.exception())
-            closing.insert(0, _sse("error", {"error": FAILED}))
+            closing.insert(0, _sse("error", {"error": FAILED, "code": "turn_failed"}))
 
     async def follow(self, turn_id: str, after: int = 0, *,
                      announce: bool = False) -> AsyncIterator[str]:
@@ -426,7 +427,7 @@ class TurnRunner:
         if record.heartbeat_at >= stale_before:
             return True
         return not await self._store.give_up(
-            turn_id, stale_before, [_sse("error", {"error": LOST}), _sse("done", {})])
+            turn_id, stale_before, [_sse("error", {"error": LOST, "code": "turn_lost"}), _sse("done", {})])
 
     async def shutdown(self, grace: float = 5.0) -> None:
         """Close this runner's turns as interrupted: the pod is going away."""
@@ -440,7 +441,7 @@ class TurnRunner:
         for turn_id in owned:
             with contextlib.suppress(Exception):
                 await self._store.finish(turn_id, INTERRUPTED, [
-                    _sse("error", {"error": RESTARTED}), _sse("done", {})])
+                    _sse("error", {"error": RESTARTED, "code": "turn_restarted"}), _sse("done", {})])
 
     @classmethod
     async def shutdown_all(cls) -> None:

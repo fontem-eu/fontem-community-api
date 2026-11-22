@@ -46,6 +46,7 @@ from src.assistant.service import (
 from src.assistant.turn_routes import SSE_HEADERS, ActiveTurn, turn_stream
 from src.assistant.turns import TurnRunner
 from src.domain.user import User
+from src.api.http_errors import CodedHTTPException
 
 
 router = APIRouter(prefix="/assist", tags=["assist"], responses=RESOURCE_RESPONSES)
@@ -265,8 +266,10 @@ async def _admit_visitor(request: Request, message: str, visitors: VisitorSpend)
     IP, visitors only: signed-in callers must not share the internet's bucket),
     then the visitors' daily cap, so a flood is turned away without a read."""
     if len(message) > ANONYMOUS_MAX_PROMPT_CHARS:
-        raise HTTPException(
-            status_code=422,
+        raise CodedHTTPException(
+            422,
+            code="visitor_message_too_long",
+            params={"length": len(message), "limit": ANONYMOUS_MAX_PROMPT_CHARS},
             detail=(
                 f"Message too long for a signed-out visitor "
                 f"({len(message)} characters; the limit is "
@@ -275,8 +278,9 @@ async def _admit_visitor(request: Request, message: str, visitors: VisitorSpend)
             ),
         )
     if not anonymous_assist_allowed(request):
-        raise HTTPException(
-            status_code=429,
+        raise CodedHTTPException(
+            429,
+            code="visitor_rate_limited",
             detail=(
                 "Too many assistant requests from this address. Sign in "
                 "to continue, or try again later."

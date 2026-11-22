@@ -50,7 +50,7 @@ class GroupService:
         principal = await self._authz.principal(user_id)
         await self._authz.require(principal, Action.GROUPS_CREATE)
         if not name.strip():
-            raise InvalidInput("Group name cannot be empty")
+            raise InvalidInput("Group name cannot be empty", code="name_required")
         group = Group(name=name.strip(), description=description, created_by=user_id)
         return await self._groups.create(group)
 

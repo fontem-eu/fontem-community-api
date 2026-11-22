@@ -55,7 +55,7 @@ class ModerationService:
         try:
             await self._authz.require(principal, action)
         except PermissionDenied as e:
-            raise PermissionDenied(legacy_message) from e
+            raise PermissionDenied(legacy_message, code=e.code, params=e.params) from e
 
     # pylint: disable-next=too-many-arguments,too-many-positional-arguments
     async def flag(
@@ -70,7 +70,7 @@ class ModerationService:
         await self._authz.require(principal, Action.FLAGS_CREATE)
         already = await self._mod.has_flagged(target_type, target_id, user_id)
         if already:
-            raise Conflict("You have already flagged this content")
+            raise Conflict("You have already flagged this content", code="already_flagged")
         flag = Flag(
             target_type=target_type,
             target_id=target_id,

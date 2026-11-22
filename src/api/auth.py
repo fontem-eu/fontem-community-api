@@ -12,6 +12,7 @@ import jwt
 
 from src.domain.user import User
 from src.repositories.user_repository import UserRepository
+from src.api.http_errors import CodedHTTPException
 
 JWT_SECRET = os.environ.get("JWT_SECRET", "dev-secret-do-not-use-in-production")
 JWT_ALGORITHM = "HS256"
@@ -84,7 +85,7 @@ async def _resolve_user(
     # Check ban
     sanction = await user_repo.get_active_sanction(user_id)
     if sanction is not None and sanction.type == "ban":
-        raise HTTPException(status_code=401, detail="Account is banned")
+        raise CodedHTTPException(401, "Account is banned", code="account_banned")
 
     return user
 

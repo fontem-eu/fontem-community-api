@@ -81,7 +81,7 @@ class InvestigationService:
         principal = await self._authz.principal(user_id)
         await self._authz.require(principal, Action.INVESTIGATIONS_CREATE)
         if not name.strip():
-            raise InvalidInput("Investigation name cannot be empty")
+            raise InvalidInput("Investigation name cannot be empty", code="name_required")
         inv = await self._inv.create(
             Investigation(name=name.strip(), description=description, created_by=user_id)
         )
@@ -133,7 +133,7 @@ class InvestigationService:
         )
         if name is not None:
             if not name.strip():
-                raise InvalidInput("Investigation name cannot be empty")
+                raise InvalidInput("Investigation name cannot be empty", code="name_required")
             inv.name = name.strip()
         if description is not None:
             inv.description = description
@@ -248,14 +248,14 @@ class InvestigationService:
         )
         target_is_owner = current is not None and current.role == "owner"
         if target_is_owner and target_user_id != user_id and not is_platform_admin:
-            raise Conflict(_CHANGE_OWNER_MSG)
+            raise Conflict(_CHANGE_OWNER_MSG, code="owner_change_other")
         if role == "owner" and not actor_is_owner:
-            raise PermissionDenied(_GRANT_OWNER_MSG)
+            raise PermissionDenied(_GRANT_OWNER_MSG, code="owner_grant_owner_only")
         if (
             target_is_owner and role != "owner"
             and await self._inv.count_owners(investigation_id) <= 1
         ):
-            raise Conflict(_LAST_OWNER_MSG)
+            raise Conflict(_LAST_OWNER_MSG, code="owner_last")
         await self._inv.upsert_member(InvestigationMember(
             investigation_id=investigation_id, user_id=target_user_id, role=role,
         ))
@@ -275,7 +275,7 @@ class InvestigationService:
         if current is None:
             return
         if current.role == "owner" and target_user_id != user_id and not is_platform_admin:
-            raise Conflict(_REMOVE_OWNER_MSG)
+            raise Conflict(_REMOVE_OWNER_MSG, code="owner_remove_other")
         if current.role == "owner" and await self._inv.count_owners(investigation_id) <= 1:
-            raise Conflict(_LAST_OWNER_MSG)
+            raise Conflict(_LAST_OWNER_MSG, code="owner_last")
         await self._inv.remove_member(investigation_id, target_user_id)

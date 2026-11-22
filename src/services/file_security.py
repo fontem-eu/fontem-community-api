@@ -59,6 +59,11 @@ ET.register_namespace("xlink", "http://www.w3.org/1999/xlink")  # noqa: S5332
 logger = logging.getLogger(__name__)
 
 
+def _rejected(message: str) -> InvalidInput:
+    """An upload refused, named for the web; the English says exactly why."""
+    return InvalidInput(message, code="file_rejected")
+
+
 # ── Limits ───────────────────────────────────────────────────
 # 20 MB raster covers high-resolution JPEGs from modern phones
 # (~10 MB typical) with headroom for the occasional 24 Mpx DSLR
@@ -138,21 +143,21 @@ def scan_and_sanitise(
     """
     sniffed = _sniff_mime(raw)
     if sniffed not in ALL_ALLOWED_MIMES:
-        raise InvalidInput(
+        raise _rejected(
             f"File type {sniffed!r} not allowed; expected one of "
             f"{sorted(ALL_ALLOWED_MIMES)}",
         )
 
     if sniffed == SVG_MIME:
         if len(raw) > MAX_SVG_BYTES:
-            raise InvalidInput(
+            raise _rejected(
                 f"SVG too large: {len(raw)} bytes > {MAX_SVG_BYTES}",
             )
         cleaned = _sanitise_svg(raw)
         canonical_mime = SVG_MIME
     else:
         if len(raw) > MAX_RASTER_BYTES:
-            raise InvalidInput(
+            raise _rejected(
                 f"Image too large: {len(raw)} bytes > {MAX_RASTER_BYTES}",
             )
         cleaned, canonical_mime = _reencode_raster(
@@ -205,29 +210,29 @@ def _reencode_raster(
         with Image.open(io.BytesIO(raw)) as probe:
             probe.verify()
     except (OSError, SyntaxError) as e:
-        raise InvalidInput(f"Image failed structural verification: {e}") from e
+        raise _rejected(f"Image failed structural verification: {e}") from e
 
     try:
         img = Image.open(io.BytesIO(raw))
         img.load()
     except (OSError, Image.DecompressionBombError) as e:
-        raise InvalidInput(f"Image could not be decoded: {e}") from e
+        raise _rejected(f"Image could not be decoded: {e}") from e
 
     pil_format = (img.format or "").upper()
     canonical_mime = _PIL_FORMAT_TO_MIME.get(pil_format)
     if canonical_mime is None:
-        raise InvalidInput(
+        raise _rejected(
             f"Image format {pil_format!r} is not in the raster allow-list",
         )
     if canonical_mime != expected_mime:
         # Magic + Pillow disagree → polyglot territory. Reject rather
         # than guess; the user can re-export from their tool.
-        raise InvalidInput(
+        raise _rejected(
             f"Image format mismatch: magic says {expected_mime}, "
             f"Pillow says {canonical_mime}",
         )
     if img.width > RASTER_MAX_DIM or img.height > RASTER_MAX_DIM:
-        raise InvalidInput(
+        raise _rejected(
             f"Image dimensions {img.width}x{img.height} exceed "
             f"{RASTER_MAX_DIM}x{RASTER_MAX_DIM} cap",
         )
@@ -277,13 +282,13 @@ def _sanitise_svg(raw: bytes) -> bytes:
         parser = ET.XMLParser()
         tree = ET.ElementTree(ET.fromstring(raw, parser=parser))
     except ET.ParseError as e:
-        raise InvalidInput(f"SVG XML is malformed: {e}") from e
+        raise _rejected(f"SVG XML is malformed: {e}") from e
 
     root = tree.getroot()
     # Root must be <svg> in the SVG namespace; reject anything else
     # (the client-claimed content_type could disagree with reality).
     if not _is_svg_root(root):
-        raise InvalidInput("File is not an SVG (root element check failed)")
+        raise _rejected("File is not an SVG (root element check failed)")
 
     _strip_dangerous(root)
     out = io.BytesIO()
@@ -372,7 +377,7 @@ def _av_scan(
     stream_result = result.get("stream", ("OK", None))
     status, signature = stream_result[0], stream_result[1] if len(stream_result) > 1 else None
     if status == "FOUND":
-        raise InvalidInput(f"File rejected by AV scan: {signature}")
+        raise _rejected(f"File rejected by AV scan: {signature}")
     if status != "OK":
         # ERROR or anything else clamd might return — treat as a
         # transient + log.

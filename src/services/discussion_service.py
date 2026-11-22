@@ -75,9 +75,10 @@ def _iso(value: datetime | None) -> str | None:
 def _text(value: str, *, low: int, high: int, what: str) -> str:
     cleaned = (value or "").strip()
     if len(cleaned) < low:
-        raise InvalidInput(f"the {what} is too short")
+        raise InvalidInput(f"the {what} is too short", code=f"{what}_too_short")
     if len(cleaned) > high:
-        raise InvalidInput(f"the {what} is longer than {high} characters")
+        raise InvalidInput(f"the {what} is longer than {high} characters",
+                           code=f"{what}_too_long", params={"max": high})
     return cleaned
 
 
@@ -197,13 +198,13 @@ class DiscussionService:  # pylint: disable=too-many-public-methods,too-many-ins
         if status["reason"] == "cooldown":
             until = datetime.fromisoformat(status["cooldown_until"])
             wait = int((until - self._clock()).total_seconds())
-            message = "you can post again after a pause"
+            message, code = "you can post again after a pause", "post_cooldown"
         elif status["reason"] == "pending":
-            message = "wait until your posts have been checked"
+            message, code = "wait until your posts have been checked", "posts_pending"
         else:
-            message = "you have posted a lot this hour; try again later"
+            message, code = "you have posted a lot this hour; try again later", "posts_hourly_limit"
             wait = 600
-        raise TooSoon(message, payload=status, retry_after=wait)
+        raise TooSoon(message, payload=status, retry_after=wait, code=code)
 
     async def _principal(self, user_id: str | None):
         return await self._authz.principal(user_id) if user_id else None
@@ -345,7 +346,7 @@ class DiscussionService:  # pylint: disable=too-many-public-methods,too-many-ins
         await self._authz.require(principal, Action.DISCUSSIONS_POST)
         thread = await self._visible_thread(discussion_id, user_id, moderator=False)
         if thread.status != "published":
-            raise InvalidInput("this discussion is not open for comments yet")
+            raise InvalidInput("this discussion is not open for comments yet", code="discussion_not_open")
         parent_id = None
         if reply_to:
             parent = await self._post(reply_to)
@@ -378,7 +379,7 @@ class DiscussionService:  # pylint: disable=too-many-public-methods,too-many-ins
         if thread.status != "published":
             raise NotFound(NO_DISCUSSION)
         if thread.author_id == user_id:
-            raise InvalidInput("you cannot give your own discussion a voice")
+            raise InvalidInput("you cannot give your own discussion a voice", code="own_discussion_voice")
         await self._repo.set_voice(thread.id, user_id, not thread.voiced)
         after = await self._repo.get(thread.id, user_id)
         return {"voices": after.voice_count if after else 0,
@@ -387,7 +388,7 @@ class DiscussionService:  # pylint: disable=too-many-public-methods,too-many-ins
     async def follow(self, user_id: str, discussion_id: str) -> dict:
         """Follow a discussion, or stop following it."""
         if await self._authz.principal(user_id) is None:
-            raise PermissionDenied("sign in to follow a discussion")
+            raise PermissionDenied("sign in to follow a discussion", code="sign_in_required")
         thread = await self._visible_thread(discussion_id, user_id, moderator=False)
         if thread.status != "published":
             raise NotFound(NO_DISCUSSION)
@@ -412,7 +413,7 @@ class DiscussionService:  # pylint: disable=too-many-public-methods,too-many-ins
         moderator = self._moderator(principal)
         post = await self._post(post_id)
         if post.author_id != user_id and not moderator:
-            raise PermissionDenied("only the author or a moderator can remove a post")
+            raise PermissionDenied("only the author or a moderator can remove a post", code="author_or_moderator_only")
         if post.status != "removed":
             if post.author_id == user_id:
                 post = await self._repo.update_post(post.id, status="removed") or post
@@ -431,7 +432,7 @@ class DiscussionService:  # pylint: disable=too-many-public-methods,too-many-ins
         if post.status != "published":
             raise NotFound(NO_POST)
         if post.author_id == user_id:
-            raise InvalidInput("you cannot report your own post")
+            raise InvalidInput("you cannot report your own post", code="own_post_report")
         await self._visible_thread(post.discussion_id, user_id, moderator=False)
         await self._repo.add_report(post.id, user_id, reason, (details or "").strip()[:1000])
         if await self._repo.open_report_count(post.id) >= REPORTS_TO_HOLD:
@@ -446,9 +447,9 @@ class DiscussionService:  # pylint: disable=too-many-public-methods,too-many-ins
         if post.author_id != user_id:
             raise NotFound(NO_POST)
         if post.appeal is not None:
-            raise Conflict("this post has already been appealed")
+            raise Conflict("this post has already been appealed", code="already_appealed")
         if post.status != "blocked":
-            raise InvalidInput("only a blocked post can be appealed")
+            raise InvalidInput("only a blocked post can be appealed", code="appeal_not_blocked")
         post = await self._repo.update_post(post.id, status="held", appeal=note,
                                             appealed_at=self._clock()) or post
         return _post_view(post, viewer_id=user_id, moderator=False)

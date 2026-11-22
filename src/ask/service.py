@@ -444,11 +444,12 @@ class AskService:
         viewer = req.viewer
         answer = await self._visible(answer_id, viewer)
         if not rules.permissions(answer, viewer)["revise"]:
-            raise PermissionDenied("Only its owner or an administrator can ask for a new version.")
+            raise PermissionDenied("Only its owner or an administrator can ask for a new version.",
+                                   code="answer_owner_only")
         if self._busy(answer):
-            raise Conflict("This answer is being written. Try again when it is done.")
+            raise Conflict("This answer is being written. Try again when it is done.", code="answer_being_written")
         if answer.revision == 0:
-            raise Conflict("This answer has no text yet to revise.")
+            raise Conflict("This answer has no text yet to revise.", code="answer_no_text")
         if not viewer.admin and answer.visibility in (PUBLIC, PENDING):
             # The new version will be public too: the feedback is read first.
             verdict = await self._check.check(answer.question, feedback=req.feedback)
@@ -529,9 +530,9 @@ class AskService:
         check. A question the check holds goes to an administrator."""
         answer = await self._visible(answer_id, viewer)
         if not rules.permissions(answer, viewer)["publish"]:
-            raise PermissionDenied("Only its owner can publish a private answer.")
+            raise PermissionDenied("Only its owner can publish a private answer.", code="answer_owner_only")
         if answer.revision == 0:
-            raise Conflict("This answer has no text yet to publish.")
+            raise Conflict("This answer has no text yet to publish.", code="answer_no_text")
         verdict = await self._check.check(answer.question, answer.quote)
         answer.check_verdict = verdict.verdict
         answer.check_reason = verdict.reason
@@ -550,7 +551,7 @@ class AskService:
     async def unpublish(self, answer_id: str, viewer: Viewer) -> dict:
         answer = await self._visible(answer_id, viewer)
         if not rules.permissions(answer, viewer)["unpublish"]:
-            raise PermissionDenied("Only its owner can make an answer private again.")
+            raise PermissionDenied("Only its owner can make an answer private again.", code="answer_owner_only")
         answer.visibility = PRIVATE
         answer.published_at = None
         await self._answers.touch(answer)
@@ -561,7 +562,7 @@ class AskService:
         """An administrator takes an answer out of public view."""
         answer = await self._visible(answer_id, viewer)
         if not rules.permissions(answer, viewer)["remove"]:
-            raise PermissionDenied("Only an administrator can remove an answer.")
+            raise PermissionDenied("Only an administrator can remove an answer.", code="trust_level_admin")
         answer.visibility = REMOVED
         answer.removed_reason = reason.strip()
         answer.removed_by = viewer.user_id
@@ -573,7 +574,8 @@ class AskService:
         """An administrator makes a held or removed answer public."""
         answer = await self._visible(answer_id, viewer)
         if not rules.permissions(answer, viewer)["restore"]:
-            raise PermissionDenied("Only an administrator can publish a held or removed answer.")
+            raise PermissionDenied("Only an administrator can publish a held or removed answer.",
+                                   code="trust_level_admin")
         answer.visibility = PUBLIC
         answer.removed_reason = ""
         answer.removed_by = None
@@ -585,7 +587,7 @@ class AskService:
     async def delete(self, answer_id: str, viewer: Viewer) -> None:
         answer = await self._visible(answer_id, viewer)
         if not rules.permissions(answer, viewer)["delete"]:
-            raise PermissionDenied("Only its owner or an administrator can delete an answer.")
+            raise PermissionDenied("Only its owner or an administrator can delete an answer.", code="answer_owner_only")
         await self._answers.delete(answer.id)
         await self._answers.commit()
 
@@ -633,7 +635,7 @@ class AskService:
                         before: datetime | None = None) -> list[dict]:
         """What visitors have asked, for an administrator."""
         if not viewer.admin:
-            raise PermissionDenied("Only an administrator can browse visitors' answers.")
+            raise PermissionDenied("Only an administrator can browse visitors' answers.", code="trust_level_admin")
         return [rules.summary_view(a) for a in await self._answers.anonymous(limit, before)]
 
     async def public(self, limit: int = 50, before: datetime | None = None) -> list[dict]:
@@ -643,6 +645,6 @@ class AskService:
     async def held(self, viewer: Viewer, limit: int = 50) -> list[dict]:
         """Answers waiting for an administrator: published, and held by the check."""
         if not viewer.admin:
-            raise PermissionDenied("Only an administrator can see held answers.")
+            raise PermissionDenied("Only an administrator can see held answers.", code="trust_level_admin")
         return [rules.summary_view(a)
                 for a in await self._answers.with_visibility(PENDING, limit)]

@@ -284,7 +284,8 @@ class LangGraphProxyClient:
         try:
             create_agent, structured_tool, chat_openai = _import_langchain()
         except LangGraphUnavailable as exc:
-            yield _sse("error", {"error": f"langgraph engine unavailable: {exc}"})
+            yield _sse("error", {"error": f"langgraph engine unavailable: {exc}",
+                                  "code": "assistant_unavailable"})
             yield _sse("done", {})
             return
 
@@ -343,13 +344,15 @@ class LangGraphProxyClient:
                     yield event
         except (httpx.HTTPError, ValueError, TypeError, KeyError,
                 RuntimeError) as exc:
-            yield _sse("error", {"error": f"{type(exc).__name__}: {exc}"})
+            yield _sse("error", {"error": f"{type(exc).__name__}: {exc}",
+                                  "code": "assistant_failed"})
         except Exception as exc:  # pylint: disable=broad-exception-caught
             # Last-resort netting — see the matching block in
             # pydantic_ai_client: unexpected means "tell the client and log
             # loudly", never a silently closed stream.
             logger.exception("langgraph stream died unexpectedly")
-            yield _sse("error", {"error": f"{type(exc).__name__}: {exc}"})
+            yield _sse("error", {"error": f"{type(exc).__name__}: {exc}",
+                                  "code": "assistant_failed"})
         yield _sse("done", {})
 
     def _announce(self, seen: list, announced: int, name_cache: dict,

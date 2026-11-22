@@ -38,6 +38,7 @@ from src.assistant.spending import DailySpend
 from src.domain.user import User
 from src.services.authz import Action, AuthorizationService
 from src.services.exceptions import Conflict, NotFound, PermissionDenied
+from src.api.http_errors import from_service
 
 router = APIRouter(prefix="/answers", tags=["answers"])
 
@@ -94,11 +95,11 @@ async def viewer_of(user: User | None, authz: AuthorizationService,
 def _http_error(exc: Exception) -> HTTPException:
     """The HTTP form of what the ask service refuses with."""
     if isinstance(exc, NotFound):
-        return HTTPException(status_code=404, detail=exc.message)
+        return from_service(404, exc)
     if isinstance(exc, PermissionDenied):
-        return HTTPException(status_code=403, detail=exc.message)
+        return from_service(403, exc)
     if isinstance(exc, Conflict):
-        return HTTPException(status_code=409, detail=exc.message)
+        return from_service(409, exc)
     if isinstance(exc, Refused):
         return HTTPException(status_code=422, detail={
             "reason": "check", "message": exc.reason, "categories": exc.categories})

@@ -6,7 +6,7 @@ from typing import Annotated, Literal
 from uuid import UUID
 
 from dishka.integrations.fastapi import FromDishka, inject
-from fastapi import APIRouter, Depends, File, HTTPException, Path, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Path, Query, UploadFile
 from pydantic import BaseModel, ConfigDict, Field
 
 from src.api.paging import decode_before
@@ -18,6 +18,7 @@ from src.infra.minio_client import MinioStorage
 from src.services.file_security import scan_and_sanitise, make_clamd_client
 from src.services.report_service import ReportService
 from src.services.upload_urls import presign_uploads
+from src.api.http_errors import CodedHTTPException
 
 # Mounted by app.py at both /data-stories (canonical) and /reports
 # (legacy alias kept during the rename window). Routes inside this
@@ -187,7 +188,7 @@ async def list_reports(
         return out
     # scope=mine requires auth — re-raise the 401 the optional dep swallowed.
     if user is None:
-        raise HTTPException(status_code=401, detail="Authentication required")
+        raise CodedHTTPException(401, "Authentication required", code="sign_in_required")
     reports = await svc.list_my_reports(user.id, limit, offset)
     overlay = await svc.translation_overlay(reports, lang)
     out = []
