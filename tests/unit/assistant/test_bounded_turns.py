@@ -25,7 +25,12 @@ from pydantic_ai.usage import RunUsage  # noqa: E402
 
 from src.assistant import local_models, tool_runtime  # noqa: E402
 from src.assistant import pydantic_ai_client as pai  # noqa: E402
-from src.assistant.turn_steps import MAX_ITERATIONS, NO_MORE_TOOLS, StepBudget, repeated_call  # noqa: E402
+from src.assistant.calc_tools import CALC_TOOL_NAME  # noqa: E402
+from src.assistant.service import VISITOR_STEPS  # noqa: E402
+from src.assistant.turn_steps import (  # noqa: E402
+    CALCULATOR_ONLY, CALCULATOR_STEPS, DEFAULT_STEPS, MAX_ITERATIONS, NO_MORE_TOOLS, StepBudget,
+    repeated_call,
+)
 
 SCHEMA = {"type": "object", "properties": {"expr": {"type": "string"}},
           "required": ["expr"]}
@@ -128,10 +133,10 @@ def _told(messages) -> list[str]:
             if getattr(part, "part_kind", "") == "user-prompt" and isinstance(part.content, str)]
 
 
-def _staged_agent(stream_fn, steps) -> Agent:
+def _staged_agent(stream_fn, steps, names=("calculate", "record")) -> Agent:
     # pylint: disable=protected-access
     tools = []
-    for name in ("calculate", "record"):
+    for name in names:
         tool = Tool.from_schema(function=_calc, name=name, description=name, json_schema=SCHEMA)
         tool.prepare = steps.prepare
         tools.append(tool)
@@ -160,6 +165,33 @@ async def test_the_request_without_tools_says_so_as_its_last_message():
 
 def _agent_told(stream_fn) -> Agent:
     return _staged_agent(stream_fn, StepBudget())
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("steps", [DEFAULT_STEPS, VISITOR_STEPS], ids=["account", "visitor"])
+async def test_a_chat_turn_keeps_the_calculator_once_its_look_ups_close(steps):
+    """A chat turn that spends its look-ups can still work out the figures
+    its reply needs: the calculator stays for CALCULATOR_STEPS requests, the
+    model is told why, and only then is nothing offered (2026-12-03)."""
+    lookup = "mcp__gmr__query_graph"
+    offered, told = [], []
+
+    async def stream_fn(messages, info: AgentInfo):
+        offered.append(sorted(t.name for t in info.function_tools))
+        told.append(_told(messages)[-1])
+        if not offered[-1]:
+            yield "the answer"
+        else:
+            name = lookup if lookup in offered[-1] else CALC_TOOL_NAME
+            yield {0: DeltaToolCall(name=name, json_args=f'{{"expr": "x{len(offered)}"}}')}
+
+    body = await _turn(_staged_agent(stream_fn, steps, (lookup, CALC_TOOL_NAME)))
+    with_every_tool = steps.lookups - 1
+    assert offered == ([sorted([lookup, CALC_TOOL_NAME])] * with_every_tool
+                       + [[CALC_TOOL_NAME]] * CALCULATOR_STEPS + [[]])
+    assert told[with_every_tool] == CALCULATOR_ONLY
+    assert told[-1] == NO_MORE_TOOLS
+    assert "the answer" in body and "event: error" not in body
 
 
 @pytest.mark.asyncio

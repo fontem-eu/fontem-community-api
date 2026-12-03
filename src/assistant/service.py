@@ -27,7 +27,7 @@ import contextlib
 import json
 import logging
 from collections.abc import AsyncIterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 from typing import AsyncIterator as TypingAsyncIterator, Protocol
 
@@ -43,7 +43,7 @@ from src.assistant import (
 from src.assistant.audit_log import Interaction
 from src.assistant.tool_runtime import _sse as _sse_event
 from src.assistant.system_prompt import VISITOR_SYSTEM_PROMPT
-from src.assistant.turn_steps import StepBudget
+from src.assistant.turn_steps import DEFAULT_STEPS, StepBudget
 from src.ask import harness
 from src.ask.routing import Route
 from src.services import audit_context
@@ -129,8 +129,10 @@ class ChatRequest:
 
 
 #: A signed-out turn's model requests with tools: enough to find something, open
-#: it and work a figure out, and about half of an account's.
-VISITOR_STEPS = StepBudget(lookups=6)
+#: it and work a figure out. Kept at 6 when an account's went from 10 to 30
+#: (2026-12-03): this surface is public, and nearly all of its traffic is bots.
+#: Like an account's turn, it keeps the calculator once its look-ups close.
+VISITOR_STEPS = replace(DEFAULT_STEPS, lookups=6)
 
 #: How long a signed-out visitor's message may be.
 #:

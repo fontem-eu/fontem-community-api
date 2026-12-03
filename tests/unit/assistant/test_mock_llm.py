@@ -23,7 +23,7 @@ import httpx
 import pytest
 
 from src.assistant import local_models, mock_llm
-from src.assistant.turn_steps import HAND_OVER, NO_MORE_TOOLS
+from src.assistant.turn_steps import CALCULATOR_ONLY, HAND_OVER, NO_MORE_TOOLS
 
 pytestmark = pytest.mark.usefixtures("mock_enabled")
 
@@ -161,7 +161,8 @@ class TestTheScriptedChain:
         assert mock_llm.next_step(msgs) == expected
         assert "text" in expected and not expected["text"].startswith("MOCK-OK: no scenario")
 
-    @pytest.mark.parametrize("notice", [NO_MORE_TOOLS, "You have finished looking: the look-up "
+    @pytest.mark.parametrize("notice", [NO_MORE_TOOLS, CALCULATOR_ONLY,
+                                        "You have finished looking: the look-up "
                                         "tools are closed. (1) write the answer."])
     def test_the_other_notices_the_server_adds_are_read_past_too(self, notice):
         msgs = _history() + [{"role": "user", "content": notice}]

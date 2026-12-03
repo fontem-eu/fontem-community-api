@@ -17,6 +17,8 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 
+from src.assistant.calc_tools import CALC_TOOL_NAME
+
 #: Matches the other engines so a comparison measures the loop, not a
 #: different budget. From this model request on, the turn's tools are
 #: withdrawn and the model has to answer with what it has.
@@ -26,7 +28,13 @@ from dataclasses import dataclass
 #: gates, on every engine-selected environment including production. The
 #: turn ended in an error the panel shows instead of an answer, or in an
 #: answer about the error (ASSIST-21/22/25, 2026-10-26..29).
-MAX_ITERATIONS = 10
+#:
+#: 30 since 2026-12-03 (owner), up from 10. A broad question (a household's
+#: finances against regional statistics) spent its nine rounds of look-ups
+#: finding its way around the stats store and closed before reaching the
+#: figures, twice in a row. What a turn costs is not the constraint while there are few
+#: users. A model that loops is still stopped by REPEATS_TO_CLOSE.
+MAX_ITERATIONS = 30
 
 #: Byte-identical calls after which the tools close for the rest of the
 #: turn. tool_runtime already answers the third such call with "answer
@@ -39,11 +47,35 @@ CLOSING = "closing"
 FINAL = "final"
 
 #: What the model is told on the request that has no tools.
+#:
+#: Until 2026-12-03 it opened "No tools are available any more", and DeepSeek
+#: passed that on as "I have no tools available this turn": the reader took
+#: the assistant to be broken, when the turn had used up its look-ups. So it
+#: names the reason, and what the reader can do about it.
 NO_MORE_TOOLS = (
-    "No tools are available any more, and none will be for the rest of this "
-    "turn. Do not write a tool call: anything you write now reaches the reader "
-    "exactly as written. Write your complete reply now from what you have "
-    "already found, and say plainly what you could not check."
+    "The look-ups for this message are over: no tool can be called again in "
+    "this reply. Do not write a tool call: anything you write now reaches the "
+    "reader exactly as written. Write your complete reply now from what you "
+    "have already found. Where something is left unchecked, say that this "
+    "message's look-ups ran out before you could check it and that the reader "
+    "can ask you to carry on; do not say that you have no tools."
+)
+
+#: Requests a chat turn keeps the calculator for once its look-ups close.
+#:
+#: The prompt has every derived figure come from the calculator, and the
+#: calculator closed with the look-ups. On 2026-12-03 a turn that ran out of
+#: look-ups would not work out 4,000 - 2,500 for the reader, rightly, as its
+#: instructions forbid arithmetic done in its head. Two: one for the figures,
+#: and one for a figure that needs the first.
+CALCULATOR_STEPS = 2
+
+#: What a chat turn is told on the requests that keep only the calculator.
+CALCULATOR_ONLY = (
+    "The look-ups for this message are over; only the calculator is left, for "
+    "a step or two. Use it now for any figure your reply needs (a total, a "
+    "difference, a share, a projection), then write your complete reply from "
+    "what you have already found."
 )
 
 
@@ -201,5 +233,8 @@ class StepBudget:  # pylint: disable=too-many-instance-attributes
         return (self.closing_directive or None) if stage == CLOSING else None
 
 
-#: Everything but a structured answer: all tools, then none.
-DEFAULT_STEPS = StepBudget()
+#: A chat turn: every tool, then the calculator alone, then none. A structured
+#: answer has its own (ask/harness.py), which keeps the calculator too.
+DEFAULT_STEPS = StepBudget(closing_tools=frozenset({CALC_TOOL_NAME}),
+                           closing_steps=CALCULATOR_STEPS,
+                           closing_directive=CALCULATOR_ONLY)
