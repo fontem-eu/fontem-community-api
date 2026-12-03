@@ -52,6 +52,7 @@ from src.assistant import (
     navigation,
     tool_budget,
     tool_trace,
+    turn_steps,
 )
 from src.assistant.engine_tools import allowed_tools_for
 from src.assistant.tool_runtime import (
@@ -65,9 +66,10 @@ from src.assistant.language import _language_directive
 
 logger = logging.getLogger(__name__)
 
-#: Matches the native loop, so a comparison measures the engine and not a
-#: different iteration budget.
-MAX_ITERATIONS = 10
+#: The native loop's own budget (turn_steps.py), so a comparison measures the
+#: engine and not a different iteration budget. Imported rather than copied:
+#: the copy stayed at 10 when the native loop's went to 30.
+MAX_ITERATIONS = turn_steps.MAX_ITERATIONS
 
 #: The engine flag. Anything other than "langgraph" leaves the native loop in
 #: charge, so this file is inert until someone opts in.

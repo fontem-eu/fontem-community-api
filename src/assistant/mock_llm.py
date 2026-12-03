@@ -35,7 +35,7 @@ import time
 import uuid
 from typing import Any
 
-from src.assistant.turn_steps import HAND_OVER, NO_MORE_TOOLS
+from src.assistant.turn_steps import CALCULATOR_ONLY, HAND_OVER, NO_MORE_TOOLS
 
 #: Reserved id. Deliberately not in ``LOCAL_MODELS`` — it must never appear
 #: in the picker, and a user who somehow stored it in a live environment
@@ -70,7 +70,7 @@ _SENT_BACK_MARK = "retry_feedback>"
 #: script must too. Without this, the hand-over notice (#397) that follows a
 #: proposed card or page left every script with "no scenario requested" one
 #: step before its answer (ASSIST-21 in promote 29762, 2026-11-20).
-_SERVER_NOTICES = (HAND_OVER, NO_MORE_TOOLS)
+_SERVER_NOTICES = (HAND_OVER, NO_MORE_TOOLS, CALCULATOR_ONLY)
 _CLOSING_NOTICE_START = "You have finished looking:"  # ask.harness.closing_directive
 
 
