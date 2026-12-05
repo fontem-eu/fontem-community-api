@@ -1,14 +1,12 @@
 """Measure the discussion moderator against the labelled set.
 
-    kubectl -n llm-service port-forward svc/llama-server 18080:8080 &
-    python -m evals.discussion_moderation.run --url http://127.0.0.1:18080
+    NEBIUS_API_KEY=... python -m evals.discussion_moderation.run \
+        --url https://api.studio.nebius.com --model deepseek-ai/DeepSeek-V4.1-Flash-1017
 
 Sends the posts ONE AT A TIME through the exact request the worker sends
 (ModerationClassifier.classify), so the numbers are the shipped prompt's.
-The production llama-server serves the assistant on the same two slots, and
-on cluster-node-4 it shares memory with production Neo4j: ask only for the
-model it already has loaded (qwen3-4b-q4_k_m). Loading the 8B beside it
-OOM-killed Neo4j eleven times on 2026-10-12.
+The key is sent to Nebius only (auth_headers); any other --url, such as a
+llama-server, gets none.
 """
 from __future__ import annotations
 
@@ -18,7 +16,9 @@ import collections
 import json
 from pathlib import Path
 
-from src.services.discussion_moderation import ModerationClassifier, ModerationError
+from src.services.discussion_moderation import (
+    DEFAULT_MODEL, DEFAULT_URL, ModerationClassifier, ModerationError,
+)
 
 HERE = Path(__file__).resolve().parent
 LABELS = ("ok", "review", "block")
@@ -56,8 +56,8 @@ def _report(rows: list[dict]) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--url", required=True)
-    parser.add_argument("--model", default="qwen3-4b-q4_k_m")
+    parser.add_argument("--url", default=DEFAULT_URL)
+    parser.add_argument("--model", default=DEFAULT_MODEL)
     parser.add_argument("--dataset", default=str(HERE / "dataset.jsonl"))
     args = parser.parse_args()
     _report(asyncio.run(_run(args.url, args.model, Path(args.dataset))))

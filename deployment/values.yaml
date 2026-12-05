@@ -38,8 +38,8 @@ sandbox:
 # The discussion moderation worker. Off by default for the same reason as
 # feedRefresh: the chart and the image advance independently, so each
 # environment turns it on once its image contains src/jobs/moderation_worker.
-# llmUrl / model default to the shared llama-server and qwen3-4b; testing and
-# staging point llmUrl at the scripted moderator (/mock-llm/moderation).
+# llmUrl / model default to the code's (DeepSeek V4.1 Flash on Nebius); testing
+# and staging point llmUrl at the scripted moderator (/mock-llm/moderation).
 moderation:
   enabled: false
 
@@ -52,7 +52,7 @@ ask:
   routerLlmUrl: ""
   linguisticsUrl: ""
   # The question check's model; empty falls back to moderation.llmUrl /
-  # moderation.model, then to the shared llama-server's qwen3-4b.
+  # moderation.model, then to the moderator's default (DeepSeek on Nebius).
   checkLlmUrl: ""
   checkModel: ""
 

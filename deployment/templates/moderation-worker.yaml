@@ -1,21 +1,20 @@
 {{- /*
 The discussion moderation worker (src/jobs/moderation_worker.py).
 
-Reads every new discussion post with the local model before anyone else can
-see it. One replica, one post at a time: the model runs on the llama-server
-GPU the assistant also uses, and the assistant is what people wait on in
-real time. A second replica would be safe (posts are claimed with SKIP
-LOCKED and a lease) but would occupy both of the GPU's slots.
+Reads every new discussion post with a hosted model before anyone else can
+see it. One replica, one post at a time. A second replica would be safe (posts
+are claimed with SKIP LOCKED and a lease) but there is no queue to need it.
 
 OFF BY DEFAULT, for the reason feedRefresh is: ArgoCD renders this chart from
 the service repo while the image tag comes from gitops, so a template can
 reach an environment before an image that has src/jobs/moderation_worker.py.
 Each environment turns it on when its image can run it.
 
-Where it sends posts is per environment. Production: the shared llama-server
-and qwen3-4b. testing and staging: the scripted moderator this same service
-serves at /mock-llm/moderation (only mounted where ASSIST_MOCK_MODEL is set),
-so the e2e gate decides each post's verdict instead of a contended 1.7B.
+Where it sends posts is per environment. Production: the code's default,
+DeepSeek V4.1 Flash on Nebius since 2026-12-05 (the cluster's llama-server was
+retired). testing and staging: the scripted moderator this same service serves
+at /mock-llm/moderation (only mounted where ASSIST_MOCK_MODEL is set), so the
+e2e gate decides each post's verdict and spends nothing.
 */}}
 {{- if and .Values.moderation .Values.moderation.enabled }}
 apiVersion: apps/v1
@@ -57,10 +56,21 @@ spec:
                   key: POSTGRES_PASSWORD
             - name: DATABASE_URL
               value: {{ .Values.databaseUrl | quote }}
+            # Empty means the code's endpoint and model
+            # (src/services/discussion_moderation.py).
             - name: MODERATION_LLM_URL
-              value: {{ .Values.moderation.llmUrl | default "http://llama-server.llm-service.svc.cluster.local:8080" | quote }}
+              value: {{ .Values.moderation.llmUrl | default "" | quote }}
             - name: MODERATION_MODEL
-              value: {{ .Values.moderation.model | default "qwen3-4b-q4_k_m" | quote }}
+              value: {{ .Values.moderation.model | default "" | quote }}
+            # Sent to Nebius only, never to the scripted moderator. Optional:
+            # without it Nebius refuses every check and each post, after the
+            # worker's retries, waits for a person.
+            - name: NEBIUS_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.nebiusSecretName | default "nebius-api" }}
+                  key: NEBIUS_API_KEY
+                  optional: true
           resources:
             requests:
               cpu: "20m"

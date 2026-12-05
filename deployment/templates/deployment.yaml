@@ -78,13 +78,13 @@ spec:
               value: {{ .Values.gmrApiInternal | default "http://fontem-api" | quote }}
             - name: LLM_PROVIDER
               value: {{ .Values.llmProvider | default "mistral" | quote }}
-            # The shared llama.cpp server, one instance for every environment —
-            # see gitops/infra/llm-service.yaml. The assistant offers no local
-            # model since 2026-11-17 (everyone gets DeepSeek V4.1 Flash on
-            # Nebius); a local entry in src/assistant/local_models.py would be
-            # served from here.
+            # A llama.cpp server for a local entry in src/assistant/local_models.py.
+            # The assistant offers none since 2026-11-17 (everyone gets DeepSeek
+            # V4.1 Flash on Nebius), and production's llama-server was retired on
+            # 2026-12-05, so it is empty unless an environment names one (non-prod
+            # names llama-server-nonprod, see gitops/infra/llm-service-nonprod.yaml).
             - name: LOCAL_LLM_URL
-              value: {{ .Values.localLlmUrl | default "http://llama-server.llm-service.svc.cluster.local:8080" | quote }}
+              value: {{ .Values.localLlmUrl | default "" | quote }}
             - name: LOCAL_LLM_MODEL
               value: {{ .Values.localLlmModel | default "qwen3-1.7b" | quote }}
             # Which assistant executor runs the turn. Unset, or anything
