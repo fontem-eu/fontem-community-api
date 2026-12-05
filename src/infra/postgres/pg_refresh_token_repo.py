@@ -36,6 +36,14 @@ def _to_domain(m: RefreshTokenFamilyModel) -> RefreshTokenFamily:
 
 
 class PgRefreshTokenRepository(RefreshTokenRepository):
+    """Every write commits before it returns, as the repository layer does
+    (di.py `session`): the request's own commit comes at teardown, after
+    the response has gone out. Left to it, a reset answered "done" while the
+    account's sessions were still alive, and a client that refreshed at once
+    was let in (smoke RESET-03, 2026-12-05); a login could hand out a
+    cookie its next request did not find.
+    """
+
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
 
@@ -54,7 +62,7 @@ class PgRefreshTokenRepository(RefreshTokenRepository):
             created_ip_hash=family.created_ip_hash,
         )
         self._session.add(m)
-        await self._session.flush()
+        await self._session.commit()
         return _to_domain(m)
 
     async def find_by_current_hash(
@@ -108,6 +116,7 @@ class PgRefreshTokenRepository(RefreshTokenRepository):
             )
         )
         result = await self._session.execute(stmt)
+        await self._session.commit()
         return result.rowcount == 1
 
     async def revoke_family(self, family_id: str, reason: str) -> None:
@@ -117,6 +126,7 @@ class PgRefreshTokenRepository(RefreshTokenRepository):
             .values(revoked_at=_utcnow(), revoked_reason=reason)
         )
         await self._session.execute(stmt)
+        await self._session.commit()
 
     async def revoke_all_for_user(self, user_id: str, reason: str) -> int:
         stmt = (
@@ -128,6 +138,7 @@ class PgRefreshTokenRepository(RefreshTokenRepository):
             .values(revoked_at=_utcnow(), revoked_reason=reason)
         )
         result = await self._session.execute(stmt)
+        await self._session.commit()
         return result.rowcount or 0
 
     async def get_by_id(self, family_id: str) -> RefreshTokenFamily | None:
