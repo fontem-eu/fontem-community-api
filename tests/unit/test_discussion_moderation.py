@@ -5,6 +5,7 @@ from __future__ import annotations
 
 # pylint: disable=missing-function-docstring
 
+import asyncio
 import json
 
 import httpx
@@ -80,13 +81,54 @@ def test_the_policy_protects_criticism_and_names_what_is_blocked():
         assert phrase in SYSTEM_PROMPT
 
 
-def test_from_env_defaults_to_the_shared_server_and_the_4b(monkeypatch):
+def test_from_env_defaults_to_deepseek_on_nebius(monkeypatch):
     monkeypatch.delenv("MODERATION_LLM_URL", raising=False)
     monkeypatch.delenv("MODERATION_MODEL", raising=False)
     classifier = ModerationClassifier.from_env()
-    assert classifier.base_url == "http://llama-server.llm-service.svc.cluster.local:8080"
-    # The router's served name; it refuses the assistant's picker id.
-    assert classifier.model == "qwen3-4b-q4_k_m"
+    assert classifier.base_url == "https://api.studio.nebius.com"
+    # Nebius's id; it does not know the assistant picker's "deepseek-v4.1-flash".
+    assert classifier.model == "deepseek-ai/DeepSeek-V4.1-Flash-1017"
+
+
+def _authorization_sent(base_url: str) -> str | None:
+    seen = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["url"] = str(request.url)
+        seen["authorization"] = request.headers.get("authorization")
+        return httpx.Response(200, json=_completion('{"verdict": "ok"}'))
+
+    classifier = ModerationClassifier(base_url=base_url, transport=httpx.MockTransport(handler))
+    asyncio.run(classifier.classify("Why did one firm win every bid?"))
+    return seen["authorization"]
+
+
+def test_the_platform_key_goes_to_nebius(monkeypatch):
+    monkeypatch.setenv("NEBIUS_API_KEY", "nebius-secret")
+    assert _authorization_sent("https://api.studio.nebius.com") == "Bearer nebius-secret"
+
+
+@pytest.mark.parametrize("base_url", [
+    "http://fontem-community-api.fontem-testing.svc.cluster.local:8001/mock-llm/moderation",
+    "http://llama-server-nonprod.llm-service.svc.cluster.local:8080",
+    "https://api.studio.nebius.com.example.org",
+    "http://api.studio.nebius.com",
+])
+def test_the_platform_key_goes_nowhere_else(monkeypatch, base_url):
+    monkeypatch.setenv("NEBIUS_API_KEY", "nebius-secret")
+    assert _authorization_sent(base_url) is None
+
+
+def test_without_a_key_nebius_refuses_and_that_is_an_error(monkeypatch):
+    monkeypatch.delenv("NEBIUS_API_KEY", raising=False)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert "authorization" not in request.headers
+        return httpx.Response(401, json={"detail": "Unauthorized"})
+
+    classifier = ModerationClassifier(transport=httpx.MockTransport(handler))
+    with pytest.raises(ModerationError, match="HTTP 401"):
+        asyncio.run(classifier.classify("Why did one firm win every bid?"))
 
 
 # ── calling the model ────────────────────────────────────────

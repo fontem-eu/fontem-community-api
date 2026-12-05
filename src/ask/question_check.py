@@ -2,8 +2,8 @@
 
 A visitor's answer is published the moment it is written, on its own page,
 titled with the question, owned by nobody. So the question is read first, by
-the platform's own model (the discussion moderator's llama-server, never a
-paid service), for three things:
+the discussion moderator's model (src/services/discussion_moderation.py), for
+three things:
 
 * language: no insults, slurs, hate, threats, sexual content, personal data;
 * relevancy: a question public data could answer, not chit-chat or homework;
@@ -30,7 +30,7 @@ import time
 import httpx
 
 from src.services.discussion_moderation import (
-    DEFAULT_MODEL, DEFAULT_URL, ModerationError, ModerationResult, parse,
+    DEFAULT_MODEL, DEFAULT_URL, ModerationError, ModerationResult, auth_headers, parse,
 )
 
 CATEGORIES = (
@@ -39,9 +39,8 @@ CATEGORIES = (
     "spam", "injection", "other",
 )
 
-#: A warm 4B answers in about two seconds; a cold one, after the router
-#: swapped models, in up to fifteen. The asker is waiting, so less than the
-#: discussion worker's minute.
+#: The hosted model answers in one to two seconds. The asker is waiting, so
+#: less than the discussion worker's minute.
 TIMEOUT_SECONDS = 30.0
 
 SYSTEM_PROMPT = """\
@@ -131,6 +130,7 @@ class QuestionCheck:
         self.model = model
         self.timeout = timeout
         self._transport = transport
+        self._headers = auth_headers(self.base_url)
 
     @classmethod
     def from_env(cls) -> "QuestionCheck":
@@ -162,7 +162,8 @@ class QuestionCheck:
             async with httpx.AsyncClient(timeout=self.timeout,
                                          transport=self._transport) as client:
                 response = await client.post(f"{self.base_url}/v1/chat/completions",
-                                             json=self.request_body(question, quote, feedback))
+                                             json=self.request_body(question, quote, feedback),
+                                             headers=self._headers)
         except httpx.HTTPError as exc:
             raise CheckUnavailable(f"{type(exc).__name__}: {exc}") from exc
         if response.status_code != 200:

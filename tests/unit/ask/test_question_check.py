@@ -95,6 +95,31 @@ class TestConfiguration:
         check = QuestionCheck.from_env()
         assert (check.base_url, check.model) == ("http://nonprod", "qwen3-1.7b-q4_k_m")
 
+    def test_it_defaults_to_the_moderators_model_on_nebius(self, monkeypatch):
+        for name in ("ASK_CHECK_LLM_URL", "ASK_CHECK_MODEL", "MODERATION_LLM_URL",
+                     "MODERATION_MODEL"):
+            monkeypatch.delenv(name, raising=False)
+        check = QuestionCheck.from_env()
+        assert (check.base_url, check.model) == ("https://api.studio.nebius.com",
+                                                 "deepseek-ai/DeepSeek-V4.1-Flash-1017")
+
+    @pytest.mark.parametrize("base_url, expected", [
+        ("https://api.studio.nebius.com", "Bearer nebius-secret"),
+        ("http://fontem-community-api.fontem-dast.svc.cluster.local:8001/mock-llm/moderation",
+         None),
+    ])
+    def test_the_platform_key_goes_to_nebius_only(self, monkeypatch, base_url, expected):
+        monkeypatch.setenv("NEBIUS_API_KEY", "nebius-secret")
+        sent = []
+
+        def reply(request: httpx.Request) -> httpx.Response:
+            sent.append(request.headers.get("authorization"))
+            return httpx.Response(200, json={"choices": [{"message": {
+                "content": '{"verdict": "ok"}'}}]})
+        check = QuestionCheck(base_url, transport=httpx.MockTransport(reply))
+        assert run(check.check("How many contracts?")).verdict == "ok"
+        assert sent == [expected]
+
     def test_the_scripted_moderator_drives_it_in_the_e2e_gate(self):
         def reply(request: httpx.Request) -> httpx.Response:
             messages = json.loads(request.content)["messages"]

@@ -15,6 +15,7 @@ language — so putting them through i18n would only create 24 opportunities
 to get a product name wrong.
 """
 from dataclasses import dataclass
+from urllib.parse import urlsplit
 
 #: What a signed-in user's assistant runs unless they chose otherwise, what a
 #: signed-out visitor's runs, and what writes answers (src/ask/service.py). The
@@ -301,6 +302,18 @@ def hosted_key(provider: str) -> str:
     import os                       # pylint: disable=import-outside-toplevel
     spec = HOSTED_PROVIDERS.get(provider)
     return os.environ.get(spec["env"], "").strip() if spec else ""
+
+
+def hosted_key_for(url: str) -> str:
+    """The platform's key for the hosted provider that serves `url`, or "" when
+    none does. Matched on scheme and host, so a provider's key goes to that
+    provider and nowhere else: not to the scripted moderator testing points the
+    discussion worker at, not to a llama-server."""
+    origin = urlsplit(url)[:2]
+    for provider, spec in HOSTED_PROVIDERS.items():
+        if urlsplit(spec["base_url"])[:2] == origin:
+            return hosted_key(provider)
+    return ""
 
 
 def hosted_base_url(provider: str) -> str:

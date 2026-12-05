@@ -1,4 +1,4 @@
-"""First-pass moderation of discussion posts by the local model.
+"""First-pass moderation of discussion posts by a hosted model.
 
 Every post waits in ``pending`` until this classifier has read it. The answer
 is one of three verdicts:
@@ -7,17 +7,20 @@ is one of three verdicts:
   review  held for a person to decide
   block   rejected, with the reason shown to the author
 
-The model is the platform's own llama-server (Qwen3), never a paid service:
-what people write here does not leave the cluster, and the cost of a check is
-GPU time we already own. That GPU is shared with the assistant, which is why
-the worker that calls this runs one post at a time and why a blocked author
-waits before posting again (see DiscussionService.posting_status).
+The model is DeepSeek V4.1 Flash on Nebius, the assistant's model, since
+2026-12-05. Until then it was Qwen3 4B on the cluster's own llama-server, so
+that posts did not leave the cluster; the owner retired that server, and on
+the calibration set (evals/discussion_moderation) the hosted model put all 91
+posts where they belong, against 91.2% for the 4B. A post now leaves the
+cluster before anyone can see it, as an assistant question already does. The
+worker that calls this runs one post at a time, and a blocked author waits
+before posting again (see DiscussionService.posting_status).
 
 A model that cannot be reached, or answers with something that is not a
 verdict, is an error here — never an implicit "ok". The worker retries and,
 after its last attempt, hands the post to a person. Failing open would let
-anything through whenever the GPU is busy, which is exactly when someone
-trying to flood the site would choose to post.
+anything through whenever the model is slow or down, which is exactly when
+someone trying to flood the site would choose to post.
 """
 from __future__ import annotations
 
@@ -29,25 +32,28 @@ from dataclasses import dataclass, field
 
 import httpx
 
+from src.assistant.local_models import NEBIUS_BASE_URL, hosted_key_for
+
 VERDICTS = ("ok", "review", "block")
 CATEGORIES = (
     "insult", "harassment", "threat", "hate", "sexual", "spam",
     "personal_data", "accusation", "other",
 )
 
-#: The chat-completions endpoint and model. Prod points at the shared
-#: llama-server; testing and staging point at the scripted mock below, so the
-#: e2e gate can drive each verdict on purpose.
-DEFAULT_URL = "http://llama-server.llm-service.svc.cluster.local:8080"  # NOSONAR - in-cluster service
-#: The name llama-server's router serves the model under. Not the picker id
-#: the assistant uses ("qwen3-4b"): the router answers that one with
-#: 400 "model 'qwen3-4b' not found", which would fail every check and hand
-#: every post to a moderator.
-DEFAULT_MODEL = "qwen3-4b-q4_k_m"
+#: The chat-completions endpoint (without its /v1) and model. Production uses
+#: these; testing and staging point at the scripted mock below, so the e2e gate
+#: can drive each verdict on purpose. The platform's Nebius key goes with a
+#: request to Nebius and to nothing else (`auth_headers`).
+DEFAULT_URL = NEBIUS_BASE_URL.removesuffix("/v1")
+#: Nebius's id, not the assistant picker's ("deepseek-v4.1-flash"). Measured
+#: 2026-12-05 on the calibration set against five other Nebius models: the only
+#: one with every post right and no empty answer (p50 1.3 s, p95 3.4 s).
+#: gpt-oss-120b and GLM 5.3 Flash spent the 300 tokens reasoning and answered
+#: nothing on 7 and 25 posts; Qwen3 30B A3B published a post it should block.
+DEFAULT_MODEL = "deepseek-ai/DeepSeek-V4.1-Flash-1017"
 
-#: How long one check may take. A warm 4B answers in about two seconds; the
-#: first call after the router swapped models took 9-15 s when measured. A
-#: minute leaves room for both behind an assistant turn holding the GPU.
+#: How long one check may take. The hosted model answered every calibration
+#: post within four seconds; a minute rides out a slow spell at the provider.
 TIMEOUT_SECONDS = 60.0
 
 SYSTEM_PROMPT = """\
@@ -211,6 +217,13 @@ def _salvage(text: str) -> dict | None:
     }
 
 
+def auth_headers(base_url: str) -> dict[str, str]:
+    """The platform's key for the provider at `base_url`, as a bearer token;
+    none for anything else (the scripted moderator, a llama-server)."""
+    key = hosted_key_for(base_url)
+    return {"Authorization": f"Bearer {key}"} if key else {}
+
+
 class ModerationClassifier:
     """One HTTP call per post to an OpenAI-compatible chat endpoint."""
 
@@ -221,6 +234,7 @@ class ModerationClassifier:
         self.model = model
         self.timeout = timeout
         self._transport = transport
+        self._headers = auth_headers(self.base_url)
 
     @classmethod
     def from_env(cls) -> "ModerationClassifier":
@@ -241,7 +255,8 @@ class ModerationClassifier:
             "response_format": {"type": "json_object"},
             # Qwen3 thinks before answering unless told not to, and a
             # verdict does not need it: thinking multiplied the latency
-            # without changing the answers on the calibration set.
+            # without changing the answers on the calibration set. Kept for
+            # a llama-server; Nebius accepts it for every model measured.
             "chat_template_kwargs": {"enable_thinking": False},
         }
 
@@ -253,6 +268,7 @@ class ModerationClassifier:
                 response = await client.post(
                     f"{self.base_url}/v1/chat/completions",
                     json=self.request_body(body, title=title, subject=subject),
+                    headers=self._headers,
                 )
         except httpx.HTTPError as exc:
             raise ModerationError(f"{type(exc).__name__}: {exc}") from exc
