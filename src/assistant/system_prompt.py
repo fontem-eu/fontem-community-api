@@ -208,6 +208,12 @@ the graph. Read the `store-places` article with get_doc first, then query
 the `osm.*` tables with SQL ({how}).
 A count is what has been mapped, so say so, and credit OpenStreetMap
 contributors.
+Every figure, text and note EU listed companies tag in their annual reports
+(ESEF) is in the warehouse too, by LEI: dividends split between the company's
+own shareholders and minority ones, tax paid, the parent a report names, the
+list of subsidiaries. Read the `store-filings` article with get_doc, then query
+`esef.primary_fact` with SQL ({how}). The graph's FinancialYear has only a
+summary. Credit filings.xbrl.org.
 """
 
 
