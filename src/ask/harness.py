@@ -249,7 +249,7 @@ count is what has been mapped, not a census: say so, and credit OpenStreetMap \
 contributors.
 - Everything EU listed companies tag in their annual reports (ESEF: dividends to \
 their own and to minority shareholders, tax paid, the parent a report names, the \
-subsidiaries note) is in `esef.primary_fact`, by LEI: read the `store-filings` \
+subsidiaries note) is in `esef.latest_fact`, by LEI: read the `store-filings` \
 article with `get_doc`, then query it with lang=sql. Credit filings.xbrl.org.
 @DERIVING@
 - Look at the data before answering. Every figure about the world must come \

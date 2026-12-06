@@ -212,8 +212,8 @@ Every figure, text and note EU listed companies tag in their annual reports
 (ESEF) is in the warehouse too, by LEI: dividends split between the company's
 own shareholders and minority ones, tax paid, the parent a report names, the
 list of subsidiaries. Read the `store-filings` article with get_doc, then query
-`esef.primary_fact` with SQL ({how}). The graph's FinancialYear has only a
-summary. Credit filings.xbrl.org.
+`esef.latest_fact` (each figure once) with SQL ({how}). The graph's
+FinancialYear has only a summary. Credit filings.xbrl.org.
 """
 
 
