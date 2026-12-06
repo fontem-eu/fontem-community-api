@@ -33,6 +33,8 @@ FEED_WEEKS = 4
 # the one non-NUTS value, meaning everywhere.
 _MAX_REGION_LEN = 5
 _MAX_REGIONS = 40
+#: CPV divisions asked for at once (a theme is one; the cap bounds the SQL).
+_MAX_DIVISIONS = 10
 
 # Watches are cheap but not free: each one is a query against the items table
 # every time the reading page loads. A ceiling stops a script turning one
@@ -74,18 +76,23 @@ class BriefingService:
         group.queries = [q for q in group.queries if q.status == "published"]
         return group
 
+    # pylint: disable-next=too-many-arguments,too-many-positional-arguments
     async def preview(self, slug: str, nuts: list[str] | None = None,
-                      volume: int = DEFAULT_VOLUME, lang: str | None = None) -> list:
+                      volume: int = DEFAULT_VOLUME, lang: str | None = None,
+                      cpv: list[str] | None = None) -> list:
         """What this briefing looks like for these regions, without watching it.
 
         Reads the materialised table, so it costs a query against our own
         Postgres rather than an execution against the graph. With ``lang``,
         contract and grant headlines are shown in that language where a
         translation exists (see title_translations), the original kept.
+        With ``cpv`` (two-digit CPV divisions), only contracts buying in
+        them: the theme chips over the feed.
         """
         group = await self.get_briefing(slug)
         items = await self._feed.rank_items(
             group.id, self._clean_regions(nuts), self._clean_volume(volume), FEED_WEEKS,
+            divisions=self._clean_divisions(cpv),
         )
         return await localise(items, clean_lang(lang), self._translator)
 
@@ -104,6 +111,18 @@ class BriefingService:
             if len(region) > _MAX_REGION_LEN or not region.isalnum():
                 raise InvalidInput(f"'{region}' is not a NUTS region code")
         return sorted(set(regions))
+
+    @staticmethod
+    def _clean_divisions(cpv: list[str] | None) -> list[str]:
+        """Two-digit CPV divisions ("45"), sorted, each once. None or empty
+        asks for no filter."""
+        divisions = sorted({str(d).strip() for d in (cpv or []) if str(d).strip()})
+        if len(divisions) > _MAX_DIVISIONS:
+            raise InvalidInput(f"At most {_MAX_DIVISIONS} CPV divisions at once")
+        for division in divisions:
+            if len(division) != 2 or not division.isdigit():
+                raise InvalidInput(f"'{division}' is not a CPV division (two digits, e.g. 45)")
+        return divisions
 
     @staticmethod
     def _clean_volume(volume: int | None) -> int:

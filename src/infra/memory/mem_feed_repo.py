@@ -62,8 +62,9 @@ class InMemoryFeedRepository(FeedRepository):
             del self._items[key]
         return len(gone)
 
-    async def rank_items(
+    async def rank_items(  # pylint: disable=too-many-arguments
         self, group_id: str, nuts: list[str], volume_per_week: int, weeks: int,
+        *, divisions: list[str] | None = None,
     ) -> list[FeedItem]:
         regions = list(nuts or [EVERYWHERE])
         everywhere = EVERYWHERE in regions
@@ -75,6 +76,8 @@ class InMemoryFeedRepository(FeedRepository):
             if group_id not in self.membership.get(item.query_id, []):
                 return False
             if item.item_time is None or item.item_time < cutoff:
+                return False
+            if divisions and str((item.facets or {}).get("cpv") or "")[:2] not in divisions:
                 return False
             if everywhere:
                 return True

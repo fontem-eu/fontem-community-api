@@ -592,3 +592,62 @@ def test_the_035_downgrade_is_real(migrated_url):
         engine.dispose()
     assert rules == {k: [None] for k in ERASURE_RULES}
     _alembic(migrated_url, "upgrade", "head")
+
+
+_STORED_CONTRACTS_QUERY = """MATCH (a:Authority)-[:AWARDED]->(c:Contract)
+RETURN c.contract_key AS item_id,
+  {
+    kind: 'contract',
+    headline: coalesce(c.title, ''),
+    value_eur: c.current_value
+  } AS facets"""
+
+
+def _db_at_043_with(pg, query: str):
+    url = pg.get_connection_url().replace("postgresql+psycopg2://", "postgresql://")
+    engine = sa.create_engine(url)
+    with engine.begin() as conn:
+        conn.execute(sa.text("CREATE EXTENSION IF NOT EXISTS pgcrypto"))
+    _alembic(url, "upgrade", "043")
+    with engine.begin() as conn:
+        conn.execute(sa.text(
+            "INSERT INTO named_queries (id, slug, name, lang, status, query) VALUES "
+            "('44444444-4444-4444-4444-444444444444', 'public-contracts', "
+            "'Public contracts', 'cypher', 'published', :query)"), {"query": query})
+    return url, engine
+
+
+def _stored(engine) -> str:
+    with engine.begin() as conn:
+        return conn.execute(sa.text(
+            "SELECT query FROM named_queries WHERE slug = 'public-contracts'")).scalar_one()
+
+
+def test_044_adds_the_cpv_facet_and_keeps_the_rest_of_the_text():
+    with PostgresContainer(POSTGRES_IMAGE) as pg:
+        url, engine = _db_at_043_with(pg, _STORED_CONTRACTS_QUERY)
+        _alembic(url, "upgrade", "head")
+        after = _stored(engine)
+        _alembic(url, "downgrade", "043")
+        undone = _stored(engine)
+        _alembic(url, "upgrade", "head")
+        _alembic(url, "upgrade", "head")
+        again = _stored(engine)
+        engine.dispose()
+    assert "kind: 'contract',\n    cpv: c.cpv,\n    headline:" in after
+    assert after.replace("\n    cpv: c.cpv,", "") == _STORED_CONTRACTS_QUERY
+    # The downgrade is real, and the facet goes in once however often it runs.
+    assert undone == _STORED_CONTRACTS_QUERY
+    assert again == after and again.count("cpv:") == 1
+
+
+def test_044_leaves_a_text_it_was_not_written_for_alone():
+    """An admin edit that binds the contract under another name would break
+    on ``c.cpv``: left as it is."""
+    edited = _STORED_CONTRACTS_QUERY.replace("(c:Contract)", "(ct:Contract)")
+    with PostgresContainer(POSTGRES_IMAGE) as pg:
+        url, engine = _db_at_043_with(pg, edited)
+        _alembic(url, "upgrade", "head")
+        stored = _stored(engine)
+        engine.dispose()
+    assert stored == edited

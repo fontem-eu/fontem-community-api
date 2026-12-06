@@ -41,13 +41,16 @@ def briefing(services):
     _run(feed.upsert_items([
         FeedItem(query_id=query.id, item_id="big-pt", item_time=now - timedelta(days=1),
                  nuts=["PT17"], rank_value=11_000_000, title="A big Lisbon contract",
-                 link="https://fontem.eu/contract/1", summary="Câmara & Co"),
+                 link="https://fontem.eu/contract/1", summary="Câmara & Co",
+                 facets={"kind": "contract", "cpv": "45233120"}),
         FeedItem(query_id=query.id, item_id="small-pt", item_time=now - timedelta(days=1),
                  nuts=["PT16"], rank_value=200_000, title="A small Coimbra contract",
-                 link="https://fontem.eu/contract/2"),
+                 link="https://fontem.eu/contract/2",
+                 facets={"kind": "contract", "cpv": "33600000"}),
         FeedItem(query_id=query.id, item_id="big-es", item_time=now - timedelta(days=2),
                  nuts=["ES300"], rank_value=9_000_000, title="A Madrid contract",
-                 link="https://fontem.eu/contract/3"),
+                 link="https://fontem.eu/contract/3",
+                 facets={"kind": "contract", "cpv": "45000000"}),
     ]))
     return group, query
 
@@ -90,6 +93,43 @@ def test_volume_takes_the_highest_ranked(client, briefing):
     one, not an arbitrary one."""
     body = client.get("/briefings/public-investment?nuts=PT&volume=1").json()
     assert [i["item_id"] for i in body["items"]] == ["big-pt"]
+
+
+def test_a_cpv_division_keeps_the_contracts_buying_in_it(client, briefing):
+    """The theme chips: the feed read by what is bought. A division is the
+    code's first two digits; several can be asked at once."""
+    body = client.get("/briefings/public-investment?cpv=45").json()
+    assert {i["item_id"] for i in body["items"]} == {"big-pt", "big-es"}
+    body = client.get("/briefings/public-investment?cpv=45&nuts=PT").json()
+    assert [i["item_id"] for i in body["items"]] == ["big-pt"]
+    body = client.get("/briefings/public-investment?cpv=33&cpv=45").json()
+    assert len(body["items"]) == 3
+
+
+def test_a_division_ranks_its_own_contracts(client, briefing):
+    """Filtered before the week is ranked: one a week of health contracts is
+    the biggest health contract, not nothing because a works contract won."""
+    body = client.get("/briefings/public-investment?cpv=33&nuts=PT&volume=1").json()
+    assert [i["item_id"] for i in body["items"]] == ["small-pt"]
+
+
+def test_a_contract_without_a_cpv_is_outside_every_division(client, services, briefing):
+    _group, query = briefing
+    _run(services["feed_repo"].upsert_items([FeedItem(
+        query_id=query.id, item_id="no-cpv", item_time=datetime.now(timezone.utc),
+        nuts=["PT17"], rank_value=1, title="Scanned before the facet", link="x")]))
+    assert "no-cpv" not in {i["item_id"] for i in client.get(
+        "/briefings/public-investment?cpv=45").json()["items"]}
+    assert "no-cpv" in {i["item_id"] for i in client.get(
+        "/briefings/public-investment").json()["items"]}
+
+
+def test_a_division_is_two_digits(client, briefing):
+    for bad in ("4", "452", "4a", "'; DROP"):
+        resp = client.get(f"/briefings/public-investment?cpv={bad}")
+        assert resp.status_code == 400, bad
+    many = "&".join(f"cpv={d:02d}" for d in range(11))
+    assert client.get(f"/briefings/public-investment?{many}").status_code == 400
 
 
 def test_an_unknown_briefing_is_404(client, briefing):

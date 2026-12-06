@@ -35,18 +35,22 @@ class FeedRepository(ABC):
         """
 
     @abstractmethod
-    async def rank_items(
+    async def rank_items(  # pylint: disable=too-many-arguments
         self,
         group_id: str,
         nuts: list[str],
         volume_per_week: int,
         weeks: int,
+        *,
+        divisions: list[str] | None = None,
     ) -> list[FeedItem]:
         """The top ``volume_per_week`` items of each week, for a briefing, in
         the given regions, over the last ``weeks`` weeks.
 
         Per-week rather than a flat limit so a single busy week cannot crowd
-        out every other, and a quiet week simply returns fewer.
+        out every other, and a quiet week simply returns fewer. With
+        ``divisions`` (two-digit CPV divisions), only items whose ``cpv``
+        facet is in one of them, before the weeks are ranked.
         """
 
     # ── runs ─────────────────────────────────────────────────
