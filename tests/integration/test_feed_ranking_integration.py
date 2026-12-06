@@ -164,6 +164,25 @@ def test_the_top_ranked_item_of_the_week_is_the_one_kept(repo):
     assert [i.item_id for i in got if i.item_id in ("modest", "huge")] == ["huge"]
 
 
+def test_a_cpv_division_is_filtered_before_the_week_is_ranked(repo):
+    """The theme chips' filter, in SQL: the facet's first two digits, and
+    the week's top items are the division's own."""
+    run, repository, _ = repo
+    works = _item("cy-works", 2, ["CY000"], 9_000_000)
+    works.facets = {"kind": "contract", "cpv": "45233120"}
+    health = _item("cy-health", 2, ["CY000"], 50_000)
+    health.facets = {"kind": "contract", "cpv": "33600000"}
+    bare = _item("cy-bare", 2, ["CY000"], 1)
+    run(repository.upsert_items([works, health, bare]))
+    got = run(repository.rank_items(GROUP_ID, ["CY"], 1, 4, divisions=["33"]))
+    assert [i.item_id for i in got] == ["cy-health"]
+    got = run(repository.rank_items(GROUP_ID, ["CY"], 50, 4, divisions=["33", "45"]))
+    assert {i.item_id for i in got} == {"cy-works", "cy-health"}
+    # No division asked: everything, the item without a facet included.
+    got = run(repository.rank_items(GROUP_ID, ["CY"], 50, 4))
+    assert {i.item_id for i in got} == {"cy-works", "cy-health", "cy-bare"}
+
+
 def test_items_of_an_unpublished_query_are_never_served(repo):
     """A query pulled back to draft stops appearing, without deleting rows."""
     run, repository, _ = repo

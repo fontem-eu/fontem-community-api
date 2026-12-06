@@ -48,6 +48,7 @@ FROM (
         WHERE region LIKE ANY(:prefixes)
       )
     )
+    AND (:any_division OR left(fi.facets->>'cpv', 2) = ANY(:divisions))
 ) ranked
 WHERE rn <= :per_week
 ORDER BY item_time DESC, rank_value DESC NULLS LAST
@@ -162,8 +163,9 @@ class PgFeedRepository(FeedRepository):
         await self._session.commit()
         return int(result.rowcount or 0)
 
-    async def rank_items(
+    async def rank_items(  # pylint: disable=too-many-arguments
         self, group_id: str, nuts: list[str], volume_per_week: int, weeks: int,
+        *, divisions: list[str] | None = None,
     ) -> list[FeedItem]:
         regions = list(nuts or [EVERYWHERE])
         everywhere = EVERYWHERE in regions
@@ -176,6 +178,10 @@ class PgFeedRepository(FeedRepository):
             # ANY(ARRAY[]) is false, and the everywhere flag short-circuits first.
             "prefixes": [f"{r}%" for r in regions] or ["%"],
             "per_week": max(1, volume_per_week),
+            # A CPV division is the code's first two digits. Never an empty
+            # list, for the same reason as the prefixes.
+            "any_division": not divisions,
+            "divisions": list(divisions or []) or [""],
         })).all()
         return [self._item_to_domain(r) for r in rows]
 
