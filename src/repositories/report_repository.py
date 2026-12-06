@@ -41,6 +41,10 @@ class ReportRepository(ABC):  # pylint: disable=too-many-public-methods
     async def update(self, report: Report) -> Report: ...
 
     @abstractmethod
+    async def set_cover(self, report_id: str, cover_image: str | None) -> None:
+        """The story's cover reference, or None; updated_at stays."""
+
+    @abstractmethod
     async def delete(self, report_id: str) -> None: ...
 
     @abstractmethod

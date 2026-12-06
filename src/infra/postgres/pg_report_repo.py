@@ -65,6 +65,7 @@ class PgReportRepository(ReportRepository):  # pylint: disable=too-many-public-m
             created_by=row.created_by,
             created_at=row.created_at,
             updated_at=row.updated_at,
+            cover_image=row.cover_image,
         )
 
     @staticmethod
@@ -135,6 +136,15 @@ class PgReportRepository(ReportRepository):  # pylint: disable=too-many-public-m
         row.updated_at = datetime.now(timezone.utc)
         await self._session.commit()
         return self._report_to_domain(row)
+
+    async def set_cover(self, report_id: str, cover_image: str | None) -> None:
+        # Not update(): a new cover is not a new version of the story, and
+        # updated_at orders the public list.
+        await self._session.execute(
+            update(ReportModel).where(ReportModel.id == report_id)
+            .values(cover_image=cover_image)
+        )
+        await self._session.commit()
 
     async def delete(self, report_id: str) -> None:
         await self._session.execute(

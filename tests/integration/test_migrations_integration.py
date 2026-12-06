@@ -651,3 +651,19 @@ def test_044_leaves_a_text_it_was_not_written_for_alone():
         stored = _stored(engine)
         engine.dispose()
     assert stored == edited
+
+
+def test_045_gives_a_story_its_cover(inspector):
+    cols = {c["name"]: c for c in inspector.get_columns("reports")}
+    assert cols["cover_image"]["nullable"] is True
+
+
+def test_the_045_downgrade_is_real(migrated_url):
+    _alembic(migrated_url, "downgrade", "044")
+    engine = sa.create_engine(migrated_url)
+    try:
+        cols = {c["name"] for c in sa.inspect(engine).get_columns("reports")}
+    finally:
+        engine.dispose()
+    assert "cover_image" not in cols
+    _alembic(migrated_url, "upgrade", "head")

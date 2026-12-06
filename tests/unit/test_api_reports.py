@@ -793,3 +793,81 @@ class TestHistoryCarriesItsReviews:
         rows = client.get(f"/reports/{rid}/revisions", headers=h).json()
         proposed = next(r for r in rows if r["id"] == drafted["revision"])
         assert [rv["state"] for rv in proposed["reviews"]] == ["open"]
+
+
+class TestCover:
+    """A story's cover: an image of one of its charts, chosen by an editor,
+    shown on its cards. Stored and signed like the story's own images."""
+
+    @pytest.fixture()
+    def stored(self, monkeypatch):
+        """The upload storage, faked: what was stored, under which story."""
+        import src.api.routers.reports as reports_module  # pylint: disable=import-outside-toplevel
+
+        class _Storage:
+            def __init__(self):
+                self.uploads = []
+
+            def upload(self, prefix, data, content_type):
+                self.uploads.append((prefix, content_type, len(data)))
+                return f"{prefix}/{len(self.uploads):032x}.png"
+
+            @staticmethod
+            def get_url(key):
+                return f"/uploads/{key}"
+
+        fake = _Storage()
+        monkeypatch.setattr(reports_module, "_storage", fake)
+        monkeypatch.setattr(reports_module, "_clamd_client", None)
+        return fake
+
+    @staticmethod
+    def _png():
+        from io import BytesIO  # pylint: disable=import-outside-toplevel
+        from PIL import Image  # pylint: disable=import-outside-toplevel
+        out = BytesIO()
+        Image.new("RGB", (64, 32), color=(29, 78, 158)).save(out, format="PNG")
+        return out.getvalue()
+
+    def _public_story(self, client, services, owner="owner-1"):
+        asyncio.get_event_loop().run_until_complete(seed_user(services["user_repo"], owner))
+        h = make_headers(owner)
+        rid = client.post("/reports", json={"title": "Follow the money"}, headers=h).json()["id"]
+        client.put(f"/reports/{rid}", json={"visibility": "public_open"}, headers=h)
+        return rid, h
+
+    def test_the_cover_is_the_storys_own_image_signed_on_its_card(self, client, services, stored):
+        rid, h = self._public_story(client, services)
+        before = client.get(f"/reports/{rid}").json()["updated_at"]
+        resp = client.post(f"/reports/{rid}/cover", headers=h,
+                           files={"file": ("chart.png", self._png(), "image/png")})
+        assert resp.status_code == 200, resp.text
+        # Stored under this story, and nowhere else.
+        assert [p for p, _, _ in stored.uploads] == [rid]
+        card = next(r for r in client.get("/reports?scope=public").json() if r["id"] == rid)
+        key = f"{rid}/{1:032x}.png"
+        assert card["cover_image"] == f"https://test-presigned/{key}?sig=stub"
+        # A new cover is not a new version: the story keeps its place.
+        assert client.get(f"/reports/{rid}").json()["updated_at"] == before
+
+    def test_only_an_editor_chooses_the_cover(self, client, services, stored):
+        rid, _ = self._public_story(client, services)
+        asyncio.get_event_loop().run_until_complete(seed_user(services["user_repo"], "reader-1"))
+        resp = client.post(f"/reports/{rid}/cover", headers=make_headers("reader-1"),
+                           files={"file": ("chart.png", self._png(), "image/png")})
+        assert resp.status_code in (403, 404)
+        assert not stored.uploads
+        assert client.post(f"/reports/{rid}/cover",
+                           files={"file": ("c.png", self._png(), "image/png")}).status_code == 401
+
+    def test_a_cover_is_an_image_and_can_be_taken_away(self, client, services, stored):
+        rid, h = self._public_story(client, services)
+        resp = client.post(f"/reports/{rid}/cover", headers=h,
+                           files={"file": ("x.png", b"<html>not an image</html>", "image/png")})
+        assert resp.status_code == 400
+        assert not stored.uploads
+        client.post(f"/reports/{rid}/cover", headers=h,
+                    files={"file": ("chart.png", self._png(), "image/png")})
+        assert client.delete(f"/reports/{rid}/cover", headers=h).status_code == 204
+        card = next(r for r in client.get("/reports?scope=public").json() if r["id"] == rid)
+        assert card["cover_image"] is None

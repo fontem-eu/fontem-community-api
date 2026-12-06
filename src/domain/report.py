@@ -24,6 +24,9 @@ class Report:  # pylint: disable=too-many-instance-attributes
     created_by: str = ""
     created_at: datetime | None = None
     updated_at: datetime | None = None
+    #: The ``/uploads/<report_id>/<file>`` image of one of the story's
+    #: charts that its cards show; None for none.
+    cover_image: str | None = None
 
 
 # ── domain dataclass: each attribute is a column on the report_translations table.
