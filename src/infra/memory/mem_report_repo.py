@@ -57,6 +57,10 @@ class InMemoryReportRepository(ReportRepository):  # pylint: disable=too-many-pu
         self._reports[report.id] = deepcopy(report)
         return deepcopy(report)
 
+    async def set_cover(self, report_id: str, cover_image: str | None) -> None:
+        if report_id in self._reports:
+            self._reports[report_id].cover_image = cover_image
+
     async def delete(self, report_id: str) -> None:
         self._reports.pop(report_id, None)
         self._tags.pop(report_id, None)

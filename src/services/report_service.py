@@ -1123,6 +1123,13 @@ class ReportService:  # pylint: disable=too-many-public-methods,too-many-instanc
         await self._reports.delete_translation(report_id, self._validate_lang(lang))
         await self._announce(user_id, report, "updated", part="translation")
 
+    async def set_cover(self, user_id: str, report_id: str, cover_image: str | None) -> None:
+        """Point the story's cards at an image of one of its charts (an
+        ``/uploads/`` reference the router has just stored for THIS story),
+        or at none. Whoever may add images to the story may choose it."""
+        await self._load_for(user_id, report_id, Action.STORIES_UPLOAD)
+        await self._reports.set_cover(report_id, cover_image)
+
     async def require_upload(self, user_id: str, report_id: str) -> None:
         """Authorisation gate for image/SVG upload.
 

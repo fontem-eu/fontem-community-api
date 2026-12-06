@@ -139,6 +139,8 @@ class ReportModel(Base):
     )
     language: Mapped[str] = mapped_column(Text, nullable=False, default="en")
     content_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    # The story's cover (migration 045): an /uploads/ reference, or none.
+    cover_image: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_by: Mapped[str] = mapped_column(
         UUID(as_uuid=False), ForeignKey("users.id"), nullable=False
     )

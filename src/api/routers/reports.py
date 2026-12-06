@@ -165,6 +165,7 @@ async def list_reports(
     tag: Annotated[str | None, Query(max_length=40)] = None,
     lang: Annotated[str | None, Query(pattern="^[a-z]{2}$")] = None,
     svc: FromDishka[ReportService],
+    storage: FromDishka[MinioStorage],
     user: Annotated[User | None, Depends(get_optional_user)],
 ) -> list[dict]:
     # scope=public is browseable anonymously — the feed is the platform's
@@ -185,7 +186,9 @@ async def list_reports(
             d["tags"] = await svc.get_tags(r.id)
             _apply_translation(d, overlay.get(r.id), lang)
             out.append(d)
-        return out
+        # A card's cover, signed like the story's own images: the list is
+        # what the cards are drawn from.
+        return presign_uploads(out, storage.presigned_get_url)
     # scope=mine requires auth — re-raise the 401 the optional dep swallowed.
     if user is None:
         raise CodedHTTPException(401, "Authentication required", code="sign_in_required")
@@ -196,7 +199,7 @@ async def list_reports(
         d = asdict(r)
         _apply_translation(d, overlay.get(r.id), lang)
         out.append(d)
-    return out
+    return presign_uploads(out, storage.presigned_get_url)
 
 
 # Declared before /{report_id} so the literal "search" segment routes here
@@ -790,6 +793,42 @@ async def upload_image(
     storage = _get_storage()
     key = storage.upload(report_id, cleaned.data, cleaned.content_type)
     return {"url": storage.get_url(key), "key": key}
+
+
+@router.post(
+    "/{report_id}/cover",
+    responses={400: {"description": "Not an image the upload pipeline accepts."}},
+)
+@inject
+async def set_cover(
+    report_id: UuidPath,
+    *,
+    file: Annotated[UploadFile, File(...)],
+    svc: FromDishka[ReportService],
+    user: Annotated[User, Depends(get_current_user)],
+) -> dict:
+    """The story's cover: an image of one of its charts, which its cards
+    show. Stored like any story image (same pipeline, same bucket, signed
+    on read) and kept as the story's own reference, so a cover can only
+    ever be this story's image."""
+    await svc.require_upload(user.id, report_id)
+    cleaned = scan_and_sanitise(await file.read(), clamd_client=_get_clamd())
+    storage = _get_storage()
+    key = storage.upload(report_id, cleaned.data, cleaned.content_type)
+    await svc.set_cover(user.id, report_id, f"/uploads/{key}")
+    return {"cover_image": storage.get_url(key)}
+
+
+@router.delete("/{report_id}/cover", status_code=204)
+@inject
+async def clear_cover(
+    report_id: UuidPath,
+    *,
+    svc: FromDishka[ReportService],
+    user: Annotated[User, Depends(get_current_user)],
+) -> None:
+    """No cover: the story's cards show none."""
+    await svc.set_cover(user.id, report_id, None)
 
 
 @router.get("/{report_id}/effective-access")
