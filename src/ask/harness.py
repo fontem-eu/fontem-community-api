@@ -251,6 +251,11 @@ contributors.
 their own and to minority shareholders, tax paid, the parent a report names, the \
 subsidiaries note) is in `esef.latest_fact`, by LEI: read the `store-filings` \
 article with `get_doc`, then query it with lang=sql. Credit filings.xbrl.org.
+- Who holds 5% or more of a French listed company (AMF threshold-crossing \
+notices since 2006: each crossing, concerts holder by holder, who controls whom) \
+is in the `amf.*` tables, by ISIN: read the `store-holdings` article with \
+`get_doc`, then query them with lang=sql. A notice is the declarant's word at a \
+crossing, not a register. Credit "©Autorité des marchés financiers".
 @DERIVING@
 - Look at the data before answering. Every figure about the world must come \
 from a tool result in this turn; use `calculate` for anything you derive. No \
