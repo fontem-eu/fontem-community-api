@@ -214,6 +214,13 @@ own shareholders and minority ones, tax paid, the parent a report names, the
 list of subsidiaries. Read the `store-filings` article with get_doc, then query
 `esef.latest_fact` (each figure once) with SQL ({how}). The graph's
 FinancialYear has only a summary. Credit filings.xbrl.org.
+Who holds 5% or more of a French listed company, since 2006, is in the AMF's
+threshold-crossing notices: every crossing, concerts holder by holder, who
+controls whom (the footnotes), declarations of intent. Read the
+`store-holdings` article with get_doc, then query the `amf.*` tables with SQL
+({how}); each holder's latest stake is also an OWNS edge in the graph
+(source_dataset amf-bdif). A notice is the declarant's word at the date of a
+crossing, not a register. Credit "©Autorité des marchés financiers".
 """
 
 
