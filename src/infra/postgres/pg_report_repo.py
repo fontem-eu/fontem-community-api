@@ -9,7 +9,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from uuid import uuid4
 
-from sqlalchemy import and_, case, delete, func, or_, select, tuple_, update
+from sqlalchemy import delete, func, or_, select, tuple_, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -37,7 +37,8 @@ from src.infra.postgres.models import (
     SectionVersionModel,
     StoryTagModel,
 )
-from src.repositories.report_repository import ReportRepository, search_words
+from src.repositories.report_repository import SEARCHED_STORIES, ReportRepository
+from src.search.stories import StoryTexts
 
 
 class PgReportRepository(ReportRepository):  # pylint: disable=too-many-public-methods
@@ -206,49 +207,42 @@ class PgReportRepository(ReportRepository):  # pylint: disable=too-many-public-m
         result = await self._session.execute(stmt)
         return [self._report_to_domain(r) for r in result.scalars().all()]
 
-    # pylint: disable-next=too-many-arguments,too-many-positional-arguments
-    async def search_public(
-        self, query: str, limit: int, offset: int,
-        authenticated: bool = False,
+    async def list_searchable(
+        self, authenticated: bool = False,
         date_from: datetime | None = None,
         date_to: datetime | None = None,
-    ) -> list[Report]:
+    ) -> list[StoryTexts]:
         # Same visibility gate as list_public: anon → public_open only,
         # signed-in → also public_auth. Never surfaces private stories.
         allowed = ["public_open"]
         if authenticated:
             allowed.append("public_auth")
-        # Every word, in the title or the abstract, in any order. LIKE
-        # wildcards in the words are escaped so a literal % or _ can't
-        # widen the match into "everything".
-        words = search_words(query)
-        if not words:
-            return []
-        likes = [
-            "%" + w.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
-            for w in words
-        ]
-        in_title = and_(*(ReportModel.title.ilike(like, escape="\\") for like in likes))
-        stmt = (
-            select(ReportModel)
-            .where(ReportModel.visibility.in_(allowed))
-            .where(*(or_(
-                ReportModel.title.ilike(like, escape="\\"),
-                ReportModel.abstract.ilike(like, escape="\\"),
-            ) for like in likes))
-        )
+        stmt = select(ReportModel).where(ReportModel.visibility.in_(allowed))
         if date_from is not None:
             stmt = stmt.where(ReportModel.created_at >= date_from)
         if date_to is not None:
             stmt = stmt.where(ReportModel.created_at <= date_to)
-        # Stories with every word in the title first, then the newest.
-        stmt = (
-            stmt.order_by(case((in_title, 0), else_=1), ReportModel.updated_at.desc())
-            .limit(limit)
-            .offset(offset)
-        )
+        stmt = stmt.order_by(ReportModel.updated_at.desc()).limit(SEARCHED_STORIES)
         result = await self._session.execute(stmt)
-        return [self._report_to_domain(r) for r in result.scalars().all()]
+        reports = [self._report_to_domain(r) for r in result.scalars().all()]
+        if not reports:
+            return []
+        ids = [r.id for r in reports]
+        tags: dict[str, list[str]] = {}
+        for report_id, tag in (await self._session.execute(
+                select(StoryTagModel.report_id, StoryTagModel.tag)
+                .where(StoryTagModel.report_id.in_(ids))
+                .order_by(StoryTagModel.tag))).all():
+            tags.setdefault(report_id, []).append(tag)
+        # Titles and summaries only: a translation's body is the whole story.
+        translations: dict[str, list[tuple[str, str | None]]] = {}
+        for report_id, title, abstract in (await self._session.execute(
+                select(ReportTranslationModel.report_id, ReportTranslationModel.title,
+                       ReportTranslationModel.abstract)
+                .where(ReportTranslationModel.report_id.in_(ids)))).all():
+            translations.setdefault(report_id, []).append((title, abstract))
+        return [StoryTexts(report=r, tags=tags.get(r.id, []),
+                           translations=translations.get(r.id, [])) for r in reports]
 
     # ── Tags ──────────────────────────────────────────────────
 

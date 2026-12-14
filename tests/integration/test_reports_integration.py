@@ -171,5 +171,24 @@ class TestStorySearch:
         story(f"Water in Porto {mark}")
         body = client.get(f"/data-stories/search?q=lisbon%20water%20{mark}").json()
         assert [d["id"] for d in body] == [in_title, in_abstract]
-        # A literal % in one of the words matches nothing, not everything.
-        assert client.get(f"/data-stories/search?q={mark}%20%25").json() == []
+        # A % is no word: it neither matches everything nor rules anything out.
+        body = client.get(f"/data-stories/search?q=lisbon%20water%20{mark}%20%25").json()
+        assert [d["id"] for d in body] == [in_title, in_abstract]
+
+    def test_a_translation_and_a_tag_find_the_story(self, client, user_id):
+        h = make_headers(user_id)
+        mark = uuid4().hex[:10]
+        rid = client.post("/reports", json={"title": f"Where rape is reported {mark}"},
+                          headers=h).json()["id"]
+        assert client.put(f"/reports/{rid}", json={"visibility": "public_open"},
+                          headers=h).status_code == 200
+        assert client.put(f"/reports/{rid}/translations/pt", headers=h, json={
+            "title": f"Onde as violações são registadas {mark}",
+            "tiptap": {"type": "doc", "content": []}}).status_code == 200
+        assert client.put(f"/data-stories/{rid}/tags", json={"tags": ["crime"]},
+                          headers=h).status_code == 200
+        for query in (f"violacao {mark}", f"crime {mark}"):
+            body = client.get("/data-stories/search", params={"q": query, "lang": "pt"}).json()
+            assert [d["id"] for d in body] == [rid], query
+            assert body[0]["title"].startswith("Onde as violações")
+            assert body[0]["tags"] == ["crime"] and body[0]["score"] > 0

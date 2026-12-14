@@ -2,7 +2,7 @@
 import asyncio
 from datetime import datetime, timezone
 
-from src.domain.report import Report
+from src.domain.report import Report, ReportTranslation
 from tests.conftest import _stable_uuid, make_headers, seed_user
 
 
@@ -141,3 +141,43 @@ class TestDataStorySearch:
         for good in ("2022-01-01", "0001-01-01", "2024-02-29"):
             r = client.get(f"/data-stories/search?q=apple&date_from={good}")
             assert r.status_code == 200, f"date_from={good} -> {r.status_code}"
+
+
+class TestStoriesInEveryLanguage:
+    """A story is found in each language it is written in, and scored on the
+    scale the graph API scores on."""
+
+    @staticmethod
+    def _crime(services):
+        _seed(services)
+        rr = services["report_repo"]
+        _run(rr.create(Report(
+            id="r-crime", title="Where rape is reported", abstract="Police records by region",
+            visibility="public_open", created_by=_stable_uuid("u1"), language="en",
+            created_at=_dt(2024, 1, 1))))
+        _run(rr.upsert_translation(ReportTranslation(
+            report_id="r-crime", lang="pt", title="Onde as violações são registadas",
+            abstract="Registos policiais por região")))
+        _run(rr.set_story_tags("r-crime", ["violent-crime"]))
+
+    def test_a_translated_title_finds_the_story(self, client, services):
+        self._crime(services)
+        for query in ("violações", "violacao", "Violação"):
+            body = client.get("/data-stories/search", params={"q": query, "lang": "pt"}).json()
+            assert [d["id"] for d in body] == ["r-crime"]
+            assert body[0]["title"] == "Onde as violações são registadas"
+
+    def test_words_are_not_mixed_between_languages(self, client, services):
+        self._crime(services)
+        assert client.get("/data-stories/search?q=violações reported").json() == []
+
+    def test_a_tag_finds_the_story(self, client, services):
+        self._crime(services)
+        body = client.get("/data-stories/search?q=violent crime").json()
+        assert [(d["id"], d["tags"]) for d in body] == [("r-crime", ["violent-crime"])]
+
+    def test_a_title_outscores_a_summary(self, client, services):
+        self._crime(services)
+        title = client.get("/data-stories/search?q=rape").json()[0]["score"]
+        summary = client.get("/data-stories/search?q=police").json()[0]["score"]
+        assert title > summary > 0
