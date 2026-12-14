@@ -58,6 +58,7 @@ from src.services.refresh_token_service import (
     RefreshTokenService,
 )
 from src.services.upload_urls import presign_uploads
+from src.services.briefing_service import BriefingService
 from src.services.email_verification_service import EmailVerificationService
 from src.services.password_reset_service import PasswordResetService
 from src.services import passwords
@@ -376,7 +377,7 @@ async def _verify_google_token(credential: str) -> dict:
 )
 @limiter.limit(scaled("10/minute"))
 @inject
-# pylint: disable-next=too-many-arguments,too-many-positional-arguments
+# pylint: disable-next=too-many-arguments,too-many-positional-arguments,too-many-locals
 async def google_login(
     request: Request,
     response: Response,
@@ -385,6 +386,7 @@ async def google_login(
     user_repo: FromDishka[UserRepository],
     refresh_service: FromDishka[RefreshTokenService],
     storage: FromDishka[MinioStorage],
+    briefings: FromDishka[BriefingService],
 ) -> TokenResponse:
     """Exchange a Google ID token for a Dargle session JWT + refresh cookie."""
     payload = await _verify_google_token(body.credential)
@@ -408,6 +410,7 @@ async def google_login(
     else:
         user = User(id=user_id, email=email, name=name, avatar_url=picture)
         user = await user_repo.upsert(user)
+        await briefings.give_defaults(user.id)
 
     sanction = await user_repo.get_active_sanction(user.id)
     if sanction is not None and sanction.type == "ban":
@@ -485,6 +488,7 @@ async def register(
     refresh_service: FromDishka[RefreshTokenService],
     storage: FromDishka[MinioStorage],
     verify_service: FromDishka[EmailVerificationService],
+    briefings: FromDishka[BriefingService],
 ) -> TokenResponse:
     """Register a new local account.
 
@@ -513,6 +517,7 @@ async def register(
         password_hash=_hash_password(body.password),
     )
     user = await user_repo.upsert(user)
+    await briefings.give_defaults(user.id)
     # Fire the verification mail. issue() swallows mail-provider errors
     # so a flaky Brevo never 500s a registration — the token is
     # persisted and the user can hit "resend".

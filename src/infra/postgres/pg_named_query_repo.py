@@ -60,7 +60,7 @@ class PgNamedQueryRepository(NamedQueryRepository):
             status=row.status, waivers=dict(row.waivers or {}),
             contract_ok=row.contract_ok,
             contract_report=_report_to_domain(row.contract_report),
-            validated_at=row.validated_at, created_by=row.created_by,
+            validated_at=row.validated_at, lag_days=row.lag_days, created_by=row.created_by,
             created_at=row.created_at, updated_at=row.updated_at,
         )
 
@@ -69,7 +69,7 @@ class PgNamedQueryRepository(NamedQueryRepository):
         return QueryGroup(
             id=row.id, slug=row.slug, name=row.name, description=row.description,
             sort_order=row.sort_order, visibility=row.visibility,
-            created_at=row.created_at, updated_at=row.updated_at,
+            default_volume=row.default_volume, created_at=row.created_at, updated_at=row.updated_at,
             queries=queries or [],
         )
 
@@ -82,8 +82,8 @@ class PgNamedQueryRepository(NamedQueryRepository):
             params=[asdict(p) for p in query.params], status=query.status,
             waivers=dict(query.waivers or {}), contract_ok=query.contract_ok,
             contract_report=_report_to_json(query.contract_report),
-            validated_at=query.validated_at, created_by=query.created_by,
-            created_at=now, updated_at=now,
+            validated_at=query.validated_at, lag_days=query.lag_days,
+            created_by=query.created_by, created_at=now, updated_at=now,
         )
         self._session.add(model)
         await self._session.commit()
@@ -136,7 +136,8 @@ class PgNamedQueryRepository(NamedQueryRepository):
         model = QueryGroupModel(
             id=group.id or str(uuid4()), slug=group.slug, name=group.name,
             description=group.description, sort_order=group.sort_order,
-            visibility=group.visibility, created_at=now, updated_at=now,
+            visibility=group.visibility, default_volume=group.default_volume,
+            created_at=now, updated_at=now,
         )
         self._session.add(model)
         await self._session.commit()

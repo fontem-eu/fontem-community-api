@@ -60,6 +60,9 @@ def _briefing_json(group) -> dict:
         "slug": group.slug,
         "name": group.name,
         "description": group.description,
+        # Items a week for everyone who has not chosen: what a visitor's
+        # front page shows of it. None for a briefing one subscribes to.
+        "default_volume": group.default_volume,
         "queries": [{"slug": q.slug, "name": q.name, "description": q.description}
                     for q in group.queries],
     }
@@ -161,6 +164,7 @@ def _watch_json(watch, slug: str | None = None) -> dict:
         "group_id": watch.group_id,
         "nuts": watch.nuts,
         "volume_per_week": watch.volume_per_week,
+        "origin": watch.origin,
         "feed_url": f"{SITE_URL}/capi/feeds/{watch.token}.atom",
         "created_at": watch.created_at.isoformat() if watch.created_at else None,
         "last_polled_at": watch.last_polled_at.isoformat() if watch.last_polled_at else None,

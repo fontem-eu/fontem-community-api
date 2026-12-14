@@ -116,6 +116,9 @@ class NamedQuery:  # pylint: disable=too-many-instance-attributes
     contract_ok: bool = False
     contract_report: ContractReport | None = None
     validated_at: datetime | None = None
+    # How many days back the runner re-reads this query; None for its own
+    # week. For a source that publishes later than that.
+    lag_days: int | None = None
     created_by: str | None = None
     created_at: datetime | None = None
     updated_at: datetime | None = None
@@ -131,6 +134,10 @@ class QueryGroup:  # pylint: disable=too-many-instance-attributes
     # 'public' shows in the catalogue picker; 'admin' keeps a group as a
     # staging shelf while its queries are still being reviewed.
     visibility: str = "public"
+    # A briefing everyone starts with, at this many items a week: new
+    # accounts are given a watch on it and visitors see it on the front page.
+    # None, the rule, is a briefing one chooses.
+    default_volume: int | None = None
     created_at: datetime | None = None
     updated_at: datetime | None = None
     # Populated on read; ordered by the membership row's sort_order, so the
