@@ -55,6 +55,7 @@ _ENDINGS = tuple(sorted({
     # Slavic, Baltic
     "ami", "ach", "ech", "ich", "ych", "ow", "om", "em", "ie", "y", "u", "ov", "ove",
     "iem", "ams", "ai", "us", "ui", "iu",
+    "ej", "ego", "emu", "ym", "ymi", "im", "imi", "eho", "ega", "og", "oga",
     # Finnish, Estonian, Hungarian
     "ssa", "lla", "sta", "jen", "ien", "id", "ok", "ek", "ak", "k",
     # Greek
@@ -92,10 +93,36 @@ def stem(word: str) -> str:
     return word
 
 
+#: Words that join others in the site's languages, folded. They say nothing
+#: about a name ("Câmara Municipal de Lisboa" is its "Lisbon City Council"),
+#: and millions of texts have them. A name that is nothing else keeps them.
+_JOINING = frozenset((
+    # The English ones the graph's folding analyzer drops by itself.
+    "a an and are as at be but by for if in into is it no not of on or such that the their then"
+    " there these they this to was will with"
+    " de do da dos das del la el los las y e o os um uma para por com em ao aos"    # pt es
+    " le les des du et un une pour au aux sur dans par l d"                         # fr
+    " di il lo gli della delle dei degli dell per con nel alla"                     # it
+    " der die den dem und fur von zu im am zur zum ein eine"                        # de
+    " van het een voor met te aan"                                                  # nl
+    " og och af av til till for pa i en et ett den det"                             # da sv
+    " w z na i dla do ze od v ve za s k pro a u po"                                 # pl cs sk hr sl
+    " si din cu pe ale al"                                                          # ro
+    " es az egy ja ir un par"                                                       # hu fi lt lv
+    " και του τησ των το τα στο στη στην για με η ο οι"                             # el
+    " и на за от в с по").split())                                                  # bg
+
+
+def _telling(tokens: list[str]) -> list[str]:
+    """``tokens`` without the joining words, unless that is all there is."""
+    return [t for t in tokens if t not in _JOINING] or tokens
+
+
 # ── The stores' query languages ────────────────────────────────────────
 
 _GREEK_VOWELS = {"α": "ά", "ε": "έ", "η": "ή", "ι": "ί", "ο": "ό", "υ": "ύ", "ω": "ώ"}
 _GREEK = re.compile(r"[Ͱ-Ͽ]")
+_CYRILLIC = re.compile(r"[\u0400-\u04ff]")
 
 #: The English words the graph's folding analyzer drops from names and
 #: queries alike. Asking for one asks for nothing.
@@ -129,7 +156,7 @@ def _index_words(query: str) -> list[str]:
     for raw in _WORD.findall((query or "").lower()):
         plain = fold(raw)
         out.append(plain if plain.isascii() or _GREEK.search(plain) else raw)
-    return out[:MAX_WORDS]
+    return _telling(out)[:MAX_WORDS]
 
 
 @dataclass(frozen=True)
@@ -177,12 +204,12 @@ def lucene_terms(query: str, *, typing: bool = False) -> list[Term]:
 SAME_WORD, SAME_STEM, SAME_START = 1.0, 0.85, 0.5
 
 
-def _word_match(asked: str, asked_stem: str, found: str) -> float:
+def _word_match(asked: str, asked_stem: str, found: str, inflects: bool = True) -> float:
     if found == asked:
         return SAME_WORD
     if len(asked_stem) < _MIN_PREFIX or not found.startswith(asked_stem):
         return 0.0
-    return SAME_STEM if _forms_of_one_word(asked, found) else SAME_START
+    return SAME_STEM if inflects and _forms_of_one_word(asked, found) else SAME_START
 
 
 def _forms_of_one_word(one: str, other: str) -> bool:
@@ -200,15 +227,16 @@ def _forms_of_one_word(one: str, other: str) -> bool:
 @functools.lru_cache(maxsize=512)
 def _asked(query: str) -> tuple[tuple[str, str], ...]:
     """The query's words, each with its stem."""
-    return tuple((word, stem(word)) for word in words(query)[:MAX_WORDS])
+    return tuple((word, stem(word)) for word in _telling(words(query))[:MAX_WORDS])
 
 
-def quality(query: str, text: str) -> float:
+def quality(query: str, text: str, inflects: bool = True) -> float:
     """How well ``text`` answers ``query``: 0 (not at all) to 1 (it is it).
 
     The share of the query's words the text has, squared, so half the words
     are worth a quarter; then how much of the text they make up, and whether
-    they stand together in the order asked.
+    they stand together in the order asked. ``inflects``: False for people's
+    names, where "Abramovs" is no form of "Abramovich".
     """
     asked = _asked(query)
     folded = fold(text)
@@ -216,26 +244,29 @@ def quality(query: str, text: str) -> float:
     # stems anywhere settles those without taking the text apart.
     if not any(begin in folded for _, begin in asked):
         return 0.0
-    found = _WORD.findall(folded)
-    got, places = 0.0, []
-    for word, begin in asked:
-        best, where = 0.0, -1
-        for i, other in enumerate(found):
-            value = _word_match(word, begin, other)
-            if value > best:
-                best, where = value, i
-                if value == SAME_WORD:
-                    break
-        got += best
-        places.append(where if best else None)
+    found = _telling(_WORD.findall(folded))
+    matches = [_best_match(word, begin, found, inflects) for word, begin in asked]
+    got = sum(value for value, _ in matches)
     if not got:
         return 0.0
-    coverage = (got / len(asked)) ** 2
-    matched = len({p for p in places if p is not None})
-    density = matched / len(found)
-    together = (None not in places
+    places = [where for value, where in matches if value]
+    together = (len(places) == len(asked)
                 and all(b - a == 1 for a, b in zip(places, places[1:])))
+    density = len(set(places)) / len(found)
+    coverage = (got / len(asked)) ** 2
     return round(coverage * (0.55 + 0.25 * density + (0.2 if together else 0.0)), 4)
+
+
+def _best_match(word: str, begin: str, found: list[str], inflects: bool) -> tuple[float, int]:
+    """What ``word`` is worth in ``found``, and where its best match stands."""
+    best, where = 0.0, -1
+    for i, other in enumerate(found):
+        value = _word_match(word, begin, other, inflects)
+        if value > best:
+            best, where = value, i
+            if value == SAME_WORD:
+                break
+    return best, where
 
 
 def has_every_word(query: str, text: str) -> bool:
@@ -250,6 +281,7 @@ class Text:
     """One text an entity can be found by, and what a match on it is worth."""
     value: str
     weight: float = 1.0
+    inflects: bool = True
 
 
 def best_text(query: str, texts: Iterable[Text]) -> tuple[float, str | None]:
@@ -259,7 +291,7 @@ def best_text(query: str, texts: Iterable[Text]) -> tuple[float, str | None]:
         # Nothing this text can score beats what another already did.
         if not text.value or text.weight <= top:
             continue
-        value = quality(query, text.value) * text.weight
+        value = quality(query, text.value, text.inflects) * text.weight
         if value > top:
             top, which = value, text.value
     return round(top, 4), which
