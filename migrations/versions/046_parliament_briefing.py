@@ -85,16 +85,25 @@ RETURN
 ORDER BY item_time DESC, rank_value DESC"""
 
 
+def _add_missing(table: str, column: sa.Column, check: tuple[str, str] | None = None) -> None:
+    """Add ``column`` to ``table``, with its check, where it is not there yet:
+    a database stamped back and upgraded again already has it."""
+    if column.name in {c["name"] for c in sa.inspect(op.get_bind()).get_columns(table)}:
+        return
+    op.add_column(table, column)
+    if check:
+        op.create_check_constraint(check[0], table, check[1])
+
+
 def upgrade() -> None:
-    op.add_column("query_groups", sa.Column("default_volume", sa.Integer(), nullable=True))
-    op.create_check_constraint(
-        "query_groups_default_volume_range", "query_groups",
-        "default_volume IS NULL OR default_volume BETWEEN 1 AND 200")
-    op.add_column("watches", sa.Column(
-        "origin", sa.Text(), nullable=False, server_default="reader"))
-    op.create_check_constraint(
-        "watches_origin_known", "watches", "origin IN ('reader', 'default')")
-    op.add_column("named_queries", sa.Column("lag_days", sa.Integer(), nullable=True))
+    _add_missing(
+        "query_groups", sa.Column("default_volume", sa.Integer(), nullable=True),
+        ("query_groups_default_volume_range",
+         "default_volume IS NULL OR default_volume BETWEEN 1 AND 200"))
+    _add_missing(
+        "watches", sa.Column("origin", sa.Text(), nullable=False, server_default="reader"),
+        ("watches_origin_known", "origin IN ('reader', 'default')"))
+    _add_missing("named_queries", sa.Column("lag_days", sa.Integer(), nullable=True))
 
     conn = op.get_bind()
     conn.execute(
