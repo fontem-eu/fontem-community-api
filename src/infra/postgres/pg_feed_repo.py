@@ -10,6 +10,7 @@ import sqlalchemy as sa
 from sqlalchemy import delete, select, text
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.domain.feed import EVERYWHERE, FeedItem, FeedRun, Watch
@@ -234,17 +235,23 @@ class PgFeedRepository(FeedRepository):
             id=row.id, user_id=row.user_id, group_id=row.group_id,
             nuts=list(row.nuts or []), volume_per_week=row.volume_per_week,
             token=row.token, created_at=row.created_at, updated_at=row.updated_at,
-            last_polled_at=row.last_polled_at,
+            last_polled_at=row.last_polled_at, origin=row.origin,
         )
 
     async def create_watch(self, watch: Watch) -> Watch:
         model = WatchModel(
             id=watch.id or str(uuid4()), user_id=watch.user_id, group_id=watch.group_id,
             nuts=list(watch.nuts or [EVERYWHERE]),
-            volume_per_week=watch.volume_per_week, token=watch.token,
+            volume_per_week=watch.volume_per_week, token=watch.token, origin=watch.origin,
         )
         self._session.add(model)
-        await self._session.commit()
+        try:
+            await self._session.commit()
+        except SQLAlchemyError:
+            # The request goes on without this watch (a sign-up does): left
+            # as it is, the failed transaction would fail its next query too.
+            await self._session.rollback()
+            raise
         return self._watch_to_domain(model)
 
     async def get_watch(self, watch_id: str) -> Watch | None:
@@ -268,6 +275,7 @@ class PgFeedRepository(FeedRepository):
             return watch
         model.nuts = list(watch.nuts or [EVERYWHERE])
         model.volume_per_week = watch.volume_per_week
+        model.origin = watch.origin
         model.updated_at = datetime.now(timezone.utc)
         await self._session.commit()
         return self._watch_to_domain(model)

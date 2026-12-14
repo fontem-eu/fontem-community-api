@@ -26,6 +26,9 @@ summary of its goals, looked up by its Transparency Register id (the item_id
 is ``lobby:<id>:<last updated>``) and put on the card as
 ``facets.machine_summary``, in the reader's language or the goals' own
 (``facets.machine_summary_lang``). It is machine-written; the card says so.
+
+A debate's title is the Parliament's own in each of its languages: it takes
+the headline's place with no original beside it, there being none.
 """
 from __future__ import annotations
 
@@ -69,8 +72,9 @@ def clean_lang(value: str | None) -> str | None:
 
 
 #: What a lookup is asked for, by keyword: contract keys, grant ids, the
-#: contract keys whose buyer a card names, Transparency Register ids.
-BUCKETS = ("contracts", "cohesion", "buyers", "lobbyists")
+#: contract keys whose buyer a card names, Transparency Register ids, debate
+#: ids.
+BUCKETS = ("contracts", "cohesion", "buyers", "lobbyists", "debates")
 
 
 class TitleTranslator(Protocol):
@@ -102,7 +106,8 @@ def _lobbyist(hit: Any) -> tuple[str, str | None] | None:
 
 
 #: How each bucket of a fontem-api answer is read.
-_READERS = {"contracts": _title, "cohesion": _title, "buyers": _buyer, "lobbyists": _lobbyist}
+_READERS = {"contracts": _title, "cohesion": _title, "buyers": _buyer, "lobbyists": _lobbyist,
+            "debates": _title}
 
 
 def _absorb(body: dict, out: dict[str, dict[str, Any]]) -> None:
@@ -158,6 +163,7 @@ class HttpTitleTranslator:
                     "cohesion_ids": asked["cohesion"][start:start + MAX_KEYS],
                     "buyer_contract_keys": asked["buyers"][start:start + MAX_KEYS],
                     "lobbyist_ids": asked["lobbyists"][start:start + MAX_KEYS],
+                    "debate_ids": asked["debates"][start:start + MAX_KEYS],
                 })
                 resp.raise_for_status()
                 _absorb(resp.json(), out)
@@ -258,6 +264,22 @@ def _with_summary(item: FeedItem, found: tuple[str, str | None] | None) -> FeedI
     return out
 
 
+def _debate_id(item: FeedItem) -> str | None:
+    """The debate a card is about, or None."""
+    return item.item_id if (item.facets or {}).get("kind") == "debate" else None
+
+
+def _with_title(item: FeedItem, titles: dict[str, str]) -> FeedItem:
+    """A debate's card under its official title in the reader's language;
+    any other card as it is."""
+    title = titles.get(_debate_id(item) or "")
+    if not title:
+        return item
+    out = copy.copy(item)
+    out.summary, out.facets = title, {**(item.facets or {}), "headline": title}
+    return out
+
+
 async def localise(items: list[FeedItem], lang: str | None,
                    translator: TitleTranslator | None) -> list[FeedItem]:
     """The items with their headline in ``lang`` where translated.
@@ -278,11 +300,12 @@ async def localise(items: list[FeedItem], lang: str | None,
         wanted[key[0]].append(key[1])
     buyers = [key for key in buyer_keys if key]
     lobbies = [key for key in lobby_ids if key]
-    if not any(wanted.values()) and not buyers and not lobbies:
+    debates = [key for key in map(_debate_id, items) if key]
+    if not any((*wanted.values(), buyers, lobbies, debates)):
         return items
     found = await translator.lookup(lang, contracts=wanted["contracts"],
                                     cohesion=wanted["cohesion"], buyers=buyers,
-                                    lobbyists=lobbies)
+                                    lobbyists=lobbies, debates=debates)
     out = []
     for item, key, buyer_key, lobby_id in zip(items, keys, buyer_keys, lobby_ids):
         if key:
@@ -291,5 +314,5 @@ async def localise(items: list[FeedItem], lang: str | None,
             item = _with_buyer(item, found.get("buyers", {}).get(buyer_key))
         if lobby_id:
             item = _with_summary(item, found.get("lobbyists", {}).get(lobby_id))
-        out.append(item)
+        out.append(_with_title(item, found.get("debates", {})))
     return out

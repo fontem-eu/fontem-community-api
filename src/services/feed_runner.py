@@ -103,7 +103,7 @@ class FeedRunner:
         seen_ids: set[str] = set()
 
         try:
-            for day in self._days(now):
+            for day in self._days(now, query):
                 for partition, result in await self._fetch_day(query, day):
                     partitions += 1
                     if result.error:
@@ -135,18 +135,21 @@ class FeedRunner:
         run.finished_at = datetime.now(timezone.utc)
         return await self._feed.finish_run(run)
 
-    def _days(self, now: datetime) -> list[datetime]:
-        start = now - timedelta(days=self._lag_days)
-        return [start + timedelta(days=i) for i in range(self._lag_days + 1)]
+    def _days(self, now: datetime, query: NamedQuery) -> list[datetime]:
+        """The days re-read: the runner's week, or the query's own lag for a
+        source that publishes later than that."""
+        lag = query.lag_days or self._lag_days
+        start = now - timedelta(days=lag)
+        return [start + timedelta(days=i) for i in range(lag + 1)]
 
-    def _window_start(self, now: datetime) -> datetime:
+    def _window_start(self, now: datetime, query: NamedQuery) -> datetime:
         """The earliest item_time every run re-reads in full.
 
         The first day asks for everything after the midnight before it (see
         ``_execute``), so from that day's own midnight on, an item missing
         from the results is one the query no longer returns.
         """
-        return self._days(now)[0].replace(hour=0, minute=0, second=0, microsecond=0)
+        return self._days(now, query)[0].replace(hour=0, minute=0, second=0, microsecond=0)
 
     async def _prune(self, run: FeedRun, query: NamedQuery, now: datetime,
                      keep: set[str]) -> None:
@@ -162,7 +165,8 @@ class FeedRunner:
         if run.error_message or run.truncated_partitions or not keep:
             return
         try:
-            pruned = await self._feed.prune_items(query.id, self._window_start(now), keep)
+            pruned = await self._feed.prune_items(
+                query.id, self._window_start(now, query), keep)
         except Exception as exc:  # pylint: disable=broad-exception-caught
             run.error_message = str(exc)[:500]
             return

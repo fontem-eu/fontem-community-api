@@ -1352,6 +1352,7 @@ class NamedQueryModel(Base):
     validated_at: Mapped[datetime | None] = mapped_column(
         TIMESTAMP(timezone=True), nullable=True,
     )
+    lag_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
     created_by: Mapped[str | None] = mapped_column(
         UUID(as_uuid=False), ForeignKey("users.id", ondelete="SET NULL"), nullable=True,
     )
@@ -1372,6 +1373,7 @@ class QueryGroupModel(Base):
     description: Mapped[str] = mapped_column(Text, nullable=False, default="")
     sort_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     visibility: Mapped[str] = mapped_column(Text, nullable=False, default="public")
+    default_volume: Mapped[int | None] = mapped_column(Integer, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         TIMESTAMP(timezone=True), nullable=False, default=_utcnow,
     )
@@ -1489,6 +1491,8 @@ class WatchModel(Base):
     nuts: Mapped[list] = mapped_column(ARRAY(Text), nullable=False, default=lambda: ["EU"])
     volume_per_week: Mapped[int] = mapped_column(Integer, nullable=False, default=10)
     token: Mapped[str] = mapped_column(Text, nullable=False, unique=True)
+    origin: Mapped[str] = mapped_column(
+        Text, nullable=False, default="reader", server_default="reader")
     created_at: Mapped[datetime] = mapped_column(
         TIMESTAMP(timezone=True), nullable=False, default=_utcnow,
     )

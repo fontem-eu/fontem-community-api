@@ -144,9 +144,10 @@ def test_the_client_asks_fontem_api_once_and_remembers_hits_and_misses():
     first = _run(client.lookup("en", contracts=["k1", "k2", "k1"]))
     again = _run(client.lookup("en", contracts=["k1", "k2"]))
     assert first == again == {"contracts": {"k1": "Medicinal product"}, "cohesion": {},
-                              "buyers": {}, "lobbyists": {}}
+                              "buyers": {}, "lobbyists": {},
+                   "debates": {}}
     assert seen == [{"lang": "en", "contract_keys": ["k1", "k2"], "cohesion_ids": [],
-                     "buyer_contract_keys": [], "lobbyist_ids": []}]
+                     "buyer_contract_keys": [], "lobbyist_ids": [], "debate_ids": []}]
     # Another language is another question.
     _run(client.lookup("de", contracts=["k1"]))
     assert len(seen) == 2
@@ -165,7 +166,8 @@ def test_an_unreachable_api_costs_the_translations_not_the_page():
     seen = []
     client = HttpTitleTranslator(base_url="http://api", transport=_transport(seen, status=503))
     assert _run(client.lookup("en", contracts=["k1"])) == {"contracts": {}, "cohesion": {},
-                                                     "buyers": {}, "lobbyists": {}}
+                                                     "buyers": {}, "lobbyists": {},
+                   "debates": {}}
     # A failure is not remembered: the next page asks again.
     _run(client.lookup("en", contracts=["k1"]))
     assert len(seen) == 2

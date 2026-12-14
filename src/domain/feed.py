@@ -30,6 +30,10 @@ MIN_VOLUME = 1
 MAX_VOLUME = 200
 DEFAULT_VOLUME = 10
 
+# Who a watch comes from.
+WATCH_BY_READER = "reader"
+WATCH_BY_DEFAULT = "default"
+
 # 'EU' in a region list means "everywhere" rather than a NUTS prefix, so a
 # watcher can say "all of it" without enumerating 27 countries.
 EVERYWHERE = "EU"
@@ -98,6 +102,9 @@ class Watch:  # pylint: disable=too-many-instance-attributes
     created_at: datetime | None = None
     updated_at: datetime | None = None
     last_polled_at: datetime | None = None
+    #: 'default' for one given at sign-up, 'reader' once they asked for it or
+    #: changed it. Holding only defaults is not having chosen yet.
+    origin: str = WATCH_BY_READER
 
     def watches_everywhere(self) -> bool:
         return EVERYWHERE in (self.nuts or [])
