@@ -15,7 +15,8 @@ from src.domain.report import (
     Section,
     SectionVersion,
 )
-from src.repositories.report_repository import ReportRepository, search_words
+from src.repositories.report_repository import SEARCHED_STORIES, ReportRepository
+from src.search.stories import StoryTexts
 
 
 # One dict per entity is what an in-memory fake IS; collapsing them
@@ -91,36 +92,23 @@ class InMemoryReportRepository(ReportRepository):  # pylint: disable=too-many-pu
         results.sort(key=lambda r: r.updated_at or r.created_at or datetime.min, reverse=True)
         return results[offset : offset + limit]
 
-    # pylint: disable-next=too-many-arguments,too-many-positional-arguments
-    async def search_public(
-        self, query: str, limit: int, offset: int,
-        authenticated: bool = False,
+    async def list_searchable(
+        self, authenticated: bool = False,
         date_from=None, date_to=None,
-    ) -> list[Report]:
+    ) -> list[StoryTexts]:
         allowed = ("public_open",) if not authenticated else ("public_open", "public_auth")
-        words = [w.lower() for w in search_words(query)]
-        if not words:
-            return []
-
-        def _matches(r):
-            hay = f"{r.title or ''} {r.abstract or ''}".lower()
-            if not all(w in hay for w in words):
-                return False
-            if date_from is not None and (r.created_at or datetime.min) < date_from:
-                return False
-            if date_to is not None and (r.created_at or datetime.min) > date_to:
-                return False
-            return True
-
-        results = [
+        reports = [
             deepcopy(r) for r in self._reports.values()
-            if r.visibility in allowed and _matches(r)
+            if r.visibility in allowed
+            and (date_from is None or (r.created_at or datetime.min) >= date_from)
+            and (date_to is None or (r.created_at or datetime.min) <= date_to)
         ]
-        results.sort(key=lambda r: r.updated_at or r.created_at or datetime.min, reverse=True)
-        # Stories with every word in the title first (a stable sort keeps
-        # the newest first within each group), as in the Postgres repo.
-        results.sort(key=lambda r: not all(w in (r.title or "").lower() for w in words))
-        return results[offset : offset + limit]
+        reports.sort(key=lambda r: r.updated_at or r.created_at or datetime.min, reverse=True)
+        return [StoryTexts(
+            report=r, tags=list(self._tags.get(r.id, [])),
+            translations=[(t.title, t.abstract) for (rid, _), t in self._translations.items()
+                          if rid == r.id],
+        ) for r in reports[:SEARCHED_STORIES]]
 
     # ── Tags ──────────────────────────────────────────────────
 

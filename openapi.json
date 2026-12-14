@@ -1682,7 +1682,7 @@
    },
    "ReportSearchItem": {
     "additionalProperties": true,
-    "description": "Search results additionally carry the story's tags.",
+    "description": "Search results additionally carry the story's tags, and how well it\nanswers the query on the scale the graph API's search scores on.",
     "properties": {
      "abstract": {
       "anyOf": [
@@ -1722,6 +1722,11 @@
      "language": {
       "title": "Language",
       "type": "string"
+     },
+     "score": {
+      "default": 0.0,
+      "title": "Score",
+      "type": "number"
      },
      "tags": {
       "default": [],
@@ -8844,7 +8849,7 @@
   },
   "/data-stories/search": {
    "get": {
-    "description": "Keyword search over public data stories (title + abstract).\n\nAnonymous callers see ``public_open`` only; signed-in callers also see\n``public_auth`` \u2014 the same visibility gate as the public feed, so search\nnever surfaces a private story. Backs the data-stories section of the\nunified /search results page.",
+    "description": "Search public data stories by title, summary and tags, in the original\nand in every translation, best match first.\n\nAnonymous callers see ``public_open`` only; signed-in callers also see\n``public_auth`` \u2014 the same visibility gate as the public feed, so search\nnever surfaces a private story. Backs the data-stories section of the\nunified /search results page.",
     "operationId": "search_reports_data_stories_search_get",
     "parameters": [
      {

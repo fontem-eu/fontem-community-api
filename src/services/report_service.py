@@ -34,6 +34,7 @@ from src.domain.report import (
 )
 from src.services import doc_diff
 from src.repositories.report_repository import ReportRepository
+from src.search.stories import StoryMatch, ranked
 from src.services.activity_service import ActivityService
 from src.services.authz import (
     Action,
@@ -357,17 +358,18 @@ class ReportService:  # pylint: disable=too-many-public-methods,too-many-instanc
         self, query: str, limit: int, offset: int,
         authenticated: bool = False,
         date_from: str | None = None, date_to: str | None = None,
-    ) -> list[Report]:
-        """Keyword search over public stories (title + abstract),
-        visibility-aware like list_public. ``date_from``/``date_to`` are
-        inclusive ISO ``yyyy-mm-dd`` strings filtered on ``created_at``."""
-        q = (query or "").strip()
-        if not q:
+    ) -> list[StoryMatch]:
+        """Public stories that answer ``query`` in any language they are
+        written in (src/search/stories.py), best first, visibility-aware like
+        list_public. ``date_from``/``date_to`` are inclusive ISO
+        ``yyyy-mm-dd`` strings filtered on ``created_at``."""
+        if not (query or "").strip():
             return []
-        return await self._reports.search_public(
-            q, limit, offset, authenticated=authenticated,
+        stories = await self._reports.list_searchable(
+            authenticated=authenticated,
             date_from=_day_start(date_from), date_to=_day_end(date_to),
         )
+        return ranked(query, stories)[offset:offset + limit]
 
     async def get_tags(self, report_id: str) -> list[str]:
         """Bulk-friendly read; the router uses this to embed tags in
