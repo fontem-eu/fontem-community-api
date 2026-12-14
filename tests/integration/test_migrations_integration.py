@@ -667,3 +667,37 @@ def test_the_045_downgrade_is_real(migrated_url):
         engine.dispose()
     assert "cover_image" not in cols
     _alembic(migrated_url, "upgrade", "head")
+
+
+def test_047_gives_the_accounts_already_there_the_default_briefings(migrated_url):
+    """One watch each, as at sign-up; nobody who chose or removed one gets it."""
+    _alembic(migrated_url, "downgrade", "046")
+    engine = sa.create_engine(migrated_url)
+    with engine.begin() as conn:
+        for name, since in (("before", "-1 day"), ("chose", "-1 day"), ("after", "1 day")):
+            conn.execute(sa.text(
+                "INSERT INTO users (id, email, name, failed_login_attempts, created_at)"
+                " SELECT gen_random_uuid(), :name || '@example.eu', CAST(:name AS text), 0,"
+                " created_at + CAST(:since AS interval)"
+                " FROM query_groups WHERE slug = 'eu-parliament'"), {"name": name, "since": since})
+        conn.execute(sa.text(
+            "INSERT INTO watches (id, user_id, group_id, nuts, volume_per_week, token)"
+            " SELECT gen_random_uuid(), u.id, g.id, ARRAY['PT'], 50, 'chosen'"
+            " FROM users u, query_groups g WHERE u.name = 'chose' AND g.slug = 'eu-parliament'"))
+
+    def held():
+        with engine.connect() as conn:
+            return sorted(conn.execute(sa.text(
+                "SELECT u.name, w.origin, w.nuts, w.volume_per_week, length(w.token) > 40"
+                " FROM watches w JOIN users u ON u.id = w.user_id"
+                " WHERE u.name IN ('before', 'chose', 'after')")).tuples())
+
+    chosen = ("chose", "reader", ["PT"], 50, False)
+    _alembic(migrated_url, "upgrade", "head")
+    given = held()
+    _alembic(migrated_url, "downgrade", "046")
+    taken_back = held()
+    _alembic(migrated_url, "upgrade", "head")
+    engine.dispose()
+    assert given == [("before", "default", ["EU"], 5, True), chosen]
+    assert taken_back == [chosen]
