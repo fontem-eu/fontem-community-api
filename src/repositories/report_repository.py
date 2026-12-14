@@ -15,18 +15,12 @@ from src.domain.report import (
     Section,
     SectionVersion,
 )
+from src.search.stories import StoryTexts
 
 
-#: The most words of a story search that a story has to contain; the rest
-#: of a long query is ignored rather than making the query ever narrower.
-MAX_SEARCH_WORDS = 8
-
-
-def search_words(query: str) -> list[str]:
-    """The words a story must all contain, in its title or its abstract, to
-    match ``query`` — in any order, so "lisbon water" finds "Water in
-    Lisbon". Used to be the whole query as one phrase."""
-    return query.split()[:MAX_SEARCH_WORDS]
+#: How many stories a search reads: the newest. Their titles and summaries
+#: are compared here rather than in SQL, which cannot fold 24 languages.
+SEARCHED_STORIES = 500
 
 
 class ReportRepository(ABC):  # pylint: disable=too-many-public-methods
@@ -59,13 +53,13 @@ class ReportRepository(ABC):  # pylint: disable=too-many-public-methods
     ) -> list[Report]: ...
 
     @abstractmethod
-    # pylint: disable-next=too-many-arguments,too-many-positional-arguments
-    async def search_public(
-        self, query: str, limit: int, offset: int,
-        authenticated: bool = False,
+    async def list_searchable(
+        self, authenticated: bool = False,
         date_from: datetime | None = None,
         date_to: datetime | None = None,
-    ) -> list[Report]: ...
+    ) -> list[StoryTexts]:
+        """The public stories the caller may see, newest first, each with its
+        tags and the titles and summaries of its translations."""
 
     # ── Tags (story side) ─────────────────────────────────────
     # Tags are slugs (`[a-z0-9-]`). The service layer normalises

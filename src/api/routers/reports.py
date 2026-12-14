@@ -50,9 +50,11 @@ class ReportResponse(BaseModel):
 
 
 class ReportSearchItem(ReportResponse):
-    """Search results additionally carry the story's tags."""
+    """Search results additionally carry the story's tags, and how well it
+    answers the query on the scale the graph API's search scores on."""
 
     tags: list[str] = []
+    score: float = 0.0
 
 
 class CreateReportRequest(BaseModel):
@@ -270,26 +272,27 @@ async def search_reports(
     svc: FromDishka[ReportService],
     user: Annotated[User | None, Depends(get_optional_user)],
 ) -> list[dict]:
-    """Keyword search over public data stories (title + abstract).
+    """Search public data stories by title, summary and tags, in the original
+    and in every translation, best match first.
 
     Anonymous callers see ``public_open`` only; signed-in callers also see
     ``public_auth`` — the same visibility gate as the public feed, so search
     never surfaces a private story. Backs the data-stories section of the
     unified /search results page.
     """
-    reports = await svc.search_public(
+    found = await svc.search_public(
         q, limit, offset,
         authenticated=user is not None,
         # The service takes ISO strings; hand it back the canonical form.
         date_from=date_from.isoformat() if date_from else None,
         date_to=date_to.isoformat() if date_to else None,
     )
-    overlay = await svc.translation_overlay(reports, lang)
+    overlay = await svc.translation_overlay([m.report for m in found], lang)
     out = []
-    for r in reports:
-        d = asdict(r)
-        d["tags"] = await svc.get_tags(r.id)
-        _apply_translation(d, overlay.get(r.id), lang)
+    for m in found:
+        d = asdict(m.report)
+        d["tags"], d["score"] = m.tags, m.score
+        _apply_translation(d, overlay.get(m.report.id), lang)
         out.append(d)
     return out
 
