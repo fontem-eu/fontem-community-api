@@ -300,12 +300,12 @@ async def localise(items: list[FeedItem], lang: str | None,
         wanted[key[0]].append(key[1])
     buyers = [key for key in buyer_keys if key]
     lobbies = [key for key in lobby_ids if key]
-    debates = [key for key in map(_debate_id, items) if key]
-    if not any((*wanted.values(), buyers, lobbies, debates)):
+    wanted["debates"] = [key for key in map(_debate_id, items) if key]
+    if not any((*wanted.values(), buyers, lobbies)):
         return items
     found = await translator.lookup(lang, contracts=wanted["contracts"],
                                     cohesion=wanted["cohesion"], buyers=buyers,
-                                    lobbyists=lobbies, debates=debates)
+                                    lobbyists=lobbies, debates=wanted["debates"])
     out = []
     for item, key, buyer_key, lobby_id in zip(items, keys, buyer_keys, lobby_ids):
         if key:
