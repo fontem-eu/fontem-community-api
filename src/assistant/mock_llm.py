@@ -795,7 +795,7 @@ def _ask_check_step(messages: list[dict]) -> dict:
     done = _results_by_tool(messages)
     if RECORD_CLAIMS not in done:
         return {"tool": RECORD_CLAIMS, "args": {"claims": [{
-            "claim": "Mock claim", "verdict": "not_supported",
+            "claim": "Mock claim", "verdict": "cant_check",
             "summary": "Mock: Dargle does not hold this data."}]}}
     if _FAILED in done[RECORD_CLAIMS]:
         return {"text": "MOCK-FAIL: ask_record_claims errored. " + done[RECORD_CLAIMS][:200]}

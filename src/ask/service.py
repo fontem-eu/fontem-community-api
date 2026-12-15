@@ -185,8 +185,8 @@ class _Turn:
     def _recorded(self, tool: str, args: dict, parsed: dict) -> None:
         """What a successful tool call adds to the answer's record."""
         if tool == harness.RECORD_CLAIMS:
-            # Only the claim and what the data shows: a verdict a model slipped in
-            # anyway would otherwise be stored and printed (harness.CLAIM_FIELDS).
+            # The claim, a verdict from the known set and what the data shows,
+            # nothing else a model sent (harness.CLAIM_FIELDS).
             self.verdicts = harness.recorded_claims(args)
         elif tool == harness.LOG_GAP:
             self.gaps.append({"missing": str(args.get("missing") or ""),

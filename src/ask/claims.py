@@ -1,0 +1,208 @@
+"""Step one of checking a text: the claims in it that data could settle.
+
+A text to check is rarely one claim. A speech in the European Parliament runs to a
+dozen sentences, most of them opinions, calls and thanks, with a figure or two in
+between. Checking the whole text in one turn asks a model to find the claims, find
+the data and judge them at once, and it does each badly. So a text is checked in
+two steps:
+
+  1. here: one call, no tools, lists the factual claims, each restated to stand
+     alone and turned into an open question for the data, and says whether it is
+     within what Dargle's data can settle (European data, see `scope_block`);
+  2. each claim within scope is asked on its own, as a fact check
+     (`ask_message`), with the whole agent and its tools.
+
+What Dargle holds comes from fontem-api's catalogue, the sources' own descriptions
+and the statistics table, so the scope the model is told cannot drift from the
+data.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import os
+import time
+from dataclasses import asdict, dataclass
+
+import httpx
+
+from src.ask.harness import compose_message
+from src.services.discussion_moderation import auth_headers, default_model, default_url
+
+logger = logging.getLogger(__name__)
+
+#: Claims listed per text, the most checkable first.
+MAX_CLAIMS = 10
+#: Longer texts are cut: a plenary speech is a few thousand characters.
+MAX_TEXT_CHARS = 20_000
+TIMEOUT_SECONDS = 90.0
+#: The catalogue changes with a deploy or a new data set, not per text.
+SCOPE_TTL_S = 6 * 3600
+
+SYSTEM_PROMPT = """\
+You read a text someone said or wrote (a speech in the European Parliament, an \
+article, a post) and list the factual claims in it that public data could confirm \
+or contradict, so that each can be checked on its own.
+
+Dargle, which will check them, holds European public data:
+@SCOPE@
+
+- A claim states a fact about the world: a figure, a count, a ranking, a trend, a \
+date, an event, a law or decision, how someone voted. Not a claim: opinions, \
+judgements, wishes, calls to act, forecasts, causes and motives, rhetorical \
+questions, thanks, procedure, the speaker's own story.
+- Write each claim so it stands alone: who, what, where and when, with "this", \
+"last year", "here" and "we" resolved from the text and from when it was said.
+- in_scope: true when data of the kind Dargle holds could settle it: EU and \
+European countries, EU institutions, EU law and funds, the European Parliament, \
+Europe's economy, society and trade. false for facts about the rest of the world \
+or that no statistic or public record holds (a toll of a war outside Europe, \
+another country's tariffs, what one person went through).
+- question: the claim as a neutral, open question to the data, without the \
+claim's own figure: "How much did food prices rise in Sweden from 2022 to 2025?"
+- At most @MAX@ claims, the most checkable first. A text with none gets an empty \
+list.
+
+Answer with JSON only: {"claims": [{"quote": "<the words in the text>", \
+"claim": "...", "question": "...", "in_scope": true}]}
+"""
+
+
+@dataclass(frozen=True)
+class Claim:
+    """One checkable claim in a text."""
+
+    quote: str
+    claim: str
+    question: str
+    in_scope: bool
+
+    def as_dict(self) -> dict:
+        return asdict(self)
+
+
+class ClaimsUnavailable(Exception):
+    """No list: the model could not be reached or did not answer with one."""
+
+
+def scope_block(catalogue: dict) -> str:
+    """What Dargle holds, in a few lines: each source by its label and summary,
+    and the statistics by theme. Built from fontem-api's GET /catalogue."""
+    lines = [f"- {p['label']}: {p.get('summary', '')}".rstrip(": ")
+             for p in catalogue.get("producers") or [] if p.get("label")]
+    themes: dict[str, list[str]] = {}
+    for dataset in catalogue.get("datasets") or []:
+        if dataset.get("label"):
+            themes.setdefault(dataset.get("theme") or "other", []).append(dataset["label"])
+    if themes:
+        lines.append("- Statistics (mostly Eurostat), by theme:")
+        lines += [f"  - {theme}: {'; '.join(labels)}" for theme, labels in sorted(themes.items())]
+    return "\n".join(lines)
+
+
+def system_prompt(scope: str) -> str:
+    return (SYSTEM_PROMPT.replace("@SCOPE@", scope or "- (the catalogue did not answer)")
+            .replace("@MAX@", str(MAX_CLAIMS)))
+
+
+def user_message(text: str, said_on: str = "", source: str = "") -> str:
+    lines = []
+    if said_on.strip():
+        lines.append(f"Said or published on: {said_on.strip()}")
+    if source.strip():
+        lines.append(f"Source: {source.strip()}")
+    lines += ["The text:", '"""', text.strip()[:MAX_TEXT_CHARS].replace('"""', '" " "'), '"""']
+    return "\n".join(lines)
+
+
+def parse(content: str) -> list[Claim]:
+    """The model's list, kept only where each claim has its parts."""
+    data = json.loads(content)
+    claims = data.get("claims") if isinstance(data, dict) else None
+    if not isinstance(claims, list):
+        raise ValueError("no claims list")
+    out = []
+    for item in claims[:MAX_CLAIMS]:
+        if not isinstance(item, dict):
+            continue
+        claim = str(item.get("claim") or "").strip()
+        question = str(item.get("question") or "").strip()
+        if claim and question:
+            out.append(Claim(quote=str(item.get("quote") or "").strip(), claim=claim,
+                             question=question, in_scope=item.get("in_scope") is not False))
+    return out
+
+
+def ask_message(claim: Claim, said_on: str = "", source_url: str = "") -> str:
+    """Step two: one claim, as the fact check the agent is asked. The open
+    question leads; the claim is quoted as the text to check."""
+    quote = claim.claim if not said_on.strip() else f"{claim.claim} (said on {said_on.strip()})"
+    return compose_message(claim.question, quote, source_url)
+
+
+class ClaimExtractor:
+    """One call to an OpenAI-compatible chat endpoint per text."""
+
+    # One argument per thing the call needs, as QuestionCheck takes them.
+    # pylint: disable-next=too-many-arguments
+    def __init__(self, base_url: str | None = None, model: str | None = None, *,
+                 catalogue_url: str = "", timeout: float = TIMEOUT_SECONDS,
+                 transport: httpx.AsyncBaseTransport | None = None) -> None:
+        self.base_url = (default_url() if base_url is None else base_url).rstrip("/")
+        self.model = default_model() if model is None else model
+        self.catalogue_url = catalogue_url.rstrip("/")
+        self.timeout = timeout
+        self._transport = transport
+        self._headers = auth_headers(self.base_url)
+        self._scope = ("", 0.0)
+
+    @classmethod
+    def from_env(cls) -> "ClaimExtractor":
+        """ASK_CLAIMS_* first, then the question check's model."""
+        gmr = os.environ.get("GMR_API_INTERNAL", "http://fontem-api").rstrip("/")
+        return cls(
+            base_url=(os.environ.get("ASK_CLAIMS_LLM_URL") or os.environ.get("ASK_CHECK_LLM_URL")
+                      or default_url()),
+            model=os.environ.get("ASK_CLAIMS_MODEL") or os.environ.get("ASK_CHECK_MODEL")
+            or default_model(),
+            catalogue_url=f"{gmr}/catalogue")
+
+    async def scope(self) -> str:
+        """The scope block, cached; stale rather than empty when a refresh fails."""
+        text, at = self._scope
+        if text and time.time() - at < SCOPE_TTL_S:
+            return text
+        try:
+            async with httpx.AsyncClient(timeout=10.0, transport=self._transport) as client:
+                resp = await client.get(self.catalogue_url)
+                resp.raise_for_status()
+                text = scope_block(resp.json())
+                self._scope = (text, time.time())
+        except (httpx.HTTPError, ValueError) as exc:
+            logger.warning("claims: catalogue unavailable (%s)", type(exc).__name__)
+        return text
+
+    def request_body(self, scope: str, text: str, said_on: str = "", source: str = "") -> dict:
+        return {
+            "model": self.model,
+            "messages": [{"role": "system", "content": system_prompt(scope)},
+                         {"role": "user", "content": user_message(text, said_on, source)}],
+            "temperature": 0,
+            "max_tokens": 3000,
+            "response_format": {"type": "json_object"},
+        }
+
+    async def extract(self, text: str, said_on: str = "", source: str = "") -> list[Claim]:
+        body = self.request_body(await self.scope(), text, said_on, source)
+        try:
+            async with httpx.AsyncClient(timeout=self.timeout, transport=self._transport) as client:
+                response = await client.post(f"{self.base_url}/v1/chat/completions",
+                                             json=body, headers=self._headers)
+        except httpx.HTTPError as exc:
+            raise ClaimsUnavailable(f"{type(exc).__name__}: {exc}") from exc
+        if response.status_code != 200:
+            raise ClaimsUnavailable(f"HTTP {response.status_code}: {response.text[:200]}")
+        try:
+            return parse(response.json()["choices"][0]["message"]["content"])
+        except (ValueError, KeyError, IndexError, TypeError) as exc:
+            raise ClaimsUnavailable(f"no claims list: {exc}") from exc

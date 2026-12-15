@@ -47,6 +47,7 @@ from datetime import datetime, timezone
 from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.ask.harness import VERDICTS
 from src.infra.postgres.models import AnswerModel, AnswerRevisionModel
 
 PRIVATE, PENDING, PUBLIC, REMOVED = "private", "pending", "public", "removed"
@@ -148,12 +149,18 @@ def summary_view(answer: AnswerModel) -> dict:
 
 
 def claims_view(rows: list | None) -> list[dict]:
-    """A revision's recorded claims as they are served: the claim and what the
-    data shows. Answers written before 2026-11-17 also stored a verdict label
-    (supported, not_supported...); Dargle no longer publishes one, on old answers
-    either, so it never leaves the server."""
-    return [{"claim": str(r.get("claim") or ""), "summary": str(r.get("summary") or "")}
-            for r in rows or [] if isinstance(r, dict)]
+    """A revision's recorded claims as they are served: the claim, its verdict
+    and what the data shows. Answers kept between 2026-11-17 and 2026-12-15 have
+    no verdict, and are served without one."""
+    out = []
+    for r in rows or []:
+        if not isinstance(r, dict):
+            continue
+        claim = {"claim": str(r.get("claim") or ""), "summary": str(r.get("summary") or "")}
+        if r.get("verdict") in VERDICTS:
+            claim["verdict"] = r["verdict"]
+        out.append(claim)
+    return out
 
 
 def revision_view(rev: AnswerRevisionModel) -> dict:

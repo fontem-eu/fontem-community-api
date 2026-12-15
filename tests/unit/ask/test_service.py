@@ -174,10 +174,10 @@ class TestAnswer:
         assert (s.answer.visibility, s.answer.check_verdict) == ("private", None)
         assert s.answer.revision == 1
 
-    def test_a_fact_check_reports_its_claims_and_never_a_verdict(self):
-        # A model may add a verdict the tool does not offer; it is not kept.
-        sent = [{"claim": "X", "verdict": "not_supported", "summary": "no data"}]
-        kept = [{"claim": "X", "summary": "no data"}]
+    def test_a_fact_check_reports_its_claims_with_their_verdicts(self):
+        # The verdict is kept; a field the tool does not offer is not.
+        sent = [{"claim": "X", "verdict": "not_supported", "summary": "1.2%, not 12%", "rank": 1}]
+        kept = [{"claim": "X", "verdict": "not_supported", "summary": "1.2%, not 12%"}]
         s = Setup([tool_result(harness.RECORD_CLAIMS, {"claims": sent}, {"recorded": 1}),
                    sse("chunk", {"text": "Dargle does not hold this data."})])
         got = s.ask("Is this correct?", quote="X",
@@ -290,16 +290,14 @@ class TestRevise:
         s.revise(OWNER, "Compare it with 500.")
         assert run(s.answers.revision(s.answer.id, 2)).grounding["untraced"] == []
 
-    def test_a_turn_that_records_no_claims_does_not_lose_them_but_drops_old_verdicts(self):
-        # An answer from before 2026-11-17 stored a verdict with each claim; a new
-        # version keeps the claim and what the data shows, and not the verdict.
+    def test_a_turn_that_records_no_claims_keeps_them_with_their_verdicts(self):
         claim = {"claim": "c", "verdict": "supported", "summary": "s"}
         s = Setup(RESEARCH_TURN, [sse("chunk", {"text": "Shorter."})])
         s.ask(user_id="u1")
         run(s.answers.revision(s.answer.id, 1)).verdicts = [claim]
         got = dict(s.revise(OWNER, "Make it shorter."))
-        assert run(s.answers.revision(s.answer.id, 2)).verdicts == [{"claim": "c", "summary": "s"}]
-        assert got["ask_verdicts"]["claims"] == [{"claim": "c", "summary": "s"}]
+        assert run(s.answers.revision(s.answer.id, 2)).verdicts == [claim]
+        assert got["ask_verdicts"]["claims"] == [claim]
         assert s.assistant.requests[1].ask_revising
 
     def test_a_chart_redone_under_its_name_replaces_the_earlier_one(self):

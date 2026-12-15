@@ -814,13 +814,16 @@ class AssistantService:
         """
         route = Route(req.ask_route)
         model = local_models.resolve(req.local_model_id)
-        schema_block = ""
-        if self._schema is not None and schema_context.wants_schema(model.context_tokens):
-            schema_block = await self._schema.block()
+        schema_block = catalogue_block = ""
+        # A lean route looks its data up with find_data instead (harness.lean).
+        if not harness.lean(route):
+            if self._schema is not None and schema_context.wants_schema(model.context_tokens):
+                schema_block = await self._schema.block()
+            catalogue_block = await self._catalogue_block()
         system_prompt = build_system_prompt(
             self._base_prompt, "", [],
             schema_block=schema_block,
-            catalogue_block=await self._catalogue_block(),
+            catalogue_block=catalogue_block,
             mode_block=harness.prompt_layer(route, revising=req.ask_revising),
         )
         payload = {
