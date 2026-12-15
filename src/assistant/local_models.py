@@ -15,6 +15,7 @@ language — so putting them through i18n would only create 24 opportunities
 to get a product name wrong.
 """
 from dataclasses import dataclass, replace
+from typing import cast
 from urllib.parse import urlsplit
 
 #: What a signed-in user's assistant runs unless they chose otherwise, what a
@@ -335,9 +336,8 @@ def configured(model: LocalModel) -> LocalModel:
     if not model.hosted:
         return model
     served = hosted_served_models().get(model.id)
-    if served is None:
-        return replace(model, served_name="", price_usd=None)
-    return replace(model, served_name=served[0], price_usd=served[1])
+    name, price = served if served else ("", None)
+    return cast(LocalModel, replace(model, served_name=name, price_usd=price))
 
 
 def available(model: LocalModel) -> bool:
