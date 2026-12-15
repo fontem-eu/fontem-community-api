@@ -373,7 +373,7 @@ async def seed_user(user_repo: InMemoryUserRepository, user_id: str,
 
 # ── Assistant models ─────────────────────────────────────────────────────────
 #
-# Since 2026-11-17 the assistant offers one model, DeepSeek V4.1 Flash on Nebius,
+# Since 2026-11-17 the assistant offers one model, DeepSeek V4.1 Flash, hosted,
 # and no local one. Code that still serves a model by its context size (the
 # compact tool surface, the schema tier, the history window) or by its provider
 # (llama-server with no key) is exercised through a test-only local entry, not
@@ -394,8 +394,44 @@ def _small_local_model(monkeypatch):
     return model
 
 
+#: A hosted provider as a deployment configures one (HOSTED_LLM_*): every
+#: catalogue model it serves, its names and prices. Test data, not anyone's.
+TEST_HOSTED_BASE_URL = "https://inference.test-provider.example/v1"
+TEST_HOSTED_MODELS = {
+    "deepseek-v4.1-flash": {"served_name": "deepseek-test-flash", "price_usd": [0.3, 0.006, 1.2]},
+    "minimax-m3": {"served_name": "minimax-test-m3", "price_usd": [0.3, 0.06, 1.2]},
+    "kimi-k3": {"served_name": "kimi-test-k3", "price_usd": [3.0, 0.3, 15.0]},
+    "qwen3-30b": {"served_name": "qwen-test-30b", "price_usd": [0.1, 0.1, 0.3]},
+    "gpt-oss-120b": {"served_name": "gpt-oss-test-120b", "price_usd": [0.15, 0.1, 0.6]},
+    "qwen3.5-397b": {"served_name": "qwen-test-397b", "price_usd": [0.6, 0.12, 3.6]},
+    "glm-5.1": {"served_name": "glm-test-5.1", "price_usd": [1.4, 0.26, 4.4]},
+}
+
+
+def configure_hosted_provider(monkeypatch, key: str = "platform-key",
+                              models: dict | None = None, name: str = "Test Provider") -> str:
+    """Configure the hosted provider the way a deployment's values do."""
+    import json  # pylint: disable=import-outside-toplevel
+    monkeypatch.setenv("HOSTED_LLM_BASE_URL", TEST_HOSTED_BASE_URL)
+    monkeypatch.setenv("HOSTED_LLM_PROVIDER", name)
+    monkeypatch.setenv("HOSTED_LLM_MODELS", json.dumps(TEST_HOSTED_MODELS if models is None
+                                                       else models))
+    if key:
+        monkeypatch.setenv("HOSTED_LLM_API_KEY", key)
+    else:
+        monkeypatch.delenv("HOSTED_LLM_API_KEY", raising=False)
+    return key
+
+
+@pytest.fixture(autouse=True)
+def _hosted_provider_configured(monkeypatch):
+    """Every test runs as a deployment does: the hosted provider configured
+    (base URL, name, models), without a key unless the test gives one."""
+    configure_hosted_provider(monkeypatch, key="")
+
+
 @pytest.fixture(name="platform_key")
 def _platform_key(monkeypatch):
-    """The platform's Nebius key, so the built-in model has somewhere to go."""
-    monkeypatch.setenv("NEBIUS_API_KEY", "platform-key")
-    return "platform-key"
+    """The hosted provider and the platform's key, so the built-in model has
+    somewhere to go."""
+    return configure_hosted_provider(monkeypatch)

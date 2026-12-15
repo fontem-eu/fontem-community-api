@@ -220,11 +220,15 @@ def _usage_counts(usage) -> dict:
 
 
 def _usage_settings(route) -> dict:
-    """Nebius puts the running total in every chunk of a stream, asked or not, and
-    pydantic-ai adds those up unless told they are running totals. Stored counts
-    were ~18x too high, which nothing noticed while they were only displayed. Only
-    for Nebius: OpenAI refuses the option this also sends."""
-    if route.base_url.rstrip("/") == local_models.NEBIUS_BASE_URL:
+    """A provider that puts the running total in every chunk of a stream, asked or
+    not (Nebius did), has pydantic-ai add those up unless told they are running
+    totals: stored counts were ~18x too high, which nothing noticed while they were
+    only displayed. Only where HOSTED_LLM_CONTINUOUS_USAGE says the hosted provider
+    does it: OpenAI refuses the option this also sends, and Verda reports usage
+    once, at the end."""
+    base = local_models.hosted_base_url()
+    if (local_models.continuous_usage() and base
+            and route.base_url.rstrip("/") == base):
         return {"openai_continuous_usage_stats": True}
     return {}
 

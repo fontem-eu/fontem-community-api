@@ -26,7 +26,9 @@ def sse(event: str, data: dict) -> str:
     return f"event: {event}\ndata: {json.dumps(data)}\n\n"
 
 
-PRICED = local_models.resolve(local_models.HOSTED_DEFAULT_ID)
+def _priced():
+    """The model a turn is billed on, as the provider's configuration prices it."""
+    return local_models.resolve(local_models.HOSTED_DEFAULT_ID)
 
 
 async def drain(gen) -> list[str]:
@@ -57,7 +59,7 @@ def service(proxy: Proxy, record: InMemoryAiAudit) -> AssistantService:
 # ── reading a turn ──────────────────────────────────────────────
 
 def test_a_chat_turn_is_kept_with_its_text_tools_and_cost():
-    turn = Interaction(surface="chat", user_id="u1", question="Who won?", model=PRICED.id)
+    turn = Interaction(surface="chat", user_id="u1", question="Who won?", model=_priced().id)
     for line in (sse("chunk", {"text": "Acme "}), sse("chunk", {"delta": {"text": "won."}}),
                  sse("tool_result", {"call_id": "c1", "tool": "search_entities",
                                      "args": {"q": "x" * 2000}, "result": "{...}",
@@ -73,7 +75,7 @@ def test_a_chat_turn_is_kept_with_its_text_tools_and_cost():
     assert len(tool["args"]) <= audit_log.TOOL_ARGS_CHARS + 1 and "result" not in tool
     assert (row["tokens_in"], row["tokens_out"], row["tokens_cached"]) == (1000, 200, 400)
     assert row["cost_micro_eur"] == spending.cost_micro_eur(
-        PRICED, TokenUsage(input_tokens=1000, output_tokens=200, cached_tokens=400)) > 0
+        _priced(), TokenUsage(input_tokens=1000, output_tokens=200, cached_tokens=400)) > 0
     assert row["duration_ms"] >= 0 and row["finished_at"] >= row["created_at"]
 
 
@@ -82,7 +84,7 @@ def test_nothing_is_charged_on_the_askers_own_key_or_a_free_model(monkeypatch):
     # retired (2026-11-17); visitors are answered by DeepSeek, which is priced.
     monkeypatch.setenv("ASSIST_MOCK_MODEL", "true")
     usage = sse("usage", {"input_tokens": 1000, "output_tokens": 200})
-    for turn in (Interaction("chat", "u1", "q", model=PRICED.id, own_key=True),
+    for turn in (Interaction("chat", "u1", "q", model=_priced().id, own_key=True),
                  Interaction("chat", None, "q", model="mock-e2e")):
         turn.observe(usage)
         assert turn.close()["cost_micro_eur"] == 0
@@ -122,13 +124,13 @@ def test_a_refused_question_keeps_what_the_check_said():
 
 def test_an_answer_keeps_the_text_the_page_shows_not_the_raw_stream():
     turn = Interaction("ask", "u1", "How many?")
-    turn.observe(sse("ask_started", {"answer_id": "a-1", "model": PRICED.id}))
+    turn.observe(sse("ask_started", {"answer_id": "a-1", "model": _priced().id}))
     turn.observe(sse("chunk", {"text": "Let me look. "}))
     turn.observe(sse("chunk", {"text": "There were 3."}))
     turn.observe(sse("ask_done", {"answer_id": "a-1", "answered": True, "body": "There were 3."}))
     row = turn.close()
     assert (row["status"], row["reply"], row["answer_id"], row["model"]) == (
-        "ok", "There were 3.", "a-1", PRICED.id)
+        "ok", "There were 3.", "a-1", _priced().id)
 
 
 def test_a_runaway_turn_is_still_one_bounded_record():
@@ -262,12 +264,12 @@ async def test_a_signed_in_chat_turn_is_kept_beside_its_conversation():
     svc = service(proxy, record)
     await drain(svc.turn(ChatRequest(user_id="u1", conversation_key="standalone:y",
                                      message="How many?", context_block="",
-                                     local_model_id=PRICED.id)))
+                                     local_model_id=_priced().id)))
     [row] = record.rows
     assert (row["asker"], row["user_id"], row["reply"], row["model"]) == (
-        "user", "u1", "Two.", PRICED.id)
+        "user", "u1", "Two.", _priced().id)
     assert row["cost_micro_eur"] == spending.cost_micro_eur(
-        PRICED, TokenUsage(input_tokens=10, output_tokens=2))
+        _priced(), TokenUsage(input_tokens=10, output_tokens=2))
 
 
 @pytest.mark.asyncio

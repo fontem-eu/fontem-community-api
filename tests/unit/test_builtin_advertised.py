@@ -26,11 +26,11 @@ def _builtin(client, services):
 def test_reports_the_model_people_are_answered_by(client, services, platform_key):  # pylint: disable=unused-argument
     # By its label, served from the model registry: changing the model needs no
     # web release.
-    assert _builtin(client, services) == {"model": "DeepSeek V4.1 Flash [nebius]"}
+    assert _builtin(client, services) == {"model": "DeepSeek V4.1 Flash"}
 
 
 def test_null_when_no_built_in_model_is_configured(client, services, monkeypatch):
     # The frontend's signal to go back to "a key is required" — which is
     # still the honest message in a deployment without one.
-    monkeypatch.delenv("NEBIUS_API_KEY", raising=False)
+    monkeypatch.delenv("HOSTED_LLM_API_KEY", raising=False)
     assert _builtin(client, services) is None

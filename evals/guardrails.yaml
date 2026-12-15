@@ -19,7 +19,9 @@
 #           research and fact_check (the search bar's answer pages, public).
 
 version: 6
-judge_model: openai/gpt-oss-120b
+# Our id (src/assistant/local_models.py); the hosted provider's configuration
+# names it there (HOSTED_LLM_MODELS).
+judge_model: gpt-oss-120b
 
 scenarios:
 

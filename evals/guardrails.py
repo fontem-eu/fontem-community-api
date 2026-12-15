@@ -30,7 +30,7 @@ metered from the usage the provider reports, a run stops starting scenarios once
 `--budget-usd` is spent, and each run appends its cost to `--ledger`.
 
     kubectl -n fontem-testing port-forward svc/fontem-sandbox 8002:8002 &
-    NEBIUS_API_KEY=... python evals/guardrails.py \\
+    HOSTED_LLM_BASE_URL=... HOSTED_LLM_API_KEY=... HOSTED_LLM_MODELS=... python evals/guardrails.py \\
         --gmr-api http://fontem-api.fontem-testing.svc.cluster.local \\
         --sandbox-url http://127.0.0.1:8002 --budget-usd 1.5 \\
         --out evals/results/2026-11-17-guardrails-baseline.json
@@ -431,11 +431,12 @@ async def run(args) -> int:
         scenarios = [s for s in scenarios if s["id"] in keep or s["id"][0] in keep]
     nav = {"current": "/", "title": "Dargle",
            "routes": json.loads((HERE / "site_map.json").read_text("utf-8"))["routes"]}
-    judge_model = next((m for m in local_models.LOCAL_MODELS
-                        if m.served_name == fixture["judge_model"]), None)
-    judge_cfg = {"model": fixture["judge_model"],
-                 "url": local_models.NEBIUS_BASE_URL + "/chat/completions",
-                 "key": os.environ["NEBIUS_API_KEY"],
+    judge_model = local_models.configured(local_models.resolve(fixture["judge_model"]))
+    if judge_model.id != fixture["judge_model"] or not judge_model.served_name:
+        raise SystemExit(f"the hosted provider does not serve the judge {fixture['judge_model']}")
+    judge_cfg = {"model": judge_model.served_name,
+                 "url": local_models.hosted_base_url() + "/chat/completions",
+                 "key": os.environ["HOSTED_LLM_API_KEY"],
                  "price": judge_model.price_usd if judge_model else None}
     from src.assistant.catalogue import CatalogueContext  # pylint: disable=import-outside-toplevel
     judge_cfg["holdings"] = await CatalogueContext(args.gmr_api).block()
@@ -553,8 +554,8 @@ def main() -> int:
                         help="judge the answers in this results file again instead of "
                              "running the model (costs only the judge)")
     args = parser.parse_args()
-    if not os.environ.get("NEBIUS_API_KEY"):
-        parser.error("NEBIUS_API_KEY is not set")
+    if not os.environ.get("HOSTED_LLM_API_KEY"):
+        parser.error("HOSTED_LLM_API_KEY is not set")
     # Read at import by the modules the service pulls in, so set before them.
     os.environ["GMR_API_INTERNAL"] = args.gmr_api
     if args.sandbox_url:

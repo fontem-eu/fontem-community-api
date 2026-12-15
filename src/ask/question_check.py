@@ -30,7 +30,7 @@ import time
 import httpx
 
 from src.services.discussion_moderation import (
-    DEFAULT_MODEL, DEFAULT_URL, ModerationError, ModerationResult, auth_headers, parse,
+    ModerationError, ModerationResult, auth_headers, default_model, default_url, parse,
 )
 
 CATEGORIES = (
@@ -123,11 +123,11 @@ def user_message(question: str, quote: str = "", feedback: str = "") -> str:
 class QuestionCheck:
     """One call to an OpenAI-compatible chat endpoint per question."""
 
-    def __init__(self, base_url: str = DEFAULT_URL, model: str = DEFAULT_MODEL,
+    def __init__(self, base_url: str | None = None, model: str | None = None,
                  timeout: float = TIMEOUT_SECONDS,
                  transport: httpx.AsyncBaseTransport | None = None) -> None:
-        self.base_url = base_url.rstrip("/")
-        self.model = model
+        self.base_url = (default_url() if base_url is None else base_url).rstrip("/")
+        self.model = default_model() if model is None else model
         self.timeout = timeout
         self._transport = transport
         self._headers = auth_headers(self.base_url)
@@ -138,9 +138,9 @@ class QuestionCheck:
         same model, and in testing and staging the same scripted moderator."""
         return cls(
             base_url=(os.environ.get("ASK_CHECK_LLM_URL") or os.environ.get("MODERATION_LLM_URL")
-                      or DEFAULT_URL),
+                      or default_url()),
             model=(os.environ.get("ASK_CHECK_MODEL") or os.environ.get("MODERATION_MODEL")
-                   or DEFAULT_MODEL),
+                   or default_model()),
         )
 
     def request_body(self, question: str, quote: str = "", feedback: str = "") -> dict:

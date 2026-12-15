@@ -7,8 +7,9 @@ is one of three verdicts:
   review  held for a person to decide
   block   rejected, with the reason shown to the author
 
-The model is DeepSeek V4.1 Flash on Nebius, the assistant's model, since
-2026-12-05. Until then it was Qwen3 4B on the cluster's own llama-server, so
+The model is DeepSeek V4.1 Flash, the assistant's model, since 2026-12-05,
+on the hosted provider the assistant uses (HOSTED_LLM_*: Nebius until
+2026-12-15, Verda since). Until then it was Qwen3 4B on the cluster's own llama-server, so
 that posts did not leave the cluster; the owner retired that server, and on
 the calibration set (evals/discussion_moderation) the hosted model put all 91
 posts where they belong, against 91.2% for the 4B. A post now leaves the
@@ -32,7 +33,7 @@ from dataclasses import dataclass, field
 
 import httpx
 
-from src.assistant.local_models import NEBIUS_BASE_URL, hosted_key_for
+from src.assistant.local_models import hosted_base_url, hosted_key_for, hosted_served_models
 
 VERDICTS = ("ok", "review", "block")
 CATEGORIES = (
@@ -40,17 +41,28 @@ CATEGORIES = (
     "personal_data", "accusation", "other",
 )
 
-#: The chat-completions endpoint (without its /v1) and model. Production uses
-#: these; testing and staging point at the scripted mock below, so the e2e gate
-#: can drive each verdict on purpose. The platform's Nebius key goes with a
-#: request to Nebius and to nothing else (`auth_headers`).
-DEFAULT_URL = NEBIUS_BASE_URL.removesuffix("/v1")
-#: Nebius's id, not the assistant picker's ("deepseek-v4.1-flash"). Measured
-#: 2026-12-05 on the calibration set against five other Nebius models: the only
-#: one with every post right and no empty answer (p50 1.3 s, p95 3.4 s).
-#: gpt-oss-120b and GLM 5.3 Flash spent the 300 tokens reasoning and answered
-#: nothing on 7 and 25 posts; Qwen3 30B A3B published a post it should block.
-DEFAULT_MODEL = "deepseek-ai/DeepSeek-V4.1-Flash-1017"
+#: The model, by the assistant's id: the hosted provider's configuration names it
+#: (HOSTED_LLM_MODELS). Measured 2026-12-05 on the calibration set against five
+#: other models on Nebius: the only one with every post right and no empty answer
+#: (p50 1.3 s, p95 3.4 s). gpt-oss-120b and GLM 5.3 Flash spent the 300 tokens
+#: reasoning and answered nothing on 7 and 25 posts; Qwen3 30B A3B published a
+#: post it should block.
+MODEL_ID = "deepseek-v4.1-flash"
+
+
+def default_url() -> str:
+    """The hosted provider's chat-completions endpoint, without its /v1.
+    Production uses it; testing points MODERATION_LLM_URL at the scripted mock
+    below, so the e2e gate can drive each verdict on purpose. The platform's key
+    goes with a request to the hosted provider and to nothing else
+    (`auth_headers`)."""
+    return hosted_base_url().removesuffix("/v1")
+
+
+def default_model() -> str:
+    """The hosted provider's name for MODEL_ID; "" where it does not serve it."""
+    served = hosted_served_models().get(MODEL_ID)
+    return served[0] if served else ""
 
 #: How long one check may take. The hosted model answered every calibration
 #: post within four seconds; a minute rides out a slow spell at the provider.
@@ -227,11 +239,11 @@ def auth_headers(base_url: str) -> dict[str, str]:
 class ModerationClassifier:
     """One HTTP call per post to an OpenAI-compatible chat endpoint."""
 
-    def __init__(self, base_url: str = DEFAULT_URL, model: str = DEFAULT_MODEL,
+    def __init__(self, base_url: str | None = None, model: str | None = None,
                  timeout: float = TIMEOUT_SECONDS,
                  transport: httpx.AsyncBaseTransport | None = None) -> None:
-        self.base_url = base_url.rstrip("/")
-        self.model = model
+        self.base_url = (default_url() if base_url is None else base_url).rstrip("/")
+        self.model = default_model() if model is None else model
         self.timeout = timeout
         self._transport = transport
         self._headers = auth_headers(self.base_url)
@@ -239,8 +251,8 @@ class ModerationClassifier:
     @classmethod
     def from_env(cls) -> "ModerationClassifier":
         return cls(
-            base_url=os.environ.get("MODERATION_LLM_URL") or DEFAULT_URL,
-            model=os.environ.get("MODERATION_MODEL") or DEFAULT_MODEL,
+            base_url=os.environ.get("MODERATION_LLM_URL") or default_url(),
+            model=os.environ.get("MODERATION_MODEL") or default_model(),
         )
 
     def request_body(self, body: str, *, title: str = "", subject: str = "") -> dict:
@@ -256,7 +268,7 @@ class ModerationClassifier:
             # Qwen3 thinks before answering unless told not to, and a
             # verdict does not need it: thinking multiplied the latency
             # without changing the answers on the calibration set. Kept for
-            # a llama-server; Nebius accepts it for every model measured.
+            # a llama-server; the hosted providers accept it.
             "chat_template_kwargs": {"enable_thinking": False},
         }
 

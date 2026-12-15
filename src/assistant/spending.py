@@ -47,7 +47,8 @@ DEFAULT_VISITOR_CAP_EUR = 1.0
 #: Who the visitors' spend is counted against: all of them, as one.
 VISITORS = "visitors"
 
-#: Nebius bills in dollars. Fixed and rounded: this is a limit, not an invoice.
+#: The hosted provider bills in dollars. Fixed and rounded: this is a limit, not an
+#: invoice.
 EUR_PER_USD = 0.9
 
 #: Long enough to look back on, and no reason to keep it longer.

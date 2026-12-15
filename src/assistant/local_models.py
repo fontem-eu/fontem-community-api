@@ -14,7 +14,8 @@ translated. Model names are proper nouns — "Qwen3 4B" is Qwen3 4B in every
 language — so putting them through i18n would only create 24 opportunities
 to get a product name wrong.
 """
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from typing import cast
 from urllib.parse import urlsplit
 
 #: What a signed-in user's assistant runs unless they chose otherwise, what a
@@ -43,28 +44,82 @@ DEFAULT_ENV = "ASSIST_DEFAULT_MODEL_ID"
 ANON_ENV = "ASSIST_ANON_MODEL_ID"
 
 
-#: Providers of models we pay for ourselves, as opposed to llama-server.
-#: A turn on one of these spends platform money rather than CPU, which is why
-#: `offered()` hides them unless a key is configured.
+#: The hosted provider: models we pay for ourselves, as opposed to llama-server.
+#: A turn on one spends platform money rather than CPU, which is why `offered()`
+#: hides a model unless the provider is configured and serves it.
 #:
-#: It speaks the OpenAI chat-completions protocol at this base. Adding a
-#: second provider is a row here plus an env var, not another branch.
-#: (OpenRouter was one until 2026-10-14, when its only model, the Ox Alpha
-#: preview, was dropped as broken.)
-NEBIUS_PROVIDER = "nebius"
+#: Which provider it is, is configuration and nothing else (owner, 2026-12-15:
+#: switching provider must be "a config-only change"). It speaks the OpenAI
+#: chat-completions protocol at HOSTED_LLM_BASE_URL with HOSTED_LLM_API_KEY, and
+#: HOSTED_LLM_MODELS says which of the models below it serves, under what name,
+#: at what price:
+#:
+#:     {"deepseek-v4.1-flash": {"served_name": "deepseek-4-1-flash-1017",
+#:                              "price_usd": [0.30, 0.012, 1.20]}}
+#:
+#: A model it does not list is not offered: there is no provider default for a
+#: model name or a price. HOSTED_LLM_PROVIDER is its name as readers see it in a
+#: note ("Hosted by Verda"); never in a label. Nebius served these until
+#: 2026-12-15, Verda since. (OpenRouter was a second provider until 2026-10-14.)
+HOSTED_PROVIDER = "hosted"
 
-HOSTED_PROVIDERS: dict[str, dict[str, str]] = {
-    NEBIUS_PROVIDER: {
-        "base_url": "https://api.studio.nebius.com/v1",
-        "env": "NEBIUS_API_KEY",
-    },
-}
+BASE_URL_ENV = "HOSTED_LLM_BASE_URL"
+KEY_ENV = "HOSTED_LLM_API_KEY"
+NAME_ENV = "HOSTED_LLM_PROVIDER"
+MODELS_ENV = "HOSTED_LLM_MODELS"
+#: Whether the provider puts the running usage total in every chunk of a
+#: stream (Nebius did; Verda reports it once, at the end). See
+#: pydantic_ai_client._usage_settings.
+CONTINUOUS_USAGE_ENV = "HOSTED_LLM_CONTINUOUS_USAGE"
 
-#: The caveat shown next to a hosted model.
-_LEAVES_THE_CLUSTER = "Hosted by Nebius — your question leaves the cluster."
+#: The caveat shown next to a hosted model; {provider} is HOSTED_LLM_PROVIDER.
+_LEAVES_THE_CLUSTER = "Hosted by {provider} — your question leaves the cluster."
 
-#: Kept for the call sites that predate HOSTED_PROVIDERS.
-NEBIUS_BASE_URL = HOSTED_PROVIDERS[NEBIUS_PROVIDER]["base_url"]
+
+def _env(name: str) -> str:
+    import os                       # pylint: disable=import-outside-toplevel
+    return os.environ.get(name, "").strip()
+
+
+def hosted_provider_name() -> str:
+    """The hosted provider's name as a reader sees it, or a neutral word."""
+    return _env(NAME_ENV) or "an external provider"
+
+
+def hosted_served_models() -> dict[str, tuple[str, tuple[float, float, float]]]:
+    """Our model id -> (the provider's name for it, its dollar prices per million
+    tokens as (input, cached input, output)). A malformed entry is left out
+    rather than guessed at: a model with no price would be served unmetered."""
+    import json                     # pylint: disable=import-outside-toplevel
+    import logging                  # pylint: disable=import-outside-toplevel
+    raw = _env(MODELS_ENV)
+    if not raw:
+        return {}
+    try:
+        table = json.loads(raw)
+    except ValueError:
+        logging.getLogger(__name__).error("%s is not JSON; no hosted model is offered",
+                                          MODELS_ENV)
+        return {}
+    out: dict[str, tuple[str, tuple[float, float, float]]] = {}
+    for model_id, spec in (table.items() if isinstance(table, dict) else ()):
+        try:
+            served = str(spec["served_name"]).strip()
+            price = tuple(float(x) for x in spec["price_usd"])
+        except (KeyError, TypeError, ValueError):
+            served, price = "", ()
+        if not served or len(price) != 3 or any(x < 0 for x in price):
+            logging.getLogger(__name__).error(
+                "%s: %r needs a served_name and price_usd [input, cached, output]; left out",
+                MODELS_ENV, model_id)
+            continue
+        out[str(model_id).strip().lower()] = (served, price)  # type: ignore[assignment]
+    return out
+
+
+def continuous_usage() -> bool:
+    """Whether the provider streams running usage totals (CONTINUOUS_USAGE_ENV)."""
+    return _env(CONTINUOUS_USAGE_ENV).lower() in ("1", "true", "yes", "on")
 
 
 @dataclass(frozen=True)
@@ -116,9 +171,10 @@ class LocalModel:  # pylint: disable=too-many-instance-attributes
     #: service chooses (ASK_MODEL_ID, ASK_ANON_MODEL_ID): the price of a model is
     #: a decision about who spends it, and the panel's list is open to everyone.
     in_chat: bool = True
-    #: Dollars per million tokens, as (input, cached input, output), from Nebius's
-    #: model list. None for a model that costs us nothing per token. What the daily
-    #: cap counts (src/assistant/spending.py); a test requires it on every hosted one.
+    #: Dollars per million tokens, as (input, cached input, output). None for a
+    #: model that costs us nothing per token. For a hosted model it comes from
+    #: HOSTED_LLM_MODELS, never from here. What the daily cap counts
+    #: (src/assistant/spending.py).
     price_usd: tuple[float, float, float] | None = None
 
     @property
@@ -135,17 +191,18 @@ class LocalModel:  # pylint: disable=too-many-instance-attributes
 #: as an entry with no `provider`; `resolve_route` still serves those from
 #: llama-server.
 #:
-#: The label carries the provider because the user is choosing where their
-#: question goes, not only how good the answer is: a turn on one of these
-#: leaves the cluster.
+#: The label is the model's name alone (owner, 2026-12-15): where a question
+#: goes is said once, in the note beside it and in the privacy policy, by the
+#: provider's configured name. A hosted entry has no served name or price of
+#: its own: the provider's configuration gives both (HOSTED_LLM_MODELS).
 #:
 #: DeepSeek V4.1 Flash is the one people get (owner, 2026-11-04 and 2026-11-17).
 #: The others stay for the evaluation harness and ASK_MODEL_ID, with in_chat=False.
 LOCAL_MODELS: tuple[LocalModel, ...] = (
     LocalModel(
-        id="qwen3-30b", label="Qwen3 30B A3B [nebius]",
-        served_name="Qwen/Qwen3-30B-A3B-Instruct-2507",
-        provider=NEBIUS_PROVIDER, price_usd=(0.1, 0.1, 0.3),
+        id="qwen3-30b", label="Qwen3 30B A3B",
+        served_name="",
+        provider=HOSTED_PROVIDER,
         # Hosted throughput is not ours to measure and varies with their load.
         # The figure is indicative, not a promise like the local ones.
         tokens_per_second=60, context_tokens=131072,
@@ -153,29 +210,29 @@ LOCAL_MODELS: tuple[LocalModel, ...] = (
         note=_LEAVES_THE_CLUSTER,
     ),
     LocalModel(
-        id="gpt-oss-120b", label="GPT-OSS 120B [nebius]",
-        served_name="openai/gpt-oss-120b",
-        provider=NEBIUS_PROVIDER, price_usd=(0.15, 0.1, 0.6),
+        id="gpt-oss-120b", label="GPT-OSS 120B",
+        served_name="",
+        provider=HOSTED_PROVIDER,
         tokens_per_second=45, context_tokens=131072,
         in_chat=False,
-        note="Hosted by Nebius. Fastest of these, and the least reliable at "
-             "opening pages: it never navigated in our evaluation.",
+        note="Fastest of these, and the least reliable at opening pages: it "
+             "never navigated in our evaluation.",
     ),
     LocalModel(
-        id="qwen3.5-397b", label="Qwen3.5 397B A17B [nebius]",
-        served_name="Qwen/Qwen3.5-397B-A17B",
-        provider=NEBIUS_PROVIDER, price_usd=(0.6, 0.12, 3.6),
+        id="qwen3.5-397b", label="Qwen3.5 397B A17B",
+        served_name="",
+        provider=HOSTED_PROVIDER,
         tokens_per_second=40, context_tokens=131072,
         reasoning=True, eval_max_rounds=12, eval_max_tokens=4000,
         reply_max_tokens=32_000,
         in_chat=False,
-        note="Hosted by Nebius. Thorough but long-winded: it took 122 tool "
-             "calls across our evaluation fixture where the 8B took 15.",
+        note="Thorough but long-winded: it took 122 tool calls across our "
+             "evaluation fixture where the 8B took 15.",
     ),
     LocalModel(
-        id="minimax-m3", label="MiniMax M3 [nebius]",
-        served_name="MiniMaxAI/MiniMax-M3",
-        provider=NEBIUS_PROVIDER, price_usd=(0.3, 0.06, 1.2),
+        id="minimax-m3", label="MiniMax M3",
+        served_name="",
+        provider=HOSTED_PROVIDER,
         # 1M, not the 131072 this said until 2026-09-01. Read back from
         # the provider (GET /v1/models?verbose=true reports
         # context_length 1048576 for MiniMaxAI/MiniMax-M3, a 428B MoE
@@ -190,33 +247,32 @@ LOCAL_MODELS: tuple[LocalModel, ...] = (
         note=_LEAVES_THE_CLUSTER,
     ),
     LocalModel(
-        id=HOSTED_DEFAULT_ID, label="DeepSeek V4.1 Flash [nebius]",
-        served_name="deepseek-ai/DeepSeek-V4.1-Flash-1017",
-        provider=NEBIUS_PROVIDER, price_usd=(0.3, 0.006, 1.2),
+        id=HOSTED_DEFAULT_ID, label="DeepSeek V4.1 Flash",
+        served_name="",
+        provider=HOSTED_PROVIDER,
         tokens_per_second=40, context_tokens=1048576,
         reasoning=True, eval_max_rounds=12, eval_max_tokens=4000,
         reply_max_tokens=32_000,
         note=_LEAVES_THE_CLUSTER,
     ),
     LocalModel(
-        id="kimi-k3", label="Kimi K3 [nebius]",
-        served_name="moonshotai/Kimi-K3",
-        provider=NEBIUS_PROVIDER, price_usd=(3.0, 0.3, 15.0),
+        id="kimi-k3", label="Kimi K3",
+        served_name="",
+        provider=HOSTED_PROVIDER,
         tokens_per_second=40, context_tokens=1048576,
         reasoning=True, eval_max_rounds=12, eval_max_tokens=4000,
         reply_max_tokens=32_000, in_chat=False,
-        note="Hosted by Nebius. About $0.56 an answer.",
+        note="About $0.56 an answer (Nebius's prices, 2026-11).",
     ),
     LocalModel(
-        id="glm-5.1", label="GLM 5.1 [nebius]",
-        served_name="zai-org/GLM-5.1",
-        provider=NEBIUS_PROVIDER, price_usd=(1.4, 0.26, 4.4),
+        id="glm-5.1", label="GLM 5.1",
+        served_name="",
+        provider=HOSTED_PROVIDER,
         tokens_per_second=25, context_tokens=131072,
         reasoning=True, eval_max_rounds=12, eval_max_tokens=4000,
         reply_max_tokens=32_000,
         in_chat=False,
-        note="Hosted by Nebius. Scored worst of these on sticking to figures "
-             "the tools returned.",
+        note="Scored worst of these on sticking to figures the tools returned.",
     ),
 )
 
@@ -270,7 +326,27 @@ def resolve(model_id: str | None) -> LocalModel:
     that refuses to answer because of a stale row is worse than one that
     quietly uses the default.
     """
-    return _BY_ID.get((model_id or "").strip().lower(), _BY_ID[DEFAULT_MODEL_ID])
+    return configured(_BY_ID.get((model_id or "").strip().lower(), _BY_ID[DEFAULT_MODEL_ID]))
+
+
+def configured(model: LocalModel) -> LocalModel:
+    """`model` as this deployment serves it. A hosted one gets the provider's
+    name for it and its price from HOSTED_LLM_MODELS, or neither where the
+    provider does not serve it (and then it is not offered)."""
+    if not model.hosted:
+        return model
+    served = hosted_served_models().get(model.id)
+    name, price = served if served else ("", None)
+    return cast(LocalModel, replace(model, served_name=name, price_usd=price))
+
+
+def available(model: LocalModel) -> bool:
+    """Whether a turn on `model` can be served here: a local one always, a
+    hosted one where the provider is configured and serves it."""
+    if not model.hosted:
+        return True
+    return bool(hosted_key(model.provider) and hosted_base_url(model.provider)
+                and model.id in hosted_served_models())
 
 
 def is_known(model_id: str | None) -> bool:
@@ -294,14 +370,12 @@ def is_known(model_id: str | None) -> bool:
     # preference for one would leave the user selected on a model that cannot
     # answer — the same reason `offered()` hides it. Nor is one taken off the
     # list: a row still naming it moves to the default (`default_for_people`).
-    return model.in_chat and (not model.hosted or bool(hosted_key(model.provider)))
+    return model.in_chat and available(model)
 
 
-def hosted_key(provider: str) -> str:
-    """The platform's key for a hosted provider, or "" if none is configured."""
-    import os                       # pylint: disable=import-outside-toplevel
-    spec = HOSTED_PROVIDERS.get(provider)
-    return os.environ.get(spec["env"], "").strip() if spec else ""
+def hosted_key(provider: str = HOSTED_PROVIDER) -> str:
+    """The platform's key for the hosted provider, or "" if none is configured."""
+    return _env(KEY_ENV) if provider == HOSTED_PROVIDER else ""
 
 
 def hosted_key_for(url: str) -> str:
@@ -309,18 +383,17 @@ def hosted_key_for(url: str) -> str:
     none does. Matched on scheme and host, so a provider's key goes to that
     provider and nowhere else: not to the scripted moderator testing points the
     discussion worker at, not to a llama-server."""
-    origin = urlsplit(url)[:2]
-    for provider, spec in HOSTED_PROVIDERS.items():
-        if urlsplit(spec["base_url"])[:2] == origin:
-            return hosted_key(provider)
+    base = hosted_base_url()
+    if base and urlsplit(base)[:2] == urlsplit(url)[:2]:
+        return hosted_key()
     return ""
 
 
-def hosted_base_url(provider: str) -> str:
-    """Where a turn on this provider is sent. "" for an unknown provider,
-    which `resolve_route` treats as "not available" rather than guessing."""
-    spec = HOSTED_PROVIDERS.get(provider)
-    return spec["base_url"] if spec else ""
+def hosted_base_url(provider: str = HOSTED_PROVIDER) -> str:
+    """Where a turn on the hosted provider is sent, without a trailing slash.
+    "" when none is configured, which `resolve_route` treats as "not
+    available" rather than guessing."""
+    return _env(BASE_URL_ENV).rstrip("/") if provider == HOSTED_PROVIDER else ""
 
 
 def offered() -> tuple[LocalModel, ...]:
@@ -332,8 +405,7 @@ def offered() -> tuple[LocalModel, ...]:
     the model is not configured (`resolve_route`), the same way the scripted
     e2e model appears only where it is configured.
     """
-    return tuple(m for m in LOCAL_MODELS
-                 if m.in_chat and (not m.hosted or hosted_key(m.provider)))
+    return tuple(configured(m) for m in LOCAL_MODELS if m.in_chat and available(m))
 
 
 def as_dicts() -> list[dict]:
@@ -344,7 +416,7 @@ def as_dicts() -> list[dict]:
             "label": m.label,
             "tokens_per_second": m.tokens_per_second,
             "context_tokens": m.context_tokens,
-            "note": m.note,
+            "note": m.note.format(provider=hosted_provider_name()) if m.hosted else m.note,
             # The UI shows a different affordance for a model that leaves the
             # cluster; it should not have to parse the label to know.
             "hosted": m.hosted,

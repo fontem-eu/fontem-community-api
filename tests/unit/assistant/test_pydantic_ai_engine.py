@@ -84,7 +84,7 @@ async def test_missing_message_fails_like_the_other_engines():
 
 @pytest.mark.asyncio
 async def test_an_unconfigured_model_is_reported_and_the_stream_still_ends(monkeypatch):
-    monkeypatch.delenv("NEBIUS_API_KEY", raising=False)
+    monkeypatch.delenv("HOSTED_LLM_API_KEY", raising=False)
     client = pai.PydanticAIProxyClient(local_url="")
     body = "".join([e async for e in client.stream({"message": "hi"})])
     assert "event: error" in body

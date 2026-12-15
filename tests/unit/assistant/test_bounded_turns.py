@@ -457,12 +457,20 @@ def _route(base_url):
     return tool_runtime.Route(base_url=base_url, api_key="k", model="m", local=False, timeout=1.0)
 
 
-def test_nebius_is_told_its_usage_is_running_totals():
+def test_a_provider_that_streams_running_totals_is_told_so(monkeypatch):
+    """HOSTED_LLM_CONTINUOUS_USAGE: Nebius put the running total in every chunk."""
     # pylint: disable=protected-access
-    assert pai._usage_settings(_route(local_models.NEBIUS_BASE_URL)) == {
+    monkeypatch.setenv("HOSTED_LLM_CONTINUOUS_USAGE", "true")
+    assert pai._usage_settings(_route(local_models.hosted_base_url())) == {
         "openai_continuous_usage_stats": True}
-    assert pai._usage_settings(_route(local_models.NEBIUS_BASE_URL + "/")) == {
+    assert pai._usage_settings(_route(local_models.hosted_base_url() + "/")) == {
         "openai_continuous_usage_stats": True}
+
+
+def test_a_provider_reporting_usage_once_is_not_sent_the_option():
+    """Verda reports usage once, at the end of the stream: off unless configured."""
+    # pylint: disable=protected-access
+    assert not pai._usage_settings(_route(local_models.hosted_base_url()))
 
 
 def test_nobody_else_is_sent_an_option_they_may_refuse():

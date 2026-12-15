@@ -95,21 +95,21 @@ class TestConfiguration:
         check = QuestionCheck.from_env()
         assert (check.base_url, check.model) == ("http://nonprod", "qwen3-1.7b-q4_k_m")
 
-    def test_it_defaults_to_the_moderators_model_on_nebius(self, monkeypatch):
+    def test_it_defaults_to_the_moderators_model_on_the_hosted_provider(self, monkeypatch):
         for name in ("ASK_CHECK_LLM_URL", "ASK_CHECK_MODEL", "MODERATION_LLM_URL",
                      "MODERATION_MODEL"):
             monkeypatch.delenv(name, raising=False)
         check = QuestionCheck.from_env()
-        assert (check.base_url, check.model) == ("https://api.studio.nebius.com",
-                                                 "deepseek-ai/DeepSeek-V4.1-Flash-1017")
+        assert (check.base_url, check.model) == ("https://inference.test-provider.example",
+                                                 "deepseek-test-flash")
 
     @pytest.mark.parametrize("base_url, expected", [
-        ("https://api.studio.nebius.com", "Bearer nebius-secret"),
+        ("https://inference.test-provider.example", "Bearer platform-secret"),
         ("http://fontem-community-api.fontem-dast.svc.cluster.local:8001/mock-llm/moderation",
          None),
     ])
-    def test_the_platform_key_goes_to_nebius_only(self, monkeypatch, base_url, expected):
-        monkeypatch.setenv("NEBIUS_API_KEY", "nebius-secret")
+    def test_the_platform_key_goes_to_the_hosted_provider_only(self, monkeypatch, base_url, expected):
+        monkeypatch.setenv("HOSTED_LLM_API_KEY", "platform-secret")
         sent = []
 
         def reply(request: httpx.Request) -> httpx.Response:

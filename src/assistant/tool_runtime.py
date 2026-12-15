@@ -324,7 +324,8 @@ def _platform_hosted(chosen) -> Route | None:
         return None
     platform_key = local_models.hosted_key(chosen.provider)
     base = local_models.hosted_base_url(chosen.provider)
-    if not (platform_key and base):
+    chosen = local_models.configured(chosen)
+    if not (platform_key and base and chosen.served_name):
         return None
     # Our key, our bill, and the same timeout gap as any hosted provider.
     return Route(base, platform_key, chosen.served_name,

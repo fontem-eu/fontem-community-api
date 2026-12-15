@@ -17,7 +17,7 @@ import json
 from pathlib import Path
 
 from src.services.discussion_moderation import (
-    DEFAULT_MODEL, DEFAULT_URL, ModerationClassifier, ModerationError,
+    ModerationClassifier, ModerationError, default_model, default_url,
 )
 
 HERE = Path(__file__).resolve().parent
@@ -56,8 +56,8 @@ def _report(rows: list[dict]) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--url", default=DEFAULT_URL)
-    parser.add_argument("--model", default=DEFAULT_MODEL)
+    parser.add_argument("--url", default=default_url())
+    parser.add_argument("--model", default=default_model())
     parser.add_argument("--dataset", default=str(HERE / "dataset.jsonl"))
     args = parser.parse_args()
     _report(asyncio.run(_run(args.url, args.model, Path(args.dataset))))
