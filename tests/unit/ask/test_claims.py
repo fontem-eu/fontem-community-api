@@ -8,7 +8,7 @@ import json
 import httpx
 
 from src.ask import claims as claims_module
-from src.ask.claims import Claim, ClaimExtractor, ClaimsUnavailable, ask_message, scope_block
+from src.ask.claims import ListedClaim, ClaimExtractor, ClaimsUnavailable, ask_message, scope_block
 
 CATALOGUE = {
     "producers": [{"label": "European Parliament debates and votes",
@@ -44,7 +44,7 @@ def extractor(reply_content, status=200):
         if status != 200:
             return httpx.Response(status, text="busy")
         return httpx.Response(200, json={"choices": [{"message": {"content": reply_content}}]})
-    return ClaimExtractor("http://llm", "m", catalogue_url="http://api/catalogue",
+    return ClaimExtractor("https://llm.invalid", "m", catalogue_url="https://api.invalid/catalogue",
                           transport=httpx.MockTransport(reply)), seen
 
 
@@ -83,7 +83,7 @@ def test_no_list_is_an_error_not_an_empty_answer():
 
 
 def test_step_two_asks_the_open_question_about_the_claim():
-    claim = Claim(quote="q", claim="Food prices rose by almost 30%.",
+    claim = ListedClaim(quote="q", claim="Food prices rose by almost 30%.",
                   question="How much did food prices rise in Sweden?", in_scope=True)
     message = ask_message(claim, "2026-02-12", "https://www.europarl.europa.eu/doceo/x")
     assert message.startswith("How much did food prices rise in Sweden?")

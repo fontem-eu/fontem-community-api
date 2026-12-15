@@ -27,6 +27,7 @@ from dataclasses import asdict, dataclass
 import httpx
 
 from src.ask.harness import compose_message
+from src.assistant.tool_runtime import _DEFAULT_GMR_API as DEFAULT_GMR_API
 from src.services.discussion_moderation import auth_headers, default_model, default_url
 
 logger = logging.getLogger(__name__)
@@ -69,7 +70,7 @@ Answer with JSON only: {"claims": [{"quote": "<the words in the text>", \
 
 
 @dataclass(frozen=True)
-class Claim:
+class ListedClaim:
     """One checkable claim in a text."""
 
     quote: str
@@ -115,7 +116,7 @@ def user_message(text: str, said_on: str = "", source: str = "") -> str:
     return "\n".join(lines)
 
 
-def parse(content: str) -> list[Claim]:
+def parse(content: str) -> list[ListedClaim]:
     """The model's list, kept only where each claim has its parts."""
     data = json.loads(content)
     claims = data.get("claims") if isinstance(data, dict) else None
@@ -128,12 +129,12 @@ def parse(content: str) -> list[Claim]:
         claim = str(item.get("claim") or "").strip()
         question = str(item.get("question") or "").strip()
         if claim and question:
-            out.append(Claim(quote=str(item.get("quote") or "").strip(), claim=claim,
+            out.append(ListedClaim(quote=str(item.get("quote") or "").strip(), claim=claim,
                              question=question, in_scope=item.get("in_scope") is not False))
     return out
 
 
-def ask_message(claim: Claim, said_on: str = "", source_url: str = "") -> str:
+def ask_message(claim: ListedClaim, said_on: str = "", source_url: str = "") -> str:
     """Step two: one claim, as the fact check the agent is asked. The open
     question leads; the claim is quoted as the text to check."""
     quote = claim.claim if not said_on.strip() else f"{claim.claim} (said on {said_on.strip()})"
@@ -159,7 +160,7 @@ class ClaimExtractor:
     @classmethod
     def from_env(cls) -> "ClaimExtractor":
         """ASK_CLAIMS_* first, then the question check's model."""
-        gmr = os.environ.get("GMR_API_INTERNAL", "http://fontem-api").rstrip("/")
+        gmr = os.environ.get("GMR_API_INTERNAL", DEFAULT_GMR_API).rstrip("/")
         return cls(
             base_url=(os.environ.get("ASK_CLAIMS_LLM_URL") or os.environ.get("ASK_CHECK_LLM_URL")
                       or default_url()),
@@ -192,7 +193,7 @@ class ClaimExtractor:
             "response_format": {"type": "json_object"},
         }
 
-    async def extract(self, text: str, said_on: str = "", source: str = "") -> list[Claim]:
+    async def extract(self, text: str, said_on: str = "", source: str = "") -> list[ListedClaim]:
         body = self.request_body(await self.scope(), text, said_on, source)
         try:
             async with httpx.AsyncClient(timeout=self.timeout, transport=self._transport) as client:

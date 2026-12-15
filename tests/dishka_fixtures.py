@@ -392,7 +392,7 @@ class InMemoryProvider(Provider):  # pylint: disable=too-many-public-methods
 
     @provide(scope=Scope.APP)
     def claim_extractor(self) -> ClaimExtractor:
-        return self._svc.setdefault("claim_extractor", ClaimExtractor("http://llm", "m"))
+        return self._svc.setdefault("claim_extractor", ClaimExtractor("https://llm.invalid", "m"))
 
     @provide(scope=Scope.REQUEST)
     def ask_allowance(self) -> Allowance:
