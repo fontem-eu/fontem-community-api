@@ -168,3 +168,10 @@ class TestSitemap:
             assert f"/sitemap-contracts-{code}.xml" in body, code
             assert f"/sitemap-grants-{code}.xml" in body, code
         assert "/sitemap-lobbyists.xml" in body
+
+    def test_index_lists_the_politicians_and_core_the_debates(self, client, services):
+        """Politician pages are open to search engines since 2026-12-14 (fontem-web
+        renders them; fontem-api lists who is a politician). The debates page is
+        public like the petitions page."""
+        assert "/sitemap-politicians.xml" in client.get("/sitemap.xml").text
+        assert "<loc>https://dargle.eu/debates</loc>" in client.get("/sitemap-core.xml").text

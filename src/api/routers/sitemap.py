@@ -11,7 +11,8 @@ Shards:
   - stories     — every public data story
   - answers     — every public structured answer (src/ask/answers.py)
   - entities    — companies, authorities, contracts and cohesion grants per
-                  country, and the lobbyists: served by fontem-api, named here
+                  country, the lobbyists and the politicians: served by
+                  fontem-api, named here
 
 Everything is rendered fresh on request. At current volume (thousands
 of reports, not millions) that's well under the response budget.  If
@@ -66,6 +67,7 @@ _CORE_ROUTES: list[tuple[str, str]] = [
     ("/briefings", "daily"),
     ("/discussions", "daily"),
     ("/petitions", "weekly"),
+    ("/debates", "weekly"),
     ("/about", "monthly"),
     ("/help", "monthly"),
     ("/development", "monthly"),
@@ -132,6 +134,9 @@ def sitemap_index() -> Response:
         *(f"{_CANONICAL_URL}/sitemap-contracts-{c}.xml" for c in ENTITY_COUNTRIES),
         *(f"{_CANONICAL_URL}/sitemap-grants-{c}.xml" for c in ENTITY_COUNTRIES),
         f"{_CANONICAL_URL}/sitemap-lobbyists.xml",
+        # Members of the European Parliament and others in office who spoke
+        # there (the owner opened their pages to search engines, 2026-12-14).
+        f"{_CANONICAL_URL}/sitemap-politicians.xml",
     ]
     items = "\n".join(
         f"  <sitemap><loc>{escape(u)}</loc><lastmod>{today}</lastmod></sitemap>"
