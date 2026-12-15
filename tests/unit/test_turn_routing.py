@@ -22,7 +22,7 @@ PLATFORM_KEY = "platform-key"
 
 @pytest.fixture(autouse=True)
 def _a_deployment_with_the_platform_key(monkeypatch):
-    monkeypatch.setenv("NEBIUS_API_KEY", PLATFORM_KEY)
+    monkeypatch.setenv("HOSTED_LLM_API_KEY", PLATFORM_KEY)
 
 
 def _route(cred=None, *, local_url=LOCAL, local_model_id=None,
@@ -35,7 +35,7 @@ def _route(cred=None, *, local_url=LOCAL, local_model_id=None,
 
 
 def _is_the_built_in(route) -> bool:
-    return (route.base_url == local_models.NEBIUS_BASE_URL
+    return (route.base_url == local_models.hosted_base_url()
             and route.model == resolve(DEFAULT_MODEL_ID).served_name
             and route.api_key == PLATFORM_KEY and route.local is False)
 
@@ -123,7 +123,7 @@ def test_falls_back_to_a_user_key_when_no_local_server_is_configured():
 
 
 def test_no_platform_key_and_no_user_key_is_unroutable(monkeypatch):
-    monkeypatch.delenv("NEBIUS_API_KEY")
+    monkeypatch.delenv("HOSTED_LLM_API_KEY")
     route, err = _route({})
     assert route is None
     assert err, "the caller needs something to render"

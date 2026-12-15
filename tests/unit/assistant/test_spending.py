@@ -40,8 +40,16 @@ class TestCost:
     @pytest.mark.parametrize("model", [m for m in local_models.LOCAL_MODELS if m.hosted],
                              ids=lambda m: m.id)
     def test_every_model_we_pay_for_has_a_price(self, model):
-        """One without a price would run uncounted and past the cap."""
-        assert model.price_usd is not None
+        """One without a price would run uncounted and past the cap: the provider's
+        configuration gives each model it serves a price, or it is not served."""
+        assert local_models.configured(model).price_usd is not None
+
+    def test_a_model_the_provider_does_not_price_is_not_served(self, monkeypatch):
+        monkeypatch.setenv("HOSTED_LLM_MODELS",
+                           '{"deepseek-v4.1-flash": {"served_name": "x"}, "kimi-k3": 3}')
+        assert not local_models.hosted_served_models()
+        assert not local_models.available(local_models.resolve(DEEPSEEK))
+        assert not local_models.offered()
 
 
 class TestCap:

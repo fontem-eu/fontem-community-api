@@ -101,7 +101,7 @@ async def test_missing_message_fails_the_same_way_as_the_native_engine():
 @pytest.mark.asyncio
 async def test_an_unconfigured_model_is_reported_not_crashed(monkeypatch):
     """Fails the turn legibly rather than raising into the SSE stream."""
-    monkeypatch.delenv("NEBIUS_API_KEY", raising=False)
+    monkeypatch.delenv("HOSTED_LLM_API_KEY", raising=False)
     client = lg.LangGraphProxyClient(local_url="")
     events = [e async for e in client.stream({"message": "hi"})]
     body = "".join(events)

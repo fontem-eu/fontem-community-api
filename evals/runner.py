@@ -460,7 +460,9 @@ async def main() -> int:
             spec["_ground_truth"] = resolved
             print(f"ground truth {spec['id']}: {resolved}", flush=True)
 
-    by_served = {m.served_name: m for m in local_models.LOCAL_MODELS}
+    # As this deployment's hosted provider names them (HOSTED_LLM_MODELS).
+    by_served = {c.served_name: c for c in map(local_models.configured, local_models.LOCAL_MODELS)
+                 if c.served_name}
 
     def tier_of(served: str):
         """(compact, prefill_schema) for one served model name.

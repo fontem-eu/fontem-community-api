@@ -11,7 +11,7 @@ reach an environment before an image that has src/jobs/moderation_worker.py.
 Each environment turns it on when its image can run it.
 
 Where it sends posts is per environment. Production: the code's default,
-DeepSeek V4.1 Flash on Nebius since 2026-12-05 (the cluster's llama-server was
+DeepSeek V4.1 Flash on the hosted provider since 2026-12-05 (the cluster's llama-server was
 retired). testing and staging: the scripted moderator this same service serves
 at /mock-llm/moderation (only mounted where ASSIST_MOCK_MODEL is set), so the
 e2e gate decides each post's verdict and spends nothing.
@@ -62,15 +62,10 @@ spec:
               value: {{ .Values.moderation.llmUrl | default "" | quote }}
             - name: MODERATION_MODEL
               value: {{ .Values.moderation.model | default "" | quote }}
-            # Sent to Nebius only, never to the scripted moderator. Optional:
-            # without it Nebius refuses every check and each post, after the
-            # worker's retries, waits for a person.
-            - name: NEBIUS_API_KEY
-              valueFrom:
-                secretKeyRef:
-                  name: {{ .Values.nebiusSecretName | default "nebius-api" }}
-                  key: NEBIUS_API_KEY
-                  optional: true
+            # The hosted provider: the key goes to it only, never to the
+            # scripted moderator. Without it the provider refuses every check
+            # and each post, after the worker's retries, waits for a person.
+            {{- include "capi.hostedLlmEnv" . | nindent 12 }}
           resources:
             requests:
               cpu: "20m"

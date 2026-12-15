@@ -38,10 +38,27 @@ sandbox:
 # The discussion moderation worker. Off by default for the same reason as
 # feedRefresh: the chart and the image advance independently, so each
 # environment turns it on once its image contains src/jobs/moderation_worker.
-# llmUrl / model default to the code's (DeepSeek V4.1 Flash on Nebius); testing
+# llmUrl / model default to the hosted provider's DeepSeek V4.1 Flash; testing
 # and staging point llmUrl at the scripted moderator (/mock-llm/moderation).
 moderation:
   enabled: false
+
+# The hosted LLM provider for the assistant, answers, fact checks and
+# moderation (templates/_hosted_llm.tpl). Empty: no hosted model is offered.
+# A provider is chosen per environment, e.g.:
+#   provider: Verda                         # as readers see it, in notes
+#   baseUrl: https://inference.verda.com/v1
+#   models:                                 # our id -> its name there, $/Mtok
+#     deepseek-v4.1-flash: {served_name: deepseek-4-1-flash-1017,
+#                           price_usd: [0.30, 0.012, 1.20]}
+#   secretName: hosted-llm-api              # key API_KEY
+hostedLlm:
+  provider: ""
+  baseUrl: ""
+  models: {}
+  continuousUsage: false
+  secretName: hosted-llm-api
+  secretKey: API_KEY
 
 # Ask Dargle: the search bar's answers (src/ask). Empty values keep the
 # code's defaults; see the env block in templates/deployment.yaml.
@@ -52,7 +69,7 @@ ask:
   routerLlmUrl: ""
   linguisticsUrl: ""
   # The question check's model; empty falls back to moderation.llmUrl /
-  # moderation.model, then to the moderator's default (DeepSeek on Nebius).
+  # moderation.model, then to the moderator's default (DeepSeek on the hosted provider).
   checkLlmUrl: ""
   checkModel: ""
 

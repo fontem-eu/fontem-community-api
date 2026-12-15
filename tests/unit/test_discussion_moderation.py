@@ -81,13 +81,13 @@ def test_the_policy_protects_criticism_and_names_what_is_blocked():
         assert phrase in SYSTEM_PROMPT
 
 
-def test_from_env_defaults_to_deepseek_on_nebius(monkeypatch):
+def test_from_env_defaults_to_deepseek_on_the_hosted_provider(monkeypatch):
     monkeypatch.delenv("MODERATION_LLM_URL", raising=False)
     monkeypatch.delenv("MODERATION_MODEL", raising=False)
     classifier = ModerationClassifier.from_env()
-    assert classifier.base_url == "https://api.studio.nebius.com"
-    # Nebius's id; it does not know the assistant picker's "deepseek-v4.1-flash".
-    assert classifier.model == "deepseek-ai/DeepSeek-V4.1-Flash-1017"
+    assert classifier.base_url == "https://inference.test-provider.example"
+    # The provider's name for it, from HOSTED_LLM_MODELS, not the picker's id.
+    assert classifier.model == "deepseek-test-flash"
 
 
 def _authorization_sent(base_url: str) -> str | None:
@@ -103,24 +103,24 @@ def _authorization_sent(base_url: str) -> str | None:
     return seen["authorization"]
 
 
-def test_the_platform_key_goes_to_nebius(monkeypatch):
-    monkeypatch.setenv("NEBIUS_API_KEY", "nebius-secret")
-    assert _authorization_sent("https://api.studio.nebius.com") == "Bearer nebius-secret"
+def test_the_platform_key_goes_to_the_hosted_provider(monkeypatch):
+    monkeypatch.setenv("HOSTED_LLM_API_KEY", "platform-secret")
+    assert _authorization_sent("https://inference.test-provider.example") == "Bearer platform-secret"
 
 
 @pytest.mark.parametrize("base_url", [
     "http://fontem-community-api.fontem-testing.svc.cluster.local:8001/mock-llm/moderation",
     "http://llama-server-nonprod.llm-service.svc.cluster.local:8080",
-    "https://api.studio.nebius.com.example.org",
-    "http://api.studio.nebius.com",
+    "https://inference.test-provider.example.org",
+    "http://inference.test-provider.example",
 ])
 def test_the_platform_key_goes_nowhere_else(monkeypatch, base_url):
-    monkeypatch.setenv("NEBIUS_API_KEY", "nebius-secret")
+    monkeypatch.setenv("HOSTED_LLM_API_KEY", "platform-secret")
     assert _authorization_sent(base_url) is None
 
 
-def test_without_a_key_nebius_refuses_and_that_is_an_error(monkeypatch):
-    monkeypatch.delenv("NEBIUS_API_KEY", raising=False)
+def test_without_a_key_the_provider_refuses_and_that_is_an_error(monkeypatch):
+    monkeypatch.delenv("HOSTED_LLM_API_KEY", raising=False)
 
     def handler(request: httpx.Request) -> httpx.Response:
         assert "authorization" not in request.headers

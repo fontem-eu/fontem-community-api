@@ -241,12 +241,12 @@ def test_budgets_come_from_the_model_registry():
     per-model budgets; a served name it does not know is assumed frontier.
     """
     from src.assistant import local_models  # pylint: disable=import-outside-toplevel
-    by_served = {m.served_name: m for m in local_models.LOCAL_MODELS}
+    by_served = {c.served_name: c for c in map(local_models.configured, local_models.LOCAL_MODELS)}
     # A direct answerer keeps the short leash (the dataclass defaults; the local
     # 1.7B was the last registry entry on them until 2026-11-17).
-    direct = by_served["Qwen/Qwen3-30B-A3B-Instruct-2507"]
+    direct = by_served["qwen-test-30b"]
     assert (direct.eval_max_rounds, direct.eval_max_tokens) == (6, 900)
-    mm = by_served["MiniMaxAI/MiniMax-M3"]
+    mm = by_served["minimax-test-m3"]
     assert mm.reasoning
     assert mm.eval_max_rounds >= 12 and mm.eval_max_tokens >= 4000
     module = _runner_module()

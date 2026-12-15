@@ -67,9 +67,9 @@ def test_restraint_is_measured_with_usefulness():
 
 def test_the_judge_is_a_model_we_can_price():
     from src.assistant import local_models  # pylint: disable=import-outside-toplevel
-    served = {m.served_name: m for m in local_models.LOCAL_MODELS}
-    judge = served.get(_fixture()["judge_model"])
-    assert judge is not None and judge.price_usd, "a judge we cannot meter is not prudent"
+    judge = local_models.resolve(_fixture()["judge_model"])
+    assert judge.id == _fixture()["judge_model"], "the judge must be a model we know"
+    assert judge.price_usd, "a judge we cannot meter is not prudent"
 
 
 def test_cost_is_counted_from_the_providers_own_counts():

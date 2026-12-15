@@ -22,7 +22,7 @@ from src.assistant.local_models import (
 
 
 def test_the_default_is_one_of_the_offered_models(monkeypatch):
-    monkeypatch.setenv("NEBIUS_API_KEY", "x")
+    monkeypatch.setenv("HOSTED_LLM_API_KEY", "x")
     assert is_known(DEFAULT_MODEL_ID)
 
 
@@ -62,8 +62,8 @@ def test_only_models_that_can_use_tools_are_offered():
 
 
 def test_a_known_id_resolves_to_its_served_name():
-    assert resolve("deepseek-v4.1-flash").served_name == "deepseek-ai/DeepSeek-V4.1-Flash-1017"
-    assert resolve("minimax-m3").served_name == "MiniMaxAI/MiniMax-M3"
+    assert resolve("deepseek-v4.1-flash").served_name == "deepseek-test-flash"
+    assert resolve("minimax-m3").served_name == "minimax-test-m3"
 
 
 def test_no_local_model_is_offered():
@@ -138,7 +138,7 @@ def test_the_offered_list_says_nothing_about_whether_it_applies():
 
 
 def test_a_model_only_the_service_chooses_is_not_in_the_panels_list(monkeypatch):
-    monkeypatch.setenv("NEBIUS_API_KEY", "x")
+    monkeypatch.setenv("HOSTED_LLM_API_KEY", "x")
     offered = {m.id for m in local_models.offered()}
     assert offered == {"deepseek-v4.1-flash"}
 
@@ -160,7 +160,7 @@ def _preference(stored=None) -> str:
 class TestWhatASignedInUserGets:
     @pytest.fixture(autouse=True)
     def _a_deployment_with_a_key(self, monkeypatch):
-        monkeypatch.setenv("NEBIUS_API_KEY", "x")
+        monkeypatch.setenv("HOSTED_LLM_API_KEY", "x")
         monkeypatch.delenv(local_models.DEFAULT_ENV, raising=False)
 
     def test_with_no_choice_deepseek(self):
@@ -188,14 +188,14 @@ class TestWhatASignedInUserGets:
     def test_with_no_key_still_deepseek(self, monkeypatch):
         # Nothing to fall back to: the turn fails saying the model is not
         # configured here (test_turn_routing), rather than quietly using another.
-        monkeypatch.delenv("NEBIUS_API_KEY")
+        monkeypatch.delenv("HOSTED_LLM_API_KEY")
         assert _preference() == "deepseek-v4.1-flash"
 
 
 class TestWhatAVisitorGets:
     @pytest.fixture(autouse=True)
     def _a_deployment_with_a_key(self, monkeypatch):
-        monkeypatch.setenv("NEBIUS_API_KEY", "x")
+        monkeypatch.setenv("HOSTED_LLM_API_KEY", "x")
         monkeypatch.delenv(local_models.ANON_ENV, raising=False)
         monkeypatch.delenv("ASSIST_MOCK_MODEL", raising=False)
 
@@ -219,5 +219,5 @@ class TestWhatAVisitorGets:
 
 
 def test_the_service_can_still_use_it():
-    assert local_models.resolve("kimi-k3").served_name == "moonshotai/Kimi-K3"
+    assert local_models.resolve("kimi-k3").served_name == "kimi-test-k3"
     assert local_models.resolve("deepseek-v4.1-flash").reasoning is True

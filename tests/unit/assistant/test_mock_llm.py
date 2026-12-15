@@ -344,13 +344,13 @@ class TestRouting:
         # A half-configured environment must not send a turn to a dead
         # address; it gets the default model instead.
         route, _ = self._route(mock_url="")
-        assert route.base_url == local_models.NEBIUS_BASE_URL
+        assert route.base_url == local_models.hosted_base_url()
         assert route.model != mock_llm.MOCK_MODEL_ID
 
     def test_it_never_routes_when_the_flag_is_off(self, monkeypatch, platform_key):  # pylint: disable=unused-argument
         monkeypatch.delenv("ASSIST_MOCK_MODEL", raising=False)
         route, _ = self._route(mock_url="http://api/mock-llm")
-        assert route.base_url == local_models.NEBIUS_BASE_URL
+        assert route.base_url == local_models.hosted_base_url()
 
     def test_a_caller_key_still_wins_nothing_from_the_mock(self):
         # A turn spending someone's own key must go to their provider, not

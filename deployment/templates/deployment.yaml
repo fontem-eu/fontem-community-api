@@ -80,7 +80,7 @@ spec:
               value: {{ .Values.llmProvider | default "mistral" | quote }}
             # A llama.cpp server for a local entry in src/assistant/local_models.py.
             # The assistant offers none since 2026-11-17 (everyone gets DeepSeek
-            # V4.1 Flash on Nebius), and production's llama-server was retired on
+            # V4.1 Flash on the hosted provider), and production's llama-server was retired on
             # 2026-12-05, so it is empty unless an environment names one (non-prod
             # names llama-server-nonprod, see gitops/infra/llm-service-nonprod.yaml).
             - name: LOCAL_LLM_URL
@@ -122,16 +122,9 @@ spec:
                   name: {{ .Values.mistralSecretName | default "mistral-api-key" }}
                   key: api-key
                   optional: true
-            # Platform-paid hosted models. `optional: true` matters: where the
-            # secret is absent the variable is unset, and local_models.offered()
-            # hides the hosted entries rather than presenting a picker option
-            # that fails every turn.
-            - name: NEBIUS_API_KEY
-              valueFrom:
-                secretKeyRef:
-                  name: {{ .Values.nebiusSecretName | default "nebius-api" }}
-                  key: NEBIUS_API_KEY
-                  optional: true
+            # Platform-paid hosted models: the provider is configuration
+            # (values hostedLlm, templates/_hosted_llm.tpl).
+            {{- include "capi.hostedLlmEnv" . | nindent 12 }}
             - name: MINIO_ENDPOINT
               value: {{ .Values.minioEndpoint | default "minio.gmr.svc.cluster.local:9000" | quote }}
             - name: MINIO_BUCKET

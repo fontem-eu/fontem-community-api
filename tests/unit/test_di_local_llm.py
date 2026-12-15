@@ -50,7 +50,7 @@ def test_a_keyless_turn_never_spends_the_platform_mistral_key():
         "LLM_PROVIDER": "mistral",
         "MISTRAL_API_KEY": "sk-platform",
         "LOCAL_LLM_URL": "http://llama-server:8080",
-        "NEBIUS_API_KEY": "nebius-platform",
+        "HOSTED_LLM_API_KEY": "nebius-platform",
     }
     with patch.dict(os.environ, env, clear=False):
         client = _build()
@@ -59,7 +59,7 @@ def test_a_keyless_turn_never_spends_the_platform_mistral_key():
             default_model="unused",
         )
     assert err == ""
-    assert route.base_url == local_models.NEBIUS_BASE_URL
+    assert route.base_url == local_models.hosted_base_url()
     assert route.api_key == "nebius-platform"
 
 
