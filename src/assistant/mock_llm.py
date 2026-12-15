@@ -788,9 +788,8 @@ def _ask_sandbox_step(messages: list[dict]) -> dict:
 def _ask_check_step(messages: list[dict]) -> dict:
     """A fact check: the claims recorded, then the answer.
 
-    The recorded claim carries a `verdict` on purpose. The tool has none, and a
-    model may add one anyway; what the page keeps must not (harness.CLAIM_FIELDS),
-    so the e2e suite can see the server drop it.
+    The claim's verdict is cant_check, as its summary says the data is not
+    held: the e2e suite sees it kept and labelled (harness.CLAIM_FIELDS).
     """
     done = _results_by_tool(messages)
     if RECORD_CLAIMS not in done:
