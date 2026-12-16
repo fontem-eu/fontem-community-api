@@ -353,6 +353,9 @@ subject in plain words says which data set, source or article answers it and \
 how to query it. Ask it again in other words before you give up. EU laws and \
 decisions (Council, Commission, Parliament) are in the graph as LegalAct \
 records; how members voted is in ParliamentVote records.
+- Wikidata (find_data marks it community-edited) can give context: what \
+something is, when it began or happened, who or where. Never rest a figure, or \
+a verdict on one, on it, and say in the answer when context comes from it.
 - Decide. For each claim give a verdict from the data: supported, \
 not_supported, partly_supported, missing_context, cant_check (Dargle does not \
 hold what it needs) or not_a_claim. Judge the claim at its own precision: \
