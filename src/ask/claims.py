@@ -54,6 +54,9 @@ judgements, wishes, calls to act, forecasts, causes and motives, rhetorical \
 questions, thanks, procedure, the speaker's own story.
 - Write each claim so it stands alone: who, what, where and when, with "this", \
 "last year", "here" and "we" resolved from the text and from when it was said.
+- The text can be in any language. quote: the words exactly as they stand in the \
+text, in its language. claim and question: in English, whatever the text's \
+language, translated from the text's own words.
 - in_scope: true when data of the kind Dargle holds could settle it: EU and \
 European countries, EU institutions, EU law and funds, the European Parliament, \
 Europe's economy, society and trade. false for facts about the rest of the world \
