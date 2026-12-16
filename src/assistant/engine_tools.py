@@ -191,7 +191,7 @@ def ask_tool_specs(gen_tools: list[dict], route: str, *, revising: bool = False)
     """
     builtins = [t for t in _builtin_tools()
                 if t["function"]["name"] in harness.DATA_TOOLS]
-    specs = builtins + list(harness.tools_for(Route(route), revising=revising))
+    specs = builtins + harness.tools_for(Route(route), revising=revising)
     docs = [t for t in gen_tools
             if t["function"]["name"] in harness.GENERATED_TOOLS]
     return specs + docs

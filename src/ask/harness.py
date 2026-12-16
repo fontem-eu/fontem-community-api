@@ -182,15 +182,15 @@ def add_chart_spec() -> dict:
 ASK_TOOL_SPECS = (RECORD_CLAIMS_SPEC, LOG_GAP_SPEC)
 
 
-def tools_for(route: Route, *, revising: bool = False) -> tuple[dict, ...]:
+def tools_for(route: Route, *, revising: bool = False) -> list[dict]:
     """The ask tools a route's turn is offered. A new fact check records its
     claims and what is missing in one call, and draws no chart (own_prompt);
     editing an answer keeps every tool its instructions name."""
     if route is Route.FACT_CHECK:
         if own_prompt(route, revising=revising):
-            return (RECORD_CLAIMS_SPEC,)
-        return (*ASK_TOOL_SPECS, add_chart_spec())
-    return (LOG_GAP_SPEC, add_chart_spec())
+            return [RECORD_CLAIMS_SPEC]
+        return [*ASK_TOOL_SPECS, add_chart_spec()]
+    return [LOG_GAP_SPEC, add_chart_spec()]
 
 
 async def add_chart(client, api_url: str, args: dict) -> str:
