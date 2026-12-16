@@ -188,6 +188,10 @@ class _Turn:
             # The claim, a verdict from the known set and what the data shows,
             # nothing else a model sent (harness.CLAIM_FIELDS).
             self.verdicts = harness.recorded_claims(args)
+            # A new fact check says what is missing in the same call.
+            if str(args.get("missing") or "").strip():
+                self.gaps.append({"missing": str(args["missing"]),
+                                  "dataset": str(args.get("dataset") or "")})
         elif tool == harness.LOG_GAP:
             self.gaps.append({"missing": str(args.get("missing") or ""),
                               "dataset": str(args.get("dataset") or "")})

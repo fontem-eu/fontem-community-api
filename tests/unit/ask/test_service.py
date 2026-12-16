@@ -185,6 +185,18 @@ class TestAnswer:
         assert dict(got)["ask_verdicts"] == {"claims": kept}
         assert run(s.answers.revision(s.answer.id, 1)).verdicts == kept
 
+    def test_a_fact_check_keeps_what_its_record_says_is_missing_as_a_gap(self):
+        claims = [{"claim": "X", "verdict": "cant_check", "summary": "not held"}]
+        s = Setup([tool_result(harness.RECORD_CLAIMS,
+                               {"claims": claims, "missing": "EU budget by year",
+                                "dataset": "DG BUDG"}, {"recorded": 1}),
+                   sse("chunk", {"text": "Dargle does not hold this data."})])
+        s.ask("Is this correct?", quote="X",
+              decision=RouteDecision(Route.FACT_CHECK, 0.9, "rules", "t"))
+        rev = run(s.answers.revision(s.answer.id, 1))
+        assert rev.gaps == [{"missing": "EU budget by year", "dataset": "DG BUDG"}]
+        assert rev.verdicts == claims
+
     def test_a_lookup_runs_no_turn(self):
         s = Setup(RESEARCH_TURN)
         names = [n for n, _ in s.ask("Siemens AG",
