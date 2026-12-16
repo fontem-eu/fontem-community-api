@@ -221,6 +221,20 @@ class TestSurface:
         assert "navigate" not in offered
         assert not any(name.startswith("mcp__gmr__studio") for name in harness.ALLOWED)
 
+    def test_a_new_fact_check_records_its_claims_and_gap_in_one_tool_and_draws_no_chart(self):
+        """Every tool offered is re-sent with every request of the turn: a new
+        fact check has the record tool, which takes what is missing too, and no
+        chart or gap tool. Editing one keeps them: its instructions name them."""
+        new = names(engine_tools.ask_tool_specs([], "fact_check"))
+        assert harness.RECORD_CLAIMS in new
+        assert harness.ADD_CHART not in new and harness.LOG_GAP not in new
+        record = next(t for t in engine_tools.ask_tool_specs([], "fact_check")
+                      if t["function"]["name"] == harness.RECORD_CLAIMS)
+        assert {"missing", "dataset"} <= set(record["function"]["parameters"]["properties"])
+        edit = names(engine_tools.ask_tool_specs([], "fact_check", revising=True))
+        assert {harness.RECORD_CLAIMS, harness.ADD_CHART, harness.LOG_GAP} <= set(edit)
+        assert harness.ADD_CHART in names(engine_tools.ask_tool_specs([], "research"))
+
     def test_the_wayfinder_and_chat_are_unchanged(self):
         assert engine_tools.allowed_tools_for({"anonymous": True}) == engine_tools.ANONYMOUS_TOOLS
         assert engine_tools.allowed_tools_for({}) is None
@@ -251,8 +265,30 @@ class TestHowAnAnswerIsAskedToFinish:
         assert "ask_record_claims" in harness.closing_directive(Route.FACT_CHECK)
         assert "ask_record_claims" not in harness.closing_directive(Route.RESEARCH)
         assert "cant_check" not in harness.closing_directive(Route.FACT_CHECK)
-        for route in (Route.FACT_CHECK, Route.RESEARCH):
-            assert "ask_add_chart" in harness.closing_directive(route)
+        assert "ask_add_chart" in harness.closing_directive(Route.RESEARCH)
+        assert "ask_add_chart" in harness.closing_directive(Route.FACT_CHECK, revising=True)
+
+    def test_a_new_fact_check_closes_on_its_record_and_answer_alone(self):
+        """No chart is offered to a new fact check, so none is asked for; what
+        is missing goes in the record call."""
+        notice = harness.closing_directive(Route.FACT_CHECK)
+        assert "ask_add_chart" not in notice
+        assert "does not hold" in notice and "write the answer" in notice
+
+    def test_a_new_fact_check_has_a_prompt_of_its_own_and_an_edit_does_not(self):
+        assert harness.own_prompt(Route.FACT_CHECK)
+        assert not harness.own_prompt(Route.FACT_CHECK, revising=True)
+        assert not harness.own_prompt(Route.RESEARCH)
+        prompt = harness.fact_check_prompt()
+        # What checking needs, the stores a claim can be about, and no charts.
+        for needed in ("<<<", "find_data", "ask_record_claims", "not_a_claim",
+                       "never about whoever made it", "## Checking a claim",
+                       "community-edited", "never a whole record",
+                       "store-places", "store-filings", "store-holdings",
+                       "no evidence that what a speaker said about the world is true"):
+            assert needed in " ".join(prompt.split()), needed
+        assert "@DERIVING@" not in prompt
+        assert "ask_add_chart" not in prompt
 
     def test_the_prompt_rules_out_narration_and_figures_from_memory(self):
         layer = harness.prompt_layer(Route.RESEARCH)

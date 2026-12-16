@@ -171,7 +171,8 @@ async def tool_specs_for(client, gmr_api_url: str, payload: dict) -> list[dict]:
     anonymous = bool(payload.get("anonymous"))
     gen_tools = await generated_tools.fetch_tools(client, gmr_api_url)
     if payload.get("ask_mode"):
-        return ask_tool_specs(gen_tools, payload["ask_mode"])
+        return ask_tool_specs(gen_tools, payload["ask_mode"],
+                              revising=bool(payload.get("ask_revising")))
     return turn_tool_specs(
         gen_tools, bool(payload.get("has_editor")),
         (payload.get("nav") or {}).get("routes") or [],
@@ -179,7 +180,7 @@ async def tool_specs_for(client, gmr_api_url: str, payload: dict) -> list[dict]:
         studio_editor=bool(studio_editor_for(payload, anonymous=anonymous)))
 
 
-def ask_tool_specs(gen_tools: list[dict], route: str) -> list[dict]:
+def ask_tool_specs(gen_tools: list[dict], route: str, *, revising: bool = False) -> list[dict]:
     """The tools an answer is offered (src/ask/harness.py), signed in or not.
 
     The read-only data tools, the ask tools for its route (its chart tool
@@ -190,7 +191,7 @@ def ask_tool_specs(gen_tools: list[dict], route: str) -> list[dict]:
     """
     builtins = [t for t in _builtin_tools()
                 if t["function"]["name"] in harness.DATA_TOOLS]
-    specs = builtins + list(harness.tools_for(Route(route)))
+    specs = builtins + harness.tools_for(Route(route), revising=revising)
     docs = [t for t in gen_tools
             if t["function"]["name"] in harness.GENERATED_TOOLS]
     return specs + docs

@@ -814,18 +814,23 @@ class AssistantService:
         """
         route = Route(req.ask_route)
         model = local_models.resolve(req.local_model_id)
+        own_prompt = harness.own_prompt(route, revising=req.ask_revising)
         schema_block = catalogue_block = ""
         # A lean route looks its data up with find_data instead (harness.lean).
         if not harness.lean(route):
             if self._schema is not None and schema_context.wants_schema(model.context_tokens):
                 schema_block = await self._schema.block()
             catalogue_block = await self._catalogue_block()
-        system_prompt = build_system_prompt(
-            self._base_prompt, "", [],
-            schema_block=schema_block,
-            catalogue_block=catalogue_block,
-            mode_block=harness.prompt_layer(route, revising=req.ask_revising),
-        )
+        if own_prompt:
+            # A new fact check: its own prompt, nothing of the assistant's.
+            system_prompt = harness.fact_check_prompt()
+        else:
+            system_prompt = build_system_prompt(
+                self._base_prompt, "", [],
+                schema_block=schema_block,
+                catalogue_block=catalogue_block,
+                mode_block=harness.prompt_layer(route, revising=req.ask_revising),
+            )
         payload = {
             "system": system_prompt,
             "message": req.message,
@@ -834,6 +839,7 @@ class AssistantService:
             "has_editor": False,
             "anonymous": req.user_id is None,
             "ask_mode": route.value,
+            "ask_revising": req.ask_revising,
             "local_model_id": req.local_model_id,
             "tool_chars": (self._tool_chars_for(req.local_model_id)
                            if model.context_tokens >= schema_context.SCHEMA_MIN_CONTEXT_TOKENS
@@ -855,6 +861,8 @@ class AssistantService:
             }
             payload["tool_chars"] = self._budget_for_context(
                 schema_context.SCHEMA_MIN_CONTEXT_TOKENS).tool_chars
+        if own_prompt:
+            payload["tool_chars"] = min(payload["tool_chars"], harness.FACT_CHECK_TOOL_CHARS)
         async for line in self._charged(payload, req):
             yield line
 
