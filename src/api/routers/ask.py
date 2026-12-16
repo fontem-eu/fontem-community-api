@@ -22,6 +22,7 @@ from src.api.auth import JWT_SECRET, get_optional_user
 from src.api.rate_limit import ask_route_allowed, client_ip
 from src.ask.allowance import QUESTION, Allowance, subject_of
 from src.ask.answers import visitor_hash
+from src.ask.claims import ClaimExtractor, ClaimsUnavailable, ask_message
 from src.ask.routing import ANSWERED, Route, RouteDecision
 from src.ask.service import AskRequest, AskService, ask_model_for
 from src.assistant.credential_repository import CredentialRepository
@@ -54,6 +55,13 @@ class AskStreamBody(AskRouteBody):
     route: Route | None = None
 
 
+class AskClaimsBody(BaseModel):
+    text: str = Field(..., min_length=1, max_length=20_000)
+    #: When it was said or published, "2026-02-12": resolves "last year".
+    said_on: str = Field("", max_length=40)
+    source_url: str = Field("", max_length=2_000)
+
+
 _SSE_HEADERS = {"Cache-Control": "no-cache", "Connection": "keep-alive",
                 "X-Accel-Buffering": "no"}
 
@@ -70,6 +78,35 @@ async def route_query(
     if not ask_route_allowed(request):
         raise CodedHTTPException(429, "Too many queries from this address.", code="ask_rate_limited")
     return (await service.route(body.query, body.quote)).as_dict()
+
+
+@router.post("/claims", responses={
+    429: {"description": "Too many queries from this address, or a visitor's allowance spent."},
+    503: {"description": "The model could not list the claims."}})
+@inject
+async def list_claims(
+    request: Request,
+    body: AskClaimsBody,
+    *,
+    extractor: FromDishka[ClaimExtractor],
+    spends: FromDishka[Allowance],
+    user: Annotated[User | None, Depends(get_optional_user)],
+) -> dict:
+    """Step one of checking a text: its checkable claims, each restated to stand
+    alone, with the open question to ask about it, whether Dargle's data could
+    settle it, and the message that asks it as a fact check (POST /ask/stream
+    with route fact_check)."""
+    if not ask_route_allowed(request):
+        raise CodedHTTPException(429, "Too many queries from this address.", code="ask_rate_limited")
+    if user is None:
+        await spend_allowance(spends, request, QUESTION)
+    try:
+        claims = await extractor.extract(body.text, body.said_on, body.source_url)
+    except ClaimsUnavailable as exc:
+        raise CodedHTTPException(503, "The claims could not be listed now.",
+                                 code="claims_unavailable") from exc
+    return {"claims": [{**c.as_dict(), "ask": ask_message(c, body.said_on, body.source_url)}
+                       for c in claims]}
 
 
 @router.get("/allowance")

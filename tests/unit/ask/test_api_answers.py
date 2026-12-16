@@ -80,17 +80,19 @@ class TestRead:
         assert mine["can"] == {"revise": True, "publish": True, "unpublish": False,
                                "remove": False, "restore": False, "delete": True}
 
-    def test_an_old_answers_verdict_labels_are_never_served(self, client, services):
-        """Answers before 2026-11-17 stored a verdict with each claim. Dargle no
-        longer publishes one, on old answers either: only the claim and what the
-        data shows leave the server."""
+    def test_a_claims_verdict_is_served_and_an_unknown_one_is_not(self, client, services):
+        """Each claim leaves with its verdict (since 2026-12-15); a label outside
+        the known set, or none (answers of 2026-11-17 to 12-15), with none."""
         answer = make_answer(services, owner="user-1")
         rev = run(services["answer_repo"].revision(answer.id, 1))
-        rev.verdicts = [{"claim": "It is 90%.", "verdict": "not_supported",
-                         "summary": "It is 24%."}]
+        rev.verdicts = [{"claim": "It is 90%.", "verdict": "not_supported", "summary": "It is 24%."},
+                        {"claim": "It is red.", "verdict": "lie", "summary": "s"},
+                        {"claim": "It rose.", "summary": "From 3 to 4."}]
         view = client.get(f"/answers/{answer.id}", headers=H1).json()
-        assert view["current"]["verdicts"] == [{"claim": "It is 90%.", "summary": "It is 24%."}]
-        assert "not_supported" not in client.get(f"/answers/{answer.id}", headers=H1).text
+        assert view["current"]["verdicts"] == [
+            {"claim": "It is 90%.", "summary": "It is 24%.", "verdict": "not_supported"},
+            {"claim": "It is red.", "summary": "s"},
+            {"claim": "It rose.", "summary": "From 3 to 4."}]
 
     def test_an_admin_only_reads_a_users_private_answer(self, client, services):
         answer = make_answer(services, owner="user-1")

@@ -42,6 +42,7 @@ from src.assistant.spending import (
     DailySpend, Spending, SpendRepository, VisitorSpend, VisitorSpendRepository,
 )
 from src.ask.answers import AnswerRepository
+from src.ask.claims import ClaimExtractor
 from src.ask.question_check import QuestionCheck
 from src.ask.routing import AskRouter
 from src.ask.service import AskService, AskStores
@@ -829,6 +830,11 @@ class AssistantProvider(Provider):
     @provide(scope=Scope.APP)
     def question_check(self) -> QuestionCheck:
         return QuestionCheck.from_env()
+
+    @provide(scope=Scope.APP)
+    def claim_extractor(self) -> ClaimExtractor:
+        # App-scoped: it keeps the catalogue's scope block for hours.
+        return ClaimExtractor.from_env()
 
     @provide(scope=Scope.REQUEST)
     def answer_repository(self, session: AsyncSession) -> AnswerRepository:

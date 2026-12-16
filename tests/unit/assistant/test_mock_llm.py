@@ -679,14 +679,14 @@ class TestReviseAgain:
 
 
 class TestFactCheckScenario:
-    """The scripted fact check records claims with the claim tool, not verdicts."""
+    """The scripted fact check records its claim with a verdict, as the tool asks."""
 
-    def test_it_records_a_claim_carrying_a_verdict_the_server_must_drop(self):
+    def test_it_records_a_claim_with_the_verdict_its_summary_gives(self):
         first = mock_llm.next_step([
             {"role": "user", "content": f"{mock_llm.SCENARIO_MARKER} ask-check"}])
         assert first["tool"] == "mcp__gmr__ask_record_claims"
-        # On purpose: the e2e suite then sees the page keep only claim + summary.
-        assert first["args"]["claims"][0]["verdict"] == "not_supported"
+        claim = first["args"]["claims"][0]
+        assert claim["verdict"] == "cant_check" and "does not hold" in claim["summary"]
 
 
 def _slow_history(calculations: int) -> list[dict]:

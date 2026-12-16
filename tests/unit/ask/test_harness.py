@@ -26,24 +26,29 @@ SPEC = {"sources": [{"name": "s1", "lang": "cypher", "query": "RETURN 1 AS v"}],
 class TestAskTools:
     def test_a_claim_needs_what_the_data_shows(self):
         ok = harness.answer(harness.RECORD_CLAIMS, {"claims": [
-            {"claim": "a", "summary": "The data holds 24%."}]})
+            {"claim": "a", "verdict": "supported", "summary": "The data holds 24%."}]})
         assert json.loads(ok) == {"recorded": 1}
         bad = harness.answer(harness.RECORD_CLAIMS, {"claims": [{"claim": "a"}]})
         assert "summary" in json.loads(bad)["error"]
         assert "error" in json.loads(harness.answer(harness.RECORD_CLAIMS, {"claims": []}))
 
-    def test_a_verdict_a_model_adds_anyway_is_never_kept(self):
-        """Dargle publishes what the data shows next to a claim, never a verdict
-        on it (the owner, 2026-11-17): the page could print what is kept."""
+    def test_a_claim_keeps_its_verdict_and_nothing_else(self):
+        """A fact check decides (the owner, 2026-12-15): the verdict is kept with
+        the claim. Anything else a model adds is not."""
         kept = harness.recorded_claims({"claims": [
             {"claim": "a", "verdict": "not_supported", "summary": "s", "rating": 1}, "junk"]})
-        assert kept == [{"claim": "a", "summary": "s"}]
+        assert kept == [{"claim": "a", "verdict": "not_supported", "summary": "s"}]
 
-    def test_the_tool_offers_no_verdict_to_give(self):
+    def test_a_verdict_outside_the_set_is_kept_as_cant_check(self):
+        """The page labels the known verdicts only; "lie" is not one of them."""
+        kept = harness.recorded_claims({"claims": [{"claim": "a", "verdict": "lie", "summary": "s"}]})
+        assert kept[0]["verdict"] == "cant_check"
+
+    def test_the_tool_asks_for_a_verdict_from_the_known_set(self):
         params = harness.RECORD_CLAIMS_SPEC["function"]["parameters"]
         item = params["properties"]["claims"]["items"]
-        assert set(item["properties"]) == {"claim", "summary"}
-        assert "verdict" not in json.dumps(item)
+        assert set(item["required"]) == {"claim", "verdict", "summary"}
+        assert item["properties"]["verdict"]["enum"] == list(harness.VERDICTS)
 
     def test_a_gap_needs_saying_what_is_missing(self):
         assert json.loads(harness.answer(harness.LOG_GAP, {"missing": "state aid"})) == {
@@ -103,10 +108,16 @@ class TestPrompt:
         assert "ask_record_claims" in layer and "<<<" in layer
         assert "ask_record_claims" not in harness.prompt_layer(Route.RESEARCH)
 
-    def test_a_fact_check_is_told_to_give_no_verdict(self):
+    def test_a_fact_check_decides_and_finds_its_data(self):
         layer = " ".join(harness.prompt_layer(Route.FACT_CHECK).split())
-        assert "Never give a verdict" in layer
-        assert "let the reader compare" in layer
+        assert "Decide. For each claim give a verdict from the data" in layer
+        assert "never the person who made it" in layer
+        assert "`find_data`" in layer and "do not spend look-ups confirming it" in layer
+        assert "find_data" not in harness.prompt_layer(Route.RESEARCH)
+
+    def test_only_a_fact_check_goes_without_the_catalogue_and_schema(self):
+        assert harness.lean(Route.FACT_CHECK) and not harness.lean(Route.RESEARCH)
+        assert harness.FIND_DATA in harness.GENERATED_TOOLS
 
     def test_every_answer_draws_its_charts_itself(self):
         layer = harness.prompt_layer(Route.RESEARCH)
@@ -166,16 +177,15 @@ class TestPrompt:
         assert "6. request 6\n" in message
         assert f"{len(requests)}. request {len(requests)}" in message
 
-    def test_the_claims_and_gaps_it_holds_are_in_view_without_old_verdicts(self):
-        # An answer from before 2026-11-17 stored a verdict with each claim; shown
-        # to the model, the next version would copy it.
+    def test_the_claims_and_gaps_it_holds_are_in_view_with_their_verdicts(self):
         current = harness.CurrentAnswer(
             "q", body="b",
-            verdicts=[{"claim": "It is 90%.", "verdict": "not_supported", "summary": "It is 24%."}],
+            verdicts=[{"claim": "It is 90%.", "verdict": "not_supported", "summary": "It is 24%."},
+                      {"claim": "It rose.", "summary": "From 3 to 4."}],
             gaps=[{"missing": "the plant's progress", "dataset": ""}])
         message = harness.compose_revision_message(current, "r")
-        assert "It is 90%.: It is 24%." in message
-        assert "not_supported" not in message
+        assert "It is 90%. [not_supported]: It is 24%." in message
+        assert "It rose. [no verdict yet]: From 3 to 4." in message
         assert "the plant's progress" in message
 
     def test_an_edit_is_told_to_edit(self):
