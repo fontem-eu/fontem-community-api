@@ -56,6 +56,8 @@ class AskStreamBody(AskRouteBody):
 
 
 class AskClaimsBody(BaseModel):
+    #: In the language it was said or written, not a translation of it: a
+    #: translation can change a figure. The claims come back in English.
     text: str = Field(..., min_length=1, max_length=20_000)
     #: When it was said or published, "2026-02-12": resolves "last year".
     said_on: str = Field("", max_length=40)
