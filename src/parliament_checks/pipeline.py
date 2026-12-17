@@ -10,7 +10,9 @@ the most recent day and go back in time"):
 
 A run can stop anywhere: a speech whose claims step failed is read next time,
 and a check a killed run left half-done goes back to waiting when the next run
-starts. `max_checks` bounds what one run spends.
+starts; a failed check waits again when a run is asked to (`retry_failed`).
+`max_checks` bounds what one run spends, and its `Pacer` how fast it asks the
+model provider, whose limit the site's users share (pacing.py).
 """
 from __future__ import annotations
 
@@ -25,6 +27,7 @@ from loguru import logger
 
 from src.ask.claims import ClaimsUnavailable, ListedClaim
 from src.infra.postgres.models import ParliamentClaimModel, ParliamentSpeechModel
+from src.parliament_checks.pacing import CHECK_REQUESTS, Pacer
 from src.parliament_checks.source import Speech
 from src.parliament_checks.store import ParliamentChecks
 
@@ -94,14 +97,15 @@ def placed(quote: str, text: str) -> bool:
     return bool(quote.strip()) and _plain(quote) in _plain(text)
 
 
-class Pipeline:  # pylint: disable=too-few-public-methods
+class Pipeline:  # pylint: disable=too-few-public-methods,too-many-instance-attributes
     """One run over a range of sitting days."""
 
-    # The run's parts and its two limits.
+    # The run's parts and its limits.
     # pylint: disable-next=too-many-arguments
     def __init__(self, source: Source, extractor: Extractor, store: ParliamentChecks,
-                 checker: Checker | None, *, concurrency: int = 4,
-                 max_checks: int | None = None) -> None:
+                 checker: Checker | None, *, concurrency: int = 2,
+                 max_checks: int | None = None, pacer: Pacer | None = None,
+                 retry_failed: bool = False) -> None:
         self._source = source
         self._extractor = extractor
         self._store = store
@@ -109,14 +113,17 @@ class Pipeline:  # pylint: disable=too-few-public-methods
         self._checker = checker
         self._concurrency = max(1, concurrency)
         self._left = max_checks
+        self._pacer = pacer or Pacer(0)
+        self._retry_failed = retry_failed
         self.report = Report()
 
     async def run(self, since: date, until: date) -> Report:
         released = await self._store.release_interrupted()
+        if self._retry_failed:
+            released += await self._store.requeue_failed()
         await self._store.commit()
         if released:
-            logger.info("parliament checks: {} checks a stopped run left are waiting again",
-                        released)
+            logger.info("parliament checks: {} checks are waiting again", released)
         days = await self._source.debates(since, until)
         for day, debate_ids in days.items():
             self.report.days.append(day)
@@ -142,6 +149,7 @@ class Pipeline:  # pylint: disable=too-few-public-methods
 
         async def listed(speech: Speech) -> tuple[Speech, list[ListedClaim] | None]:
             async with gate:
+                await self._pacer.take(1)
                 translation = speech.text_en if speech.text_en.strip() else ""
                 try:
                     return speech, await self._extractor.extract(
@@ -202,6 +210,7 @@ class Pipeline:  # pylint: disable=too-few-public-methods
 
         async def checked(claim: ParliamentClaimModel, url: str) -> tuple[str, Outcome]:
             async with gate:
+                await self._pacer.take(CHECK_REQUESTS)
                 try:
                     return claim.id, await self._checker.check(claim, url)
                 # One check failing must not stop the others: it is kept as failed.

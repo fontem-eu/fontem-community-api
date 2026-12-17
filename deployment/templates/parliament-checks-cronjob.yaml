@@ -62,6 +62,8 @@ spec:
                   value: {{ .Values.parliamentChecks.until | default "" | quote }}
                 - name: PARLIAMENT_CHECKS_CONCURRENCY
                   value: {{ .Values.parliamentChecks.concurrency | quote }}
+                - name: PARLIAMENT_CHECKS_RPM
+                  value: {{ .Values.parliamentChecks.rpm | quote }}
                 - name: PARLIAMENT_CHECKS_MAX_CHECKS
                   value: {{ .Values.parliamentChecks.maxChecks | quote }}
               resources:

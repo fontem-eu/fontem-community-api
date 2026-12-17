@@ -139,3 +139,60 @@ def test_without_a_translation_the_request_is_as_before():
     assert "quote_en" not in system and "English translation" not in user
     assert seen[0]["max_tokens"] == 3000
     assert all(c.quote_en == "" for c in found)
+
+
+def limited(times, retry_after=1):
+    """A provider that answers 429 `times` times, then the list."""
+    calls = []
+
+    def reply(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/catalogue"):
+            return httpx.Response(200, json=CATALOGUE)
+        calls.append(1)
+        if len(calls) <= times:
+            return httpx.Response(429, json={"error": {
+                "type": "rate_limit_error", "message": "rate limit exceeded: tenant rpm",
+                "retry_after_s": retry_after}})
+        return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(LISTED)}}]})
+    return reply, calls
+
+
+def test_a_batch_waits_as_long_as_the_provider_asks_and_tries_again():
+    reply, calls = limited(2, retry_after=3)
+    waited = []
+
+    async def sleep(seconds):
+        waited.append(seconds)
+    ex = ClaimExtractor("https://llm.invalid", "m", catalogue_url="https://api.invalid/catalogue",
+                        transport=httpx.MockTransport(reply), retries=5, sleep=sleep)
+    assert len(run(ex.extract(SPEECH))) == 2
+    # What the provider asked, or the doubling backoff when that is longer.
+    assert waited == [3.0, 3.0] and len(calls) == 3
+
+
+def test_the_search_bar_does_not_wait_on_a_busy_provider():
+    reply, calls = limited(1)
+    ex = ClaimExtractor("https://llm.invalid", "m", catalogue_url="https://api.invalid/catalogue",
+                        transport=httpx.MockTransport(reply))
+    try:
+        run(ex.extract(SPEECH))
+    except ClaimsUnavailable as exc:
+        assert "429" in str(exc) and len(calls) == 1
+    else:
+        raise AssertionError("a 429 gave a list")
+
+
+def test_a_batch_gives_up_after_its_retries_and_never_waits_long():
+    reply, calls = limited(10, retry_after=600)
+    waited = []
+
+    async def sleep(seconds):
+        waited.append(seconds)
+    ex = ClaimExtractor("https://llm.invalid", "m", catalogue_url="https://api.invalid/catalogue",
+                        transport=httpx.MockTransport(reply), retries=2, sleep=sleep)
+    try:
+        run(ex.extract(SPEECH))
+    except ClaimsUnavailable:
+        assert len(calls) == 3 and waited == [30.0, 30.0]
+    else:
+        raise AssertionError("gave a list")

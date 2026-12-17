@@ -215,3 +215,34 @@ def test_a_quote_is_placed_whatever_its_spacing_quotes_or_case():
     assert placed("it’s 6%", "It's 6% now")
     assert not placed("prices fell", "Prices rose.")
     assert not placed("", "anything")
+
+
+class CountingPacer:
+    """Records the requests each step asked the pacer for."""
+
+    def __init__(self):
+        self.taken = []
+
+    async def take(self, n=1):
+        self.taken.append(n)
+
+
+def test_every_claims_step_and_every_check_waits_its_turn():
+    pacer = CountingPacer()
+    p, _ = pipeline(pacer=pacer)
+    report = run(p.run(*DEC))
+    # Four speeches read (one request each), three claims checked (seven each).
+    assert sorted(pacer.taken) == [1, 1, 1, 1, 7, 7, 7]
+    assert report.checked == 3
+
+
+def test_failed_checks_are_checked_again_only_when_asked():
+    store = InMemoryParliamentChecks()
+    run(pipeline(store=store, checker=Checker(fail={"German prices rose by 30%."}))[0].run(*DEC))
+    checker = Checker()
+    run(pipeline(store=store, checker=checker)[0].run(*DEC))
+    assert not checker.asked
+    run(pipeline(store=store, checker=checker, retry_failed=True)[0].run(*DEC))
+    assert [c for c, _ in checker.asked] == ["German prices rose by 30%."]
+    german = next(c for c in store.claims.values() if c.speech_id == "s2")
+    assert german.status == "checked" and german.error == ""

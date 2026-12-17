@@ -9,12 +9,13 @@ from src.parliament_checks.pipeline import Report
 
 
 def test_by_default_it_checks_this_month_so_far_without_a_limit(monkeypatch):
-    for name in ("SINCE", "UNTIL", "CONCURRENCY", "MAX_CHECKS"):
+    for name in ("SINCE", "UNTIL", "CONCURRENCY", "RPM", "MAX_CHECKS"):
         monkeypatch.delenv(f"PARLIAMENT_CHECKS_{name}", raising=False)
     args = check_parliament._arguments([])  # pylint: disable=protected-access
     today = datetime.now(timezone.utc).date()
     assert (args.since, args.until) == (today.replace(day=1), today)
-    assert (args.concurrency, args.max_checks, args.claims_only) == (4, 0, False)
+    assert (args.concurrency, args.rpm, args.max_checks, args.claims_only, args.retry_failed) == \
+        (2, 15.0, 0, False, False)
 
 
 def test_the_cronjob_sets_it_through_the_environment(monkeypatch):

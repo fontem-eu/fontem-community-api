@@ -18,6 +18,7 @@ data.
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
@@ -37,6 +38,8 @@ MAX_CLAIMS = 10
 #: Longer texts are cut: a plenary speech is a few thousand characters.
 MAX_TEXT_CHARS = 20_000
 TIMEOUT_SECONDS = 90.0
+#: The longest wait before asking again after a 429.
+MAX_RETRY_WAIT_S = 30.0
 #: The catalogue changes with a deploy or a new data set, not per text.
 SCOPE_TTL_S = 6 * 3600
 
@@ -155,6 +158,21 @@ def parse(content: str) -> list[ListedClaim]:
     return out
 
 
+def retry_wait(response: httpx.Response, attempt: int) -> float:
+    """How long to wait after a 429: what the provider asks for (its JSON's
+    retry_after_s, else Retry-After), at least a doubling backoff, at most
+    MAX_RETRY_WAIT_S."""
+    asked = 0.0
+    try:
+        asked = float(response.json()["error"]["retry_after_s"])
+    except (ValueError, KeyError, TypeError):
+        try:
+            asked = float(response.headers.get("retry-after") or 0)
+        except ValueError:
+            asked = 0.0
+    return min(MAX_RETRY_WAIT_S, max(asked, 2.0 ** attempt))
+
+
 def ask_message(claim: ListedClaim, said_on: str = "", source_url: str = "") -> str:
     """Step two: one claim, as the fact check the agent is asked. The open
     question leads; the claim is quoted as the text to check."""
@@ -162,14 +180,15 @@ def ask_message(claim: ListedClaim, said_on: str = "", source_url: str = "") -> 
     return compose_message(claim.question, quote, source_url)
 
 
-class ClaimExtractor:
+class ClaimExtractor:  # pylint: disable=too-many-instance-attributes
     """One call to an OpenAI-compatible chat endpoint per text."""
 
     # One argument per thing the call needs, as QuestionCheck takes them.
     # pylint: disable-next=too-many-arguments
     def __init__(self, base_url: str | None = None, model: str | None = None, *,
                  catalogue_url: str = "", timeout: float = TIMEOUT_SECONDS,
-                 transport: httpx.AsyncBaseTransport | None = None) -> None:
+                 transport: httpx.AsyncBaseTransport | None = None,
+                 retries: int = 0, sleep=asyncio.sleep) -> None:
         self.base_url = (default_url() if base_url is None else base_url).rstrip("/")
         self.model = default_model() if model is None else model
         self.catalogue_url = catalogue_url.rstrip("/")
@@ -177,12 +196,16 @@ class ClaimExtractor:
         self._transport = transport
         self._headers = auth_headers(self.base_url)
         self._scope = ("", 0.0)
+        #: How often to ask again when the provider answers 429: never for a
+        #: person waiting on the search bar; a batch (src/parliament_checks) waits.
+        self.retries = retries
+        self._sleep = sleep
 
     @classmethod
-    def from_env(cls) -> "ClaimExtractor":
+    def from_env(cls, retries: int = 0) -> "ClaimExtractor":
         """ASK_CLAIMS_* first, then the question check's model."""
         gmr = os.environ.get("GMR_API_INTERNAL", DEFAULT_GMR_API).rstrip("/")
-        return cls(
+        return cls(retries=retries,
             base_url=(os.environ.get("ASK_CLAIMS_LLM_URL") or os.environ.get("ASK_CHECK_LLM_URL")
                       or default_url()),
             model=os.environ.get("ASK_CLAIMS_MODEL") or os.environ.get("ASK_CHECK_MODEL")
@@ -225,12 +248,17 @@ class ClaimExtractor:
         """The text's claims. With `translation` (its English), each also says
         where it stands in that translation (`quote_en`)."""
         body = self.request_body(await self.scope(), text, said_on, source, translation)
-        try:
-            async with httpx.AsyncClient(timeout=self.timeout, transport=self._transport) as client:
-                response = await client.post(f"{self.base_url}/v1/chat/completions",
-                                             json=body, headers=self._headers)
-        except httpx.HTTPError as exc:
-            raise ClaimsUnavailable(f"{type(exc).__name__}: {exc}") from exc
+        for attempt in range(self.retries + 1):
+            try:
+                async with httpx.AsyncClient(timeout=self.timeout,
+                                             transport=self._transport) as client:
+                    response = await client.post(f"{self.base_url}/v1/chat/completions",
+                                                 json=body, headers=self._headers)
+            except httpx.HTTPError as exc:
+                raise ClaimsUnavailable(f"{type(exc).__name__}: {exc}") from exc
+            if response.status_code != 429 or attempt == self.retries:
+                break
+            await self._sleep(retry_wait(response, attempt))
         if response.status_code != 200:
             raise ClaimsUnavailable(f"HTTP {response.status_code}: {response.text[:200]}")
         try:
