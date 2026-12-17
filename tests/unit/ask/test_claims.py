@@ -87,8 +87,11 @@ def test_step_two_asks_the_open_question_about_the_claim():
                   question="How much did food prices rise in Sweden?", in_scope=True)
     message = ask_message(claim, "2026-02-12", "https://www.europarl.europa.eu/doceo/x")
     assert message.startswith("How much did food prices rise in Sweden?")
-    assert "<<<\nFood prices rose by almost 30%. (said on 2026-02-12)\n>>>" in message
-    assert message.endswith("Source of the text: https://www.europarl.europa.eu/doceo/x")
+    # The date is outside the text to check: inside it, it was checked as a
+    # claim of its own (44 of the test set's 248 checks, 2026-12-17).
+    assert "<<<\nFood prices rose by almost 30%.\n>>>" in message
+    assert message.endswith("Source of the text: https://www.europarl.europa.eu/doceo/x"
+                            "\nSaid on: 2026-02-12")
 
 
 def test_the_endpoint_lists_the_claims_with_the_message_to_ask(client, services):

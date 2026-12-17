@@ -176,8 +176,7 @@ def retry_wait(response: httpx.Response, attempt: int) -> float:
 def ask_message(claim: ListedClaim, said_on: str = "", source_url: str = "") -> str:
     """Step two: one claim, as the fact check the agent is asked. The open
     question leads; the claim is quoted as the text to check."""
-    quote = claim.claim if not said_on.strip() else f"{claim.claim} (said on {said_on.strip()})"
-    return compose_message(claim.question, quote, source_url)
+    return compose_message(claim.question, claim.claim, source_url, said_on=said_on)
 
 
 class ClaimExtractor:  # pylint: disable=too-many-instance-attributes

@@ -54,10 +54,10 @@ def events(line: str) -> tuple[str, dict] | None:
 def request_for(claim: ParliamentClaimModel, speech: ParliamentSpeechModel) -> AskRequest:
     """The fact check a claim is asked as (src/ask/claims.py `ask_message`),
     blind: with where it was said, without who said it."""
-    return AskRequest(query=claim.question,
-                      quote=f"{claim.claim} (said on {claim.sitting_date.isoformat()})",
+    return AskRequest(query=claim.question, quote=claim.claim,
                       source_url=speech.report_url, user_id=FACT_CHECKER_ID, locale="en",
-                      context=for_the_check(speech.debate_title, claim.context), blind=True)
+                      context=for_the_check(speech.debate_title, claim.context), blind=True,
+                      said_on=claim.sitting_date.isoformat())
 
 
 def outcome_of(answer_id: str | None, answered: bool, recorded: list[dict]) -> Outcome:
