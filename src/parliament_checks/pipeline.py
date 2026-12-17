@@ -1,0 +1,228 @@
+"""Reading and checking the Parliament's speeches, a day at a time, newest first.
+
+For each sitting day from the most recent back (owner, 2026-12-17: "start from
+the most recent day and go back in time"):
+
+1. every speech of the day not read yet goes through the claims step, with
+   its English when it was made in another language, so each claim is quoted
+   in both; a speech with no claims is recorded too, and is not read again;
+2. every claim of the day within Dargle's data is checked, a few side by side.
+
+A run can stop anywhere: a speech whose claims step failed is read next time,
+and a check a killed run left half-done goes back to waiting when the next run
+starts. `max_checks` bounds what one run spends.
+"""
+from __future__ import annotations
+
+import asyncio
+import re
+from collections import Counter
+from dataclasses import dataclass, field
+from datetime import date
+from typing import Protocol
+
+from loguru import logger
+
+from src.ask.claims import ClaimsUnavailable, ListedClaim
+from src.infra.postgres.models import ParliamentClaimModel, ParliamentSpeechModel
+from src.parliament_checks.source import Speech
+from src.parliament_checks.store import ParliamentChecks
+
+#: Claims marked waiting per batch of a day: what one round of checks takes.
+BATCH = 50
+
+
+class Extractor(Protocol):
+    async def extract(self, text: str, said_on: str = "", source: str = "",
+                      translation: str = "") -> list[ListedClaim]: ...
+
+
+class Source(Protocol):
+    async def debates(self, since: date, until: date) -> dict[str, list[str]]: ...
+
+    async def speeches(self, debate_id: str) -> list[Speech]: ...
+
+
+@dataclass(frozen=True)
+class Outcome:
+    """What one check found: its verdict and the answer page that explains it,
+    or why it failed (status "failed")."""
+
+    status: str
+    verdict: str | None = None
+    summary: str = ""
+    answer_id: str | None = None
+    published: bool = False
+    error: str = ""
+
+
+class Checker(Protocol):
+    async def check(self, claim: ParliamentClaimModel, source_url: str) -> Outcome: ...
+
+
+@dataclass
+class Report:  # pylint: disable=too-many-instance-attributes
+    """What a run did, for its log."""
+
+    days: list[str] = field(default_factory=list)
+    speeches_read: int = 0
+    speeches_failed: int = 0
+    claims_listed: int = 0
+    out_of_scope: int = 0
+    #: Quotes found in neither the speech nor its English: the page cannot mark them.
+    quotes_unplaced: int = 0
+    checked: int = 0
+    failed: int = 0
+    verdicts: Counter = field(default_factory=Counter)
+
+    def line(self) -> str:
+        return (f"days {', '.join(self.days) or '-'}; speeches read {self.speeches_read} "
+                f"({self.speeches_failed} failed); claims {self.claims_listed} "
+                f"({self.out_of_scope} out of scope, {self.quotes_unplaced} unplaced); "
+                f"checked {self.checked}, failed {self.failed}; "
+                f"verdicts {dict(sorted(self.verdicts.items()))}")
+
+
+def _plain(text: str) -> str:
+    """Text as compared when placing a quote: one space, straight quotes, any case."""
+    text = text.replace("’", "'").replace("‘", "'").replace("“", '"')
+    return re.sub(r"\s+", " ", text.replace("”", '"')).strip().lower()
+
+
+def placed(quote: str, text: str) -> bool:
+    """Whether a page can find the quote in the text."""
+    return bool(quote.strip()) and _plain(quote) in _plain(text)
+
+
+class Pipeline:  # pylint: disable=too-few-public-methods
+    """One run over a range of sitting days."""
+
+    # The run's parts and its two limits.
+    # pylint: disable-next=too-many-arguments
+    def __init__(self, source: Source, extractor: Extractor, store: ParliamentChecks,
+                 checker: Checker | None, *, concurrency: int = 4,
+                 max_checks: int | None = None) -> None:
+        self._source = source
+        self._extractor = extractor
+        self._store = store
+        #: None: list the claims only, check none.
+        self._checker = checker
+        self._concurrency = max(1, concurrency)
+        self._left = max_checks
+        self.report = Report()
+
+    async def run(self, since: date, until: date) -> Report:
+        released = await self._store.release_interrupted()
+        await self._store.commit()
+        if released:
+            logger.info("parliament checks: {} checks a stopped run left are waiting again",
+                        released)
+        days = await self._source.debates(since, until)
+        for day, debate_ids in days.items():
+            self.report.days.append(day)
+            logger.info("parliament checks: {} ({} debates)", day, len(debate_ids))
+            for debate_id in debate_ids:
+                await self._read(debate_id)
+            if self._checker is not None:
+                await self._check_day(date.fromisoformat(day))
+            if self._left == 0:
+                logger.info("parliament checks: the run's checks are spent; stopping at {}", day)
+                break
+        return self.report
+
+    # ── step one: the claims in each speech ──────────────────────
+
+    async def _read(self, debate_id: str) -> None:
+        speeches = [s for s in await self._source.speeches(debate_id) if s.text.strip()]
+        done = await self._store.read_speeches([s.speech_id for s in speeches])
+        todo = [s for s in speeches if s.speech_id not in done]
+        if not todo:
+            return
+        gate = asyncio.Semaphore(self._concurrency)
+
+        async def listed(speech: Speech) -> tuple[Speech, list[ListedClaim] | None]:
+            async with gate:
+                translation = speech.text_en if speech.text_en.strip() else ""
+                try:
+                    return speech, await self._extractor.extract(
+                        speech.text, speech.date, speech.report_url, translation)
+                except ClaimsUnavailable as exc:
+                    logger.warning("parliament checks: claims of {} not listed: {}",
+                                   speech.speech_id, exc)
+                    return speech, None
+
+        for speech, claims in await asyncio.gather(*(listed(s) for s in todo)):
+            if claims is None:
+                self.report.speeches_failed += 1
+                continue
+            await self._store.add_speech(*self._rows(speech, claims))
+            self.report.speeches_read += 1
+        await self._store.commit()
+
+    def _rows(self, speech: Speech, claims: list[ListedClaim],
+              ) -> tuple[ParliamentSpeechModel, list[ParliamentClaimModel]]:
+        day = date.fromisoformat(speech.date)
+        row = ParliamentSpeechModel(
+            speech_id=speech.speech_id, debate_id=speech.debate_id, sitting_date=day,
+            person_id=speech.person_id, language=speech.language,
+            report_url=speech.report_url, claims=len(claims))
+        english = speech.text_en or speech.text
+        out = []
+        for position, claim in enumerate(claims):
+            quote_en = claim.quote_en or (claim.quote if not speech.text_en else "")
+            if not (placed(claim.quote, speech.text) or placed(quote_en, english)):
+                self.report.quotes_unplaced += 1
+            self.report.claims_listed += 1
+            if not claim.in_scope:
+                self.report.out_of_scope += 1
+            out.append(ParliamentClaimModel(
+                speech_id=speech.speech_id, debate_id=speech.debate_id, sitting_date=day,
+                person_id=speech.person_id, position=position, quote=claim.quote,
+                quote_en=quote_en, claim=claim.claim, question=claim.question,
+                in_scope=claim.in_scope, status="listed" if claim.in_scope else "out_of_scope",
+                verdict=None, summary="", answer_id=None, published=False, error=""))
+        return row, out
+
+    # ── step two: each claim, checked ────────────────────────────
+
+    async def _check_day(self, day: date) -> None:
+        while self._left != 0:
+            take = BATCH if self._left is None else min(BATCH, self._left)
+            batch = await self._store.waiting(day, take)
+            if not batch:
+                return
+            await self._store.start([claim.id for claim, _ in batch])
+            await self._store.commit()
+            if self._left is not None:
+                self._left -= len(batch)
+            await self._check_batch(batch)
+
+    async def _check_batch(self, batch: list[tuple[ParliamentClaimModel, str]]) -> None:
+        gate = asyncio.Semaphore(self._concurrency)
+
+        async def checked(claim: ParliamentClaimModel, url: str) -> tuple[str, Outcome]:
+            async with gate:
+                try:
+                    return claim.id, await self._checker.check(claim, url)
+                # One check failing must not stop the others: it is kept as failed.
+                except Exception as exc:  # pylint: disable=broad-exception-caught
+                    return claim.id, Outcome(status="failed",
+                                             error=f"{type(exc).__name__}: {exc}")
+
+        for task in asyncio.as_completed([checked(c, u) for c, u in batch]):
+            claim_id, outcome = await task
+            await self._store.finish(
+                claim_id, status=outcome.status, verdict=outcome.verdict,
+                summary=outcome.summary, answer_id=outcome.answer_id,
+                published=outcome.published, error=outcome.error)
+            await self._store.commit()
+            if outcome.status == "checked":
+                self.report.checked += 1
+                self.report.verdicts[outcome.verdict] += 1
+            else:
+                self.report.failed += 1
+                logger.warning("parliament checks: claim {} failed: {}", claim_id, outcome.error)
+            done = self.report.checked + self.report.failed
+            if done % 10 == 0:
+                logger.info("parliament checks: {} checked, {} failed", self.report.checked,
+                            self.report.failed)

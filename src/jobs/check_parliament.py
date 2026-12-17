@@ -1,0 +1,86 @@
+"""Fact-check the European Parliament's speeches (src/parliament_checks).
+
+    python -m src.jobs.check_parliament [--since 2026-12-01] [--until 2026-12-31]
+        [--concurrency 4] [--max-checks 200] [--claims-only]
+
+The days from `--until` back to `--since`, newest first (default: this month
+so far). A Kubernetes job (templates/parliament-checks-cronjob.yaml) with the
+API's own environment: the same database, model provider and services.
+Settings may also come from the environment (PARLIAMENT_CHECKS_SINCE, _UNTIL,
+_CONCURRENCY, _MAX_CHECKS), which is how the CronJob passes them.
+
+Exit codes: 0 when the run did its work (a check that failed is kept as failed
+and tried again by a later run, if it is reset), 1 when it checked nothing
+while every check it tried failed, 2 when it cannot start.
+"""
+from __future__ import annotations
+
+import argparse
+import asyncio
+import os
+import sys
+from datetime import date, datetime, timezone
+
+import httpx
+from loguru import logger
+
+from src.api.di import make_container
+from src.ask.claims import ClaimExtractor
+from src.assistant.tool_runtime import _DEFAULT_GMR_API
+from src.parliament_checks.checker import AskChecker
+from src.parliament_checks.pipeline import Pipeline, Report
+from src.parliament_checks.source import SpeechSource
+from src.parliament_checks.store import ParliamentChecks
+
+
+def _arguments(argv: list[str] | None = None) -> argparse.Namespace:
+    today = datetime.now(timezone.utc).date()
+    env = os.environ.get
+    parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
+    parser.add_argument("--since", type=date.fromisoformat,
+                        default=date.fromisoformat(env("PARLIAMENT_CHECKS_SINCE") or
+                                                   today.replace(day=1).isoformat()))
+    parser.add_argument("--until", type=date.fromisoformat,
+                        default=date.fromisoformat(env("PARLIAMENT_CHECKS_UNTIL") or
+                                                   today.isoformat()))
+    parser.add_argument("--concurrency", type=int,
+                        default=int(env("PARLIAMENT_CHECKS_CONCURRENCY") or 4))
+    parser.add_argument("--max-checks", type=int,
+                        default=int(env("PARLIAMENT_CHECKS_MAX_CHECKS") or 0),
+                        help="the most checks this run makes; 0 for no limit")
+    parser.add_argument("--claims-only", action="store_true",
+                        help="list the claims, check none")
+    return parser.parse_args(argv)
+
+
+def exit_code(report: Report) -> int:
+    return 1 if report.failed and not report.checked else 0
+
+
+async def _main(args: argparse.Namespace) -> int:
+    database_url = os.environ.get("DATABASE_URL")
+    if not database_url:
+        logger.error("DATABASE_URL is not set: refusing to guess which database to write")
+        return 2
+    container = make_container(database_url)
+    api = os.environ.get("GMR_API_INTERNAL", _DEFAULT_GMR_API)
+    try:
+        async with container() as scope, httpx.AsyncClient(timeout=60.0) as client:
+            store = await scope.get(ParliamentChecks)
+            pipeline = Pipeline(
+                SpeechSource(api, client), ClaimExtractor.from_env(), store,
+                None if args.claims_only else AskChecker(container),
+                concurrency=args.concurrency, max_checks=args.max_checks or None)
+            report = await pipeline.run(args.since, args.until)
+    finally:
+        await container.close()
+    logger.info("parliament checks: {}", report.line())
+    return exit_code(report)
+
+
+def main() -> None:
+    sys.exit(asyncio.run(_main(_arguments())))
+
+
+if __name__ == "__main__":
+    main()

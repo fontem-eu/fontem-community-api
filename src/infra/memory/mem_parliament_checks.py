@@ -1,0 +1,83 @@
+"""The Parliament fact checks' store in memory, for the unit tests.
+
+Mirrors src/parliament_checks/store.py PgParliamentChecks: the same orders and
+the same filters, so the tests hold the contract the SQL keeps.
+"""
+from __future__ import annotations
+
+import uuid
+from collections import Counter
+from datetime import date, datetime, timezone
+
+from src.infra.postgres.models import ParliamentClaimModel, ParliamentSpeechModel
+from src.parliament_checks.store import SHOWN
+
+
+class InMemoryParliamentChecks:
+    """ParliamentChecks over two dicts."""
+
+    def __init__(self) -> None:
+        self.speeches: dict[str, ParliamentSpeechModel] = {}
+        self.claims: dict[str, ParliamentClaimModel] = {}
+        self.commits = 0
+
+    async def read_speeches(self, speech_ids: list[str]) -> set[str]:
+        return {s for s in speech_ids if s in self.speeches}
+
+    async def add_speech(self, speech: ParliamentSpeechModel,
+                         claims: list[ParliamentClaimModel]) -> None:
+        if speech.speech_id in self.speeches:
+            raise ValueError(f"speech {speech.speech_id} already read")
+        self.speeches[speech.speech_id] = speech
+        for claim in claims:
+            claim.id = claim.id or str(uuid.uuid4())
+            self.claims[claim.id] = claim
+
+    async def release_interrupted(self) -> int:
+        stuck = [c for c in self.claims.values() if c.status == "checking"]
+        for claim in stuck:
+            claim.status = "listed"
+        return len(stuck)
+
+    async def waiting(self, day: date, limit: int) -> list[tuple[ParliamentClaimModel, str]]:
+        rows = sorted((c for c in self.claims.values()
+                       if c.sitting_date == day and c.status == "listed"),
+                      key=lambda c: (_desc(c.debate_id), c.speech_id, c.position))
+        return [(c, self.speeches[c.speech_id].report_url) for c in rows[:limit]]
+
+    async def start(self, claim_ids: list[str]) -> None:
+        for claim_id in claim_ids:
+            self.claims[claim_id].status = "checking"
+
+    # pylint: disable-next=too-many-arguments
+    async def finish(self, claim_id: str, *, status: str, verdict: str | None, summary: str,
+                     answer_id: str | None, published: bool, error: str = "") -> None:
+        claim = self.claims[claim_id]
+        claim.status, claim.verdict, claim.summary = status, verdict, summary
+        claim.answer_id, claim.published, claim.error = answer_id, published, error[:2000]
+        claim.checked_at = datetime.now(timezone.utc)
+
+    async def for_debate(self, debate_id: str) -> list[ParliamentClaimModel]:
+        return sorted((c for c in self.claims.values()
+                       if c.debate_id == debate_id and c.status in SHOWN),
+                      key=lambda c: (c.speech_id, c.position))
+
+    async def for_person(self, person_id: str, limit: int,
+                         offset: int) -> list[ParliamentClaimModel]:
+        rows = sorted((c for c in self.claims.values()
+                       if c.person_id == person_id and c.status == "checked"),
+                      key=lambda c: (_desc(c.sitting_date.isoformat()), _desc(c.speech_id),
+                                     c.position))
+        return rows[offset:offset + limit]
+
+    async def verdicts_of(self, person_id: str) -> dict[str, int]:
+        return dict(Counter(str(c.verdict) for c in self.claims.values()
+                            if c.person_id == person_id and c.status == "checked"))
+
+    async def commit(self) -> None:
+        self.commits += 1
+
+
+def _desc(text: str) -> tuple[int, ...]:
+    """A sort key that orders strings newest (greatest) first."""
+    return tuple(-ord(ch) for ch in text) + (1,)

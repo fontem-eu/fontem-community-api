@@ -25,7 +25,7 @@ from src.api.routers import (
     achievements, activity, admin_ai, admin_users, answers, ask, auth, briefings, data_projects, discussions,
     dossiers,
     feed_catalogue, flowers, groups, investigations, issues, live, moderation, notifications,
-    reports, sharing, sitemap, tags, users, visualizations,
+    parliament_checks, reports, sharing, sitemap, tags, users, visualizations,
 )
 from src.assistant import mock_llm
 from src.assistant import router as assistant_router
@@ -248,6 +248,7 @@ def _include_routers(application: FastAPI) -> None:
     application.include_router(turn_routes.router)
     application.include_router(ask.router)
     application.include_router(answers.router)
+    application.include_router(parliament_checks.router)
     _mount_mocks(application)
     application.include_router(auth.router)
     # Data stories — canonical path. The /reports alias below keeps

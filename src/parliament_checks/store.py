@@ -1,0 +1,141 @@
+"""What the checks have read and what each claim got, in Postgres.
+
+The pipeline is the only writer, one session at a time: checks run side by
+side, but each finished one is written down by the run itself. The pages only
+read: a debate's claims, and a speaker's, with their counts.
+"""
+from __future__ import annotations
+
+from datetime import date, datetime, timezone
+from typing import Protocol
+
+from sqlalchemy import func, select, update
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from src.infra.postgres.models import ParliamentClaimModel, ParliamentSpeechModel
+
+#: Claims a page shows: checked, and those outside Dargle's data (never checked).
+SHOWN = ("checked", "out_of_scope")
+
+
+class ParliamentChecks(Protocol):
+    """The store the pipeline writes and the pages read."""
+
+    async def read_speeches(self, speech_ids: list[str]) -> set[str]:
+        """Which of these speeches the claims step has already read."""
+
+    async def add_speech(self, speech: ParliamentSpeechModel,
+                         claims: list[ParliamentClaimModel]) -> None:
+        """A speech read, with the claims listed in it."""
+
+    async def release_interrupted(self) -> int:
+        """Checks a killed run left `checking` go back to waiting."""
+
+    async def waiting(self, day: date, limit: int) -> list[tuple[ParliamentClaimModel, str]]:
+        """A day's claims waiting for their check, with their speech's report,
+        in the order they were said."""
+
+    async def start(self, claim_ids: list[str]) -> None:
+        """These claims are being checked."""
+
+    # One argument per outcome field.
+    # pylint: disable-next=too-many-arguments
+    async def finish(self, claim_id: str, *, status: str, verdict: str | None, summary: str,
+                     answer_id: str | None, published: bool, error: str = "") -> None:
+        """A claim's check is over: what it found, or why it failed."""
+
+    async def for_debate(self, debate_id: str) -> list[ParliamentClaimModel]:
+        """A debate's claims a page shows, speech by speech."""
+
+    async def for_person(self, person_id: str, limit: int,
+                         offset: int) -> list[ParliamentClaimModel]:
+        """A speaker's checked claims, the newest first."""
+
+    async def verdicts_of(self, person_id: str) -> dict[str, int]:
+        """How many of a speaker's checked claims got each verdict."""
+
+    async def commit(self) -> None: ...
+
+
+class PgParliamentChecks:
+    """ParliamentChecks over the request's session."""
+
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def read_speeches(self, speech_ids: list[str]) -> set[str]:
+        if not speech_ids:
+            return set()
+        result = await self._session.execute(
+            select(ParliamentSpeechModel.speech_id)
+            .where(ParliamentSpeechModel.speech_id.in_(speech_ids)))
+        return set(result.scalars())
+
+    async def add_speech(self, speech: ParliamentSpeechModel,
+                         claims: list[ParliamentClaimModel]) -> None:
+        self._session.add(speech)
+        await self._session.flush()
+        self._session.add_all(claims)
+
+    async def release_interrupted(self) -> int:
+        result = await self._session.execute(
+            update(ParliamentClaimModel).where(ParliamentClaimModel.status == "checking")
+            .values(status="listed"))
+        return result.rowcount or 0
+
+    async def waiting(self, day: date, limit: int) -> list[tuple[ParliamentClaimModel, str]]:
+        result = await self._session.execute(
+            select(ParliamentClaimModel, ParliamentSpeechModel.report_url)
+            .join(ParliamentSpeechModel,
+                  ParliamentSpeechModel.speech_id == ParliamentClaimModel.speech_id)
+            .where(ParliamentClaimModel.sitting_date == day,
+                   ParliamentClaimModel.status == "listed")
+            .order_by(ParliamentClaimModel.debate_id.desc(), ParliamentClaimModel.speech_id,
+                      ParliamentClaimModel.position)
+            .limit(limit))
+        return [tuple(row) for row in result.all()]
+
+    async def start(self, claim_ids: list[str]) -> None:
+        if claim_ids:
+            await self._session.execute(
+                update(ParliamentClaimModel).where(ParliamentClaimModel.id.in_(claim_ids))
+                .values(status="checking"))
+
+    # pylint: disable-next=too-many-arguments
+    async def finish(self, claim_id: str, *, status: str, verdict: str | None, summary: str,
+                     answer_id: str | None, published: bool, error: str = "") -> None:
+        await self._session.execute(
+            update(ParliamentClaimModel).where(ParliamentClaimModel.id == claim_id)
+            .values(status=status, verdict=verdict, summary=summary, answer_id=answer_id,
+                    published=published, error=error[:2000],
+                    checked_at=datetime.now(timezone.utc)))
+
+    async def for_debate(self, debate_id: str) -> list[ParliamentClaimModel]:
+        result = await self._session.execute(
+            select(ParliamentClaimModel)
+            .where(ParliamentClaimModel.debate_id == debate_id,
+                   ParliamentClaimModel.status.in_(SHOWN))
+            .order_by(ParliamentClaimModel.speech_id, ParliamentClaimModel.position))
+        return list(result.scalars())
+
+    async def for_person(self, person_id: str, limit: int,
+                         offset: int) -> list[ParliamentClaimModel]:
+        result = await self._session.execute(
+            select(ParliamentClaimModel)
+            .where(ParliamentClaimModel.person_id == person_id,
+                   ParliamentClaimModel.status == "checked")
+            .order_by(ParliamentClaimModel.sitting_date.desc(),
+                      ParliamentClaimModel.speech_id.desc(), ParliamentClaimModel.position)
+            .limit(limit).offset(offset))
+        return list(result.scalars())
+
+    async def verdicts_of(self, person_id: str) -> dict[str, int]:
+        result = await self._session.execute(
+            select(ParliamentClaimModel.verdict, func.count())  # pylint: disable=not-callable
+            .where(ParliamentClaimModel.person_id == person_id,
+                   ParliamentClaimModel.status == "checked")
+            .group_by(ParliamentClaimModel.verdict))
+        return {str(verdict): int(n) for verdict, n in result.all()}
+
+    async def commit(self) -> None:
+        await self._session.commit()

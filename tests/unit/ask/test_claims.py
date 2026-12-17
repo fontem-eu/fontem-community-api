@@ -106,3 +106,36 @@ def test_the_endpoint_says_when_the_model_is_down(client, services):
     services["claim_extractor"] = ex
     resp = client.post("/ask/claims", json={"text": SPEECH})
     assert resp.status_code == 503 and resp.json()["code"] == "claims_unavailable"
+
+
+SPEECH_DE = "Die Lebensmittelpreise sind um fast 30 % gestiegen. Danke."
+SPEECH_DE_EN = "Food prices have risen by almost 30%. Thank you."
+LISTED_BOTH = {"claims": [
+    {"quote": "Die Lebensmittelpreise sind um fast 30 % gestiegen.",
+     "quote_en": "Food prices have risen by almost 30%.",
+     "claim": "Food prices in Germany rose by almost 30%.",
+     "question": "How much did food prices rise in Germany?", "in_scope": True}]}
+
+
+def test_a_speech_with_its_english_gets_each_quote_in_both():
+    """A Parliament speech made in German comes with the Parliament's English:
+    the model reads both and says where the claim stands in each, so a page in
+    either language can mark it."""
+    ex, seen = extractor(json.dumps(LISTED_BOTH))
+    found = run(ex.extract(SPEECH_DE, said_on="2026-12-15", translation=SPEECH_DE_EN))
+    system, user = seen[0]["messages"][0]["content"], seen[0]["messages"][1]["content"]
+    assert "quote_en" in system
+    assert user.index(SPEECH_DE) < user.index("Its English translation:") < user.index(SPEECH_DE_EN)
+    assert found[0].quote == "Die Lebensmittelpreise sind um fast 30 % gestiegen."
+    assert found[0].quote_en == "Food prices have risen by almost 30%."
+
+
+def test_without_a_translation_the_request_is_as_before():
+    """The search bar's step one sends no translation: no English section, no
+    quote_en asked for, and the list it gets back has empty quote_en."""
+    ex, seen = extractor(json.dumps(LISTED))
+    found = run(ex.extract(SPEECH))
+    system, user = seen[0]["messages"][0]["content"], seen[0]["messages"][1]["content"]
+    assert "quote_en" not in system and "English translation" not in user
+    assert seen[0]["max_tokens"] == 3000
+    assert all(c.quote_en == "" for c in found)

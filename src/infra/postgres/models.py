@@ -1883,3 +1883,71 @@ class AiInteractionModel(Base):
     conversation_key: Mapped[str | None] = mapped_column(Text, nullable=True)
     answer_id: Mapped[str | None] = mapped_column(UUID(as_uuid=False), nullable=True)
     ask_id: Mapped[str | None] = mapped_column(UUID(as_uuid=False), nullable=True)
+
+
+class ParliamentSpeechModel(Base):
+    """A European Parliament speech the fact checks have read
+    (src/parliament_checks): the claims step ran on it, whatever it found. A
+    speech with no claims is kept too, so a run does not read it again."""
+
+    __tablename__ = "parliament_checked_speeches"
+    __table_args__ = (
+        Index("ix_parliament_checked_speeches_date", "sitting_date"),
+    )
+
+    #: fontem-api's Speech.speech_id ("MTG-PL-2026-12-15-OTH-…").
+    speech_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    debate_id: Mapped[str] = mapped_column(Text, nullable=False)
+    sitting_date: Mapped[date] = mapped_column(Date, nullable=False)
+    #: The speaker's person_id in fontem-api, when the speech names one.
+    person_id: Mapped[str | None] = mapped_column(Text, nullable=True)
+    language: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    #: The Parliament's verbatim report of the debate: where it was said.
+    report_url: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    claims: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    listed_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True), nullable=False, default=_utcnow)
+
+
+class ParliamentClaimModel(Base):
+    """One claim in a speech, and what the fact check made of it.
+
+    `quote` is the speaker's words as they stand in the speech, `quote_en` the
+    same words in the Parliament's English, so a page can mark either text.
+    `status`: listed (waiting for its check), checking, checked, failed, or
+    out_of_scope (Dargle's data could not settle it, so it was not checked).
+    """
+
+    __tablename__ = "parliament_claims"
+    __table_args__ = (
+        UniqueConstraint("speech_id", "position", name="uq_parliament_claims_speech_position"),
+        Index("ix_parliament_claims_debate", "debate_id"),
+        Index("ix_parliament_claims_person", "person_id", "sitting_date"),
+        Index("ix_parliament_claims_status", "status", "sitting_date"),
+        CheckConstraint(
+            "status IN ('listed', 'checking', 'checked', 'failed', 'out_of_scope')",
+            name="ck_parliament_claims_status"),
+    )
+
+    id: Mapped[str] = mapped_column(UUID(as_uuid=False), primary_key=True, default=_new_uuid)
+    speech_id: Mapped[str] = mapped_column(
+        Text, ForeignKey("parliament_checked_speeches.speech_id", ondelete="CASCADE"),
+        nullable=False)
+    debate_id: Mapped[str] = mapped_column(Text, nullable=False)
+    sitting_date: Mapped[date] = mapped_column(Date, nullable=False)
+    person_id: Mapped[str | None] = mapped_column(Text, nullable=True)
+    #: Its place in the speech's list, the most checkable first.
+    position: Mapped[int] = mapped_column(Integer, nullable=False)
+    quote: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    quote_en: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    claim: Mapped[str] = mapped_column(Text, nullable=False)
+    question: Mapped[str] = mapped_column(Text, nullable=False)
+    in_scope: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    status: Mapped[str] = mapped_column(Text, nullable=False, default="listed")
+    verdict: Mapped[str | None] = mapped_column(Text, nullable=True)
+    summary: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    #: The fact check's answer page, and whether it is public.
+    answer_id: Mapped[str | None] = mapped_column(UUID(as_uuid=False), nullable=True)
+    published: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    error: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    checked_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)

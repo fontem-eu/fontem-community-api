@@ -311,3 +311,22 @@ def test_public_answers_are_in_the_sitemap(client, services):
     assert f"/answers/{public.id}</loc>" in xml
     assert private.id not in xml and held.id not in xml
     assert "/sitemap-answers.xml" in client.get("/sitemap.xml").text
+
+
+@pytest.mark.usefixtures("proxy")
+def test_the_parliament_fact_checks_are_public_but_not_in_the_public_list(client, services):
+    """Hundreds of them a sitting day would bury the answers people asked for:
+    they are found from the debates they check, and from the sitemap."""
+    from src.parliament_checks import FACT_CHECKER_ID  # pylint: disable=import-outside-toplevel
+    asked = make_answer(services, visibility="public", question="a person's?")
+    repo = services["answer_repo"]
+    checked = run(repo.create(owner_id=FACT_CHECKER_ID, question="What was EU unemployment?",
+                              route="fact_check", visibility="public", status="ready",
+                              visitor_key_hash=None))
+    run(repo.add_revision(checked, body_md="5.9% in 2025.", charts=[], verdicts=[], gaps=[],
+                          grounding={}, instruction="", requested_by=FACT_CHECKER_ID,
+                          requested_as="asker", model="m"))
+    listed = client.get("/answers/public").json()["items"]
+    assert [a["id"] for a in listed] == [asked.id]
+    assert client.get(f"/answers/{checked.id}").status_code == 200
+    assert f"/answers/{checked.id}</loc>" in client.get("/sitemap-answers.xml").text

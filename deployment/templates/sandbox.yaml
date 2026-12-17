@@ -125,6 +125,10 @@ spec:
         - podSelector:
             matchLabels:
               app: fontem-community-api
+        # The Parliament fact checks run the API's turns in a job of their own.
+        - podSelector:
+            matchLabels:
+              app: fontem-parliament-checks
       ports:
         - port: 8002
 {{- end }}
