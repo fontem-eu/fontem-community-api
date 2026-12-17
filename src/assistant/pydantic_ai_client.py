@@ -392,7 +392,7 @@ class PydanticAIProxyClient:
                         pending_nav=pending_nav, budget=budget,
                         name_cache=name_cache, traced=traced,
                         audit=c.audit, allowed=c.allowed,
-                        studio_editor=c.studio_editor,
+                        studio_editor=c.studio_editor, message=c.message,
                     )
                     return capped
                 if c.turn_lock is not None:
@@ -506,6 +506,7 @@ class PydanticAIProxyClient:
                         doc=doc,
                         turn_lock=payload.get("turn_lock"),
                         studio_editor=studio_editor,
+                        message=message,
                     ),
                     steps=steps,
                 )
