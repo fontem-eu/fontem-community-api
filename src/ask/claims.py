@@ -71,6 +71,14 @@ Answer with JSON only: {"claims": [{"quote": "<the words in the text>", \
 "claim": "...", "question": "...", "in_scope": true}]}
 """
 
+#: Added when the text comes with its English translation (the Parliament's, for a
+#: speech made in another language), so the claim can be shown in either.
+TRANSLATION_RULE = """
+The text's English translation follows it. Give each claim one more field, \
+quote_en: the same words as they stand in that translation, exactly, so they can \
+be found in it. When the text is itself in English, quote_en is the quote.
+"""
+
 
 @dataclass(frozen=True)
 class ListedClaim:
@@ -80,6 +88,8 @@ class ListedClaim:
     claim: str
     question: str
     in_scope: bool
+    #: The quote as it stands in the text's English translation, when one was given.
+    quote_en: str = ""
 
     def as_dict(self) -> dict:
         return asdict(self)
@@ -104,18 +114,25 @@ def scope_block(catalogue: dict) -> str:
     return "\n".join(lines)
 
 
-def system_prompt(scope: str) -> str:
-    return (SYSTEM_PROMPT.replace("@SCOPE@", scope or "- (the catalogue did not answer)")
-            .replace("@MAX@", str(MAX_CLAIMS)))
+def system_prompt(scope: str, translated: bool = False) -> str:
+    prompt = (SYSTEM_PROMPT.replace("@SCOPE@", scope or "- (the catalogue did not answer)")
+              .replace("@MAX@", str(MAX_CLAIMS)))
+    return prompt + TRANSLATION_RULE if translated else prompt
 
 
-def user_message(text: str, said_on: str = "", source: str = "") -> str:
+def _quoted(text: str) -> list[str]:
+    return ['"""', text.strip()[:MAX_TEXT_CHARS].replace('"""', '" " "'), '"""']
+
+
+def user_message(text: str, said_on: str = "", source: str = "", translation: str = "") -> str:
     lines = []
     if said_on.strip():
         lines.append(f"Said or published on: {said_on.strip()}")
     if source.strip():
         lines.append(f"Source: {source.strip()}")
-    lines += ["The text:", '"""', text.strip()[:MAX_TEXT_CHARS].replace('"""', '" " "'), '"""']
+    lines += ["The text:", *_quoted(text)]
+    if translation.strip():
+        lines += ["Its English translation:", *_quoted(translation)]
     return "\n".join(lines)
 
 
@@ -133,7 +150,8 @@ def parse(content: str) -> list[ListedClaim]:
         question = str(item.get("question") or "").strip()
         if claim and question:
             out.append(ListedClaim(quote=str(item.get("quote") or "").strip(), claim=claim,
-                             question=question, in_scope=item.get("in_scope") is not False))
+                                   question=question, in_scope=item.get("in_scope") is not False,
+                                   quote_en=str(item.get("quote_en") or "").strip()))
     return out
 
 
@@ -186,18 +204,27 @@ class ClaimExtractor:
             logger.warning("claims: catalogue unavailable (%s)", type(exc).__name__)
         return text
 
-    def request_body(self, scope: str, text: str, said_on: str = "", source: str = "") -> dict:
+    # One argument per part of the message, as `extract` takes them.
+    # pylint: disable-next=too-many-arguments,too-many-positional-arguments
+    def request_body(self, scope: str, text: str, said_on: str = "", source: str = "",
+                     translation: str = "") -> dict:
         return {
             "model": self.model,
-            "messages": [{"role": "system", "content": system_prompt(scope)},
-                         {"role": "user", "content": user_message(text, said_on, source)}],
+            "messages": [{"role": "system",
+                          "content": system_prompt(scope, bool(translation.strip()))},
+                         {"role": "user",
+                          "content": user_message(text, said_on, source, translation)}],
             "temperature": 0,
-            "max_tokens": 3000,
+            # A list with both quotes is longer: ten claims, each quoted twice.
+            "max_tokens": 4000 if translation.strip() else 3000,
             "response_format": {"type": "json_object"},
         }
 
-    async def extract(self, text: str, said_on: str = "", source: str = "") -> list[ListedClaim]:
-        body = self.request_body(await self.scope(), text, said_on, source)
+    async def extract(self, text: str, said_on: str = "", source: str = "",
+                      translation: str = "") -> list[ListedClaim]:
+        """The text's claims. With `translation` (its English), each also says
+        where it stands in that translation (`quote_en`)."""
+        body = self.request_body(await self.scope(), text, said_on, source, translation)
         try:
             async with httpx.AsyncClient(timeout=self.timeout, transport=self._transport) as client:
                 response = await client.post(f"{self.base_url}/v1/chat/completions",

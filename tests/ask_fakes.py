@@ -105,9 +105,11 @@ class InMemoryAnswerRepository:
             row.owner_id, row.visitor_key_hash = owner_id, None
         return len(rows)
 
-    async def with_visibility(self, visibility: str, limit: int, before=None) -> list[AnswerModel]:
+    async def with_visibility(self, visibility: str, limit: int, before=None,
+                              exclude_owner=None) -> list[AnswerModel]:
         rows = [a for a in self.answers.values()
                 if a.visibility == visibility and a.revision > 0
+                and (exclude_owner is None or a.owner_id != exclude_owner)
                 and (before is None or (a.published_at or a.created_at) < before)]
         return sorted(rows, key=lambda a: a.published_at or a.created_at, reverse=True)[:limit]
 

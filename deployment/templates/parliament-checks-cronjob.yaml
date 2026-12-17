@@ -1,0 +1,82 @@
+{{- /*
+The European Parliament's speeches, fact-checked (src/parliament_checks).
+
+A CronJob that is suspended: it runs when started by hand, as
+`kubectl create job --from=cronjob/fontem-parliament-checks <name>`, for the
+days its values name (newest first), until someone decides it should run on a
+schedule. Each check is a fact check on the hosted model, so a run costs what
+its checks cost; `maxChecks` bounds one run.
+
+It runs the API's own services, so it has the API's environment
+(templates/_app_env.tpl): the database, the model provider, the sandbox and
+fontem-api. Its pods have their own label: the API's Service selects
+app=fontem-community-api, and a job's pod must not receive its traffic. The
+sandbox lets this label in (templates/sandbox.yaml).
+*/}}
+{{- if .Values.parliamentChecks.enabled }}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: fontem-parliament-checks
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app: fontem-parliament-checks
+  annotations:
+    # A run that failed must not read as a failed deploy (see feed-refresh-cronjob.yaml).
+    argocd.argoproj.io/ignore-healthcheck: "true"
+spec:
+  schedule: {{ .Values.parliamentChecks.schedule | quote }}
+  timeZone: "Europe/Paris"
+  suspend: {{ .Values.parliamentChecks.suspend }}
+  # Two runs would check the same claims twice.
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      # No retry: a second pod would start over the same day. The next run
+      # picks up what this one left (checks it left half-done wait again).
+      backoffLimit: 0
+      activeDeadlineSeconds: {{ .Values.parliamentChecks.timeoutSeconds }}
+      template:
+        metadata:
+          labels:
+            app: fontem-parliament-checks
+          annotations:
+            # The sidecar never exits, so a Job with Linkerd injected never completes.
+            linkerd.io/inject: disabled
+        spec:
+          restartPolicy: Never
+          imagePullSecrets:
+            - name: regcred
+          containers:
+            - name: checks
+              image: contribute.void42.internal/fontem/fontem-community-api:{{ .Values.version }}
+              imagePullPolicy: Always
+              command: ["python", "-m", "src.jobs.check_parliament"]
+              env:
+                {{- include "capi.appEnv" . | trim | nindent 16 }}
+                - name: PARLIAMENT_CHECKS_SINCE
+                  value: {{ .Values.parliamentChecks.since | default "" | quote }}
+                - name: PARLIAMENT_CHECKS_UNTIL
+                  value: {{ .Values.parliamentChecks.until | default "" | quote }}
+                - name: PARLIAMENT_CHECKS_CONCURRENCY
+                  value: {{ .Values.parliamentChecks.concurrency | quote }}
+                - name: PARLIAMENT_CHECKS_MAX_CHECKS
+                  value: {{ .Values.parliamentChecks.maxChecks | quote }}
+              resources:
+                requests:
+                  cpu: "100m"
+                  memory: "256Mi"
+                limits:
+                  cpu: "1"
+                  memory: "1Gi"
+          {{- with .Values.nodeSelector }}
+          nodeSelector:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.tolerations }}
+          tolerations:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+{{- end }}

@@ -46,6 +46,7 @@ from src.ask.claims import ClaimExtractor
 from src.ask.question_check import QuestionCheck
 from src.ask.routing import AskRouter
 from src.ask.service import AskService, AskStores
+from src.parliament_checks.store import ParliamentChecks, PgParliamentChecks
 from src.infra.minio_client import MinioStorage
 from src.infra.postgres.engine import make_engine
 from src.infra.postgres.pg_authz_audit_repo import PgAuthzAuditRepository
@@ -289,6 +290,10 @@ class RepositoryProvider(Provider):  # pylint: disable=too-many-public-methods
     @provide(scope=Scope.REQUEST)
     def user_directory_repo(self, session: AsyncSession) -> UserDirectoryRepository:
         return PgUserDirectoryRepository(session)
+
+    @provide(scope=Scope.REQUEST)
+    def parliament_checks(self, session: AsyncSession) -> ParliamentChecks:
+        return PgParliamentChecks(session)
 
     @provide(scope=Scope.REQUEST)
     def ai_audit_repo(self, session: AsyncSession) -> AiAuditRepository:

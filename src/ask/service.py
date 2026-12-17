@@ -46,6 +46,7 @@ from src.assistant.service import AssistantService, ChatRequest
 from src.assistant.tool_runtime import _sse as sse
 from src.assistant.turn_steps import SENT_BACK
 from src.infra.postgres.models import AnswerModel, AnswerRevisionModel
+from src.parliament_checks import FACT_CHECKER_ID
 from src.services.exceptions import Conflict, NotFound, PermissionDenied
 
 logger = logging.getLogger(__name__)
@@ -643,8 +644,12 @@ class AskService:
         return [rules.summary_view(a) for a in await self._answers.anonymous(limit, before)]
 
     async def public(self, limit: int = 50, before: datetime | None = None) -> list[dict]:
+        """The public answers people asked for, newest first. The Parliament
+        fact checks' are found from the debates they check, not listed here:
+        hundreds a sitting day would bury everyone else's."""
         return [rules.summary_view(a)
-                for a in await self._answers.with_visibility(PUBLIC, limit, before)]
+                for a in await self._answers.with_visibility(
+                    PUBLIC, limit, before, exclude_owner=FACT_CHECKER_ID)]
 
     async def held(self, viewer: Viewer, limit: int = 50) -> list[dict]:
         """Answers waiting for an administrator: published, and held by the check."""

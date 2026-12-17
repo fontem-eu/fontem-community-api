@@ -22,6 +22,7 @@ from src.api.app import app
 from src.api.auth import JWT_ALGORITHM, JWT_SECRET
 from src.api.rate_limit import limiter
 from src.domain.user import User
+from src.infra.memory.mem_parliament_checks import InMemoryParliamentChecks
 from src.infra.memory.mem_group_repo import InMemoryGroupRepository
 from src.infra.memory.mem_investigation_repo import InMemoryInvestigationRepository
 from src.infra.memory.mem_dossier_repo import InMemoryDossierRepository
@@ -306,6 +307,7 @@ def services():
         "user_directory_repo": user_directory_repo,
         "user_directory_svc": user_directory_svc,
         "ai_audit": ai_audit,
+        "parliament_checks": InMemoryParliamentChecks(),
         "ai_audit_svc": ai_audit_svc,
         "tag_svc": tag_svc,
         "flower_svc": flower_svc,

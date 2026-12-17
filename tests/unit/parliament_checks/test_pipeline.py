@@ -1,0 +1,217 @@
+"""Reading and checking a range of sitting days: what the store ends up holding."""
+# pylint: disable=missing-function-docstring
+from __future__ import annotations
+
+import asyncio
+from datetime import date
+
+from src.ask.claims import ClaimsUnavailable, ListedClaim
+from src.infra.memory.mem_parliament_checks import InMemoryParliamentChecks
+from src.parliament_checks.pipeline import Outcome, Pipeline, placed
+from src.parliament_checks.source import Speech
+
+
+def run(coro):
+    return asyncio.get_event_loop().run_until_complete(coro)
+
+
+def speech(speech_id, debate_id, day, text, **said):
+    """A speech; `said` may name its text_en, person and language."""
+    return Speech(speech_id=speech_id, debate_id=debate_id, date=day,
+                  person_id=said.get("person", "1"), language=said.get("language", "en"),
+                  text=text, text_en=said.get("text_en", ""),
+                  report_url=f"https://www.europarl.europa.eu/doceo/{debate_id}.html")
+
+
+class Source:
+    """Two sitting days: the 14th with one debate, the 15th with two."""
+
+    def __init__(self):
+        self.by_debate = {
+            "D15-2": [speech("s1", "D15-2", "2026-12-15", "Prices rose by 30%. Thanks.")],
+            "D15-1": [speech("s2", "D15-1", "2026-12-15",
+                             "Die Preise stiegen um 30 %.", text_en="Prices rose by 30%.",
+                             person="2", language="de"),
+                      speech("s3", "D15-1", "2026-12-15", "Thank you, Madam President.")],
+            "D14-1": [speech("s4", "D14-1", "2026-12-14", "Unemployment is 6% in the EU."),
+                      speech("s5", "D14-1", "2026-12-14", "   ")],
+        }
+
+    async def debates(self, since, until):
+        days = {"2026-12-15": ["D15-2", "D15-1"], "2026-12-14": ["D14-1"]}
+        return {d: ids for d, ids in days.items()
+                if since.isoformat() <= d <= until.isoformat()}
+
+    async def speeches(self, debate_id):
+        return self.by_debate[debate_id]
+
+
+class Extractor:
+    """The claims step, scripted per speech text."""
+
+    def __init__(self, fail=()):
+        self.read = []
+        self.fail = set(fail)
+
+    async def extract(self, text, _said_on="", _source="", translation=""):
+        self.read.append((text, translation))
+        if text in self.fail:
+            raise ClaimsUnavailable("down")
+        if text.startswith("Prices rose"):
+            return [ListedClaim("Prices rose by 30%.", "Prices rose by 30% in 2026.",
+                                "How much did prices rise?", True)]
+        if text.startswith("Die Preise"):
+            return [ListedClaim("Die Preise stiegen um 30 %.", "German prices rose by 30%.",
+                                "How much did German prices rise?", True,
+                                quote_en="Prices rose by 30%.")]
+        if text.startswith("Unemployment"):
+            return [ListedClaim("Unemployment is 6% in the EU.", "EU unemployment is 6%.",
+                                "What is EU unemployment?", True),
+                    ListedClaim("6%", "Unemployment on Mars is 6%.", "Mars?", False)]
+        return []
+
+
+class Checker:
+    """Every check supported, except the claims named to fail."""
+
+    def __init__(self, fail=()):
+        self.asked = []
+        self.fail = set(fail)
+
+    async def check(self, claim, source_url):
+        self.asked.append((claim.claim, source_url))
+        if claim.claim in self.fail:
+            raise RuntimeError("the model went away")
+        return Outcome(status="checked", verdict="supported", summary=f"{claim.claim}: yes",
+                       answer_id=f"a-{claim.speech_id}", published=True)
+
+
+def pipeline(store=None, extractor=None, checker=None, **kw):
+    store = store or InMemoryParliamentChecks()
+    return Pipeline(Source(), extractor or Extractor(), store,
+                    Checker() if checker is None else checker, concurrency=2, **kw), store
+
+
+DEC = (date(2026, 12, 1), date(2026, 12, 31))
+
+
+def test_days_are_read_and_checked_newest_first():
+    checker = Checker()
+    p, _ = pipeline(checker=checker)
+    report = run(p.run(*DEC))
+    assert report.days == ["2026-12-15", "2026-12-14"]
+    # The 15th's claims are all checked before the 14th's first.
+    assert [c for c, _ in checker.asked][-1] == "EU unemployment is 6%."
+    assert {c for c, _ in checker.asked[:2]} == {"Prices rose by 30% in 2026.",
+                                                "German prices rose by 30%."}
+
+
+def test_every_speech_with_words_is_read_and_kept_even_with_no_claims():
+    extractor = Extractor()
+    p, store = pipeline(extractor=extractor)
+    report = run(p.run(*DEC))
+    assert set(store.speeches) == {"s1", "s2", "s3", "s4"}     # s5 has no words
+    assert store.speeches["s3"].claims == 0
+    assert report.speeches_read == 4 and report.claims_listed == 4
+
+
+def test_a_speech_in_another_language_is_read_with_its_english():
+    extractor = Extractor()
+    p, store = pipeline(extractor=extractor)
+    run(p.run(*DEC))
+    assert ("Die Preise stiegen um 30 %.", "Prices rose by 30%.") in extractor.read
+    assert ("Prices rose by 30%. Thanks.", "") in extractor.read
+    german = next(c for c in store.claims.values() if c.speech_id == "s2")
+    english = next(c for c in store.claims.values() if c.speech_id == "s1")
+    assert (german.quote, german.quote_en) == ("Die Preise stiegen um 30 %.", "Prices rose by 30%.")
+    # A speech made in English: its quote is its English quote.
+    assert english.quote_en == english.quote == "Prices rose by 30%."
+
+
+def test_claims_outside_the_data_are_kept_and_not_checked():
+    checker = Checker()
+    p, store = pipeline(checker=checker)
+    report = run(p.run(*DEC))
+    mars = next(c for c in store.claims.values() if c.claim.startswith("Unemployment on Mars"))
+    assert mars.status == "out_of_scope" and mars.verdict is None
+    assert "Unemployment on Mars is 6%." not in [c for c, _ in checker.asked]
+    assert report.out_of_scope == 1 and report.checked == 3
+
+
+def test_a_check_keeps_its_verdict_its_page_and_the_report_it_was_asked_from():
+    checker = Checker()
+    p, store = pipeline(checker=checker)
+    run(p.run(*DEC))
+    claim = next(c for c in store.claims.values() if c.speech_id == "s1")
+    assert (claim.status, claim.verdict, claim.answer_id, claim.published) == \
+        ("checked", "supported", "a-s1", True)
+    assert ("Prices rose by 30% in 2026.",
+            "https://www.europarl.europa.eu/doceo/D15-2.html") in checker.asked
+
+
+def test_a_second_run_reads_and_checks_nothing_twice():
+    store = InMemoryParliamentChecks()
+    run(pipeline(store=store)[0].run(*DEC))
+    extractor, checker = Extractor(), Checker()
+    report = run(pipeline(store=store, extractor=extractor, checker=checker)[0].run(*DEC))
+    assert not extractor.read and not checker.asked
+    assert report.speeches_read == 0 and report.checked == 0
+
+
+def test_a_failed_check_is_kept_as_failed_and_the_others_go_on():
+    checker = Checker(fail={"German prices rose by 30%."})
+    p, store = pipeline(checker=checker)
+    report = run(p.run(*DEC))
+    german = next(c for c in store.claims.values() if c.speech_id == "s2")
+    assert german.status == "failed" and "the model went away" in german.error
+    assert report.failed == 1 and report.checked == 2
+
+
+def test_a_speech_whose_claims_could_not_be_listed_is_read_next_time():
+    store = InMemoryParliamentChecks()
+    run(pipeline(store=store, extractor=Extractor(fail={"Unemployment is 6% in the EU."}))[0]
+        .run(*DEC))
+    assert "s4" not in store.speeches
+    report = run(pipeline(store=store)[0].run(*DEC))
+    assert "s4" in store.speeches and report.speeches_read == 1
+
+
+def test_max_checks_bounds_a_run_and_the_rest_waits_for_the_next():
+    store = InMemoryParliamentChecks()
+    report = run(pipeline(store=store, max_checks=2)[0].run(*DEC))
+    assert report.checked == 2 and report.days == ["2026-12-15"]
+    report = run(pipeline(store=store)[0].run(*DEC))
+    assert report.checked == 1
+
+
+def test_claims_only_lists_them_and_checks_none():
+    store = InMemoryParliamentChecks()
+    p = Pipeline(Source(), Extractor(), store, None)
+    report = run(p.run(*DEC))
+    assert report.claims_listed == 4 and report.checked == 0
+    assert {c.status for c in store.claims.values()} == {"listed", "out_of_scope"}
+
+
+def test_checks_a_stopped_run_left_half_done_are_taken_up_again():
+    store = InMemoryParliamentChecks()
+    run(Pipeline(Source(), Extractor(), store, None).run(*DEC))
+    stuck = next(c for c in store.claims.values() if c.speech_id == "s1")
+    stuck.status = "checking"
+    checker = Checker()
+    run(pipeline(store=store, checker=checker)[0].run(*DEC))
+    assert stuck.status == "checked"
+
+
+def test_only_the_days_asked_for_are_read():
+    extractor = Extractor()
+    p, _ = pipeline(extractor=extractor)
+    report = run(p.run(date(2026, 12, 14), date(2026, 12, 14)))
+    assert report.days == ["2026-12-14"]
+    assert [t for t, _ in extractor.read] == ["Unemployment is 6% in the EU."]
+
+
+def test_a_quote_is_placed_whatever_its_spacing_quotes_or_case():
+    assert placed("prices ROSE  by 30%", "Food Prices rose by 30% in 2026.")
+    assert placed("it’s 6%", "It's 6% now")
+    assert not placed("prices fell", "Prices rose.")
+    assert not placed("", "anything")

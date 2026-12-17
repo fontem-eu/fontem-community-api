@@ -24,6 +24,7 @@ from src.assistant.spending import DailySpend, VisitorSpend
 from src.ask.answers import AnswerRepository
 from src.ask.routing import AskRouter
 from src.ask.service import AskService, AskStores
+from src.parliament_checks.store import ParliamentChecks
 
 from src.assistant.proxy_client import ClaudeProxyClient
 from src.assistant.local_models import DEFAULT_MODEL_ID
@@ -277,6 +278,10 @@ class InMemoryProvider(Provider):  # pylint: disable=too-many-public-methods
     @provide(scope=Scope.REQUEST)
     def user_directory_service(self) -> UserDirectoryService:
         return self._svc["user_directory_svc"]
+
+    @provide(scope=Scope.REQUEST)
+    def parliament_checks(self) -> ParliamentChecks:
+        return self._svc["parliament_checks"]
 
     @provide(scope=Scope.REQUEST)
     def ai_audit_repo(self) -> AiAuditRepository:

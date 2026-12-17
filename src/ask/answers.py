@@ -285,13 +285,17 @@ class AnswerRepository:
         return result.rowcount or 0
 
     async def with_visibility(self, visibility: str, limit: int,
-                              before: datetime | None = None) -> list[AnswerModel]:
+                              before: datetime | None = None,
+                              exclude_owner: str | None = None) -> list[AnswerModel]:
         """Answers in one visibility, newest first: the public list (by when
-        they were published) or the held ones (by when they were asked)."""
+        they were published) or the held ones (by when they were asked).
+        `exclude_owner` leaves one account's answers out."""
         order = (AnswerModel.published_at if visibility == PUBLIC
                  else AnswerModel.created_at)
         query = select(AnswerModel).where(AnswerModel.visibility == visibility,
                                           AnswerModel.revision > 0)
+        if exclude_owner is not None:
+            query = query.where(AnswerModel.owner_id.is_distinct_from(exclude_owner))
         if before is not None:
             query = query.where(order < before)
         result = await self._session.execute(
