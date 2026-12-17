@@ -2,6 +2,7 @@
 
     python -m src.jobs.check_parliament [--since 2026-12-01] [--until 2026-12-31]
         [--concurrency 2] [--rpm 15] [--max-checks 200] [--claims-only] [--retry-failed]
+        [--refresh-context]
 
 The days from `--until` back to `--since`, newest first (default: this month
 so far). A Kubernetes job (templates/parliament-checks-cronjob.yaml) with the
@@ -62,6 +63,9 @@ def _arguments(argv: list[str] | None = None) -> argparse.Namespace:
                         help="list the claims, check none")
     parser.add_argument("--retry-failed", action="store_true",
                         help="check again the claims whose check failed")
+    parser.add_argument("--refresh-context", action="store_true",
+                        help="give claims listed before checks were blind their passage and "
+                             "debate subject; list and check nothing")
     return parser.parse_args(argv)
 
 
@@ -84,6 +88,10 @@ async def _main(args: argparse.Namespace) -> int:
                 None if args.claims_only else AskChecker(container),
                 concurrency=args.concurrency, max_checks=args.max_checks or None,
                 pacer=Pacer(args.rpm), retry_failed=args.retry_failed)
+            if args.refresh_context:
+                given = await pipeline.refresh_context(args.since, args.until)
+                logger.info("parliament checks: {} claims given their passage", given)
+                return 0
             report = await pipeline.run(args.since, args.until)
     finally:
         await container.close()

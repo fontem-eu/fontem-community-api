@@ -1904,6 +1904,8 @@ class ParliamentSpeechModel(Base):
     language: Mapped[str] = mapped_column(Text, nullable=False, default="")
     #: The Parliament's verbatim report of the debate: where it was said.
     report_url: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    #: What the debate was about: part of the context a check is given.
+    debate_title: Mapped[str] = mapped_column(Text, nullable=False, default="")
     claims: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     listed_at: Mapped[datetime] = mapped_column(
         TIMESTAMP(timezone=True), nullable=False, default=_utcnow)
@@ -1940,6 +1942,9 @@ class ParliamentClaimModel(Base):
     position: Mapped[int] = mapped_column(Integer, nullable=False)
     quote: Mapped[str] = mapped_column(Text, nullable=False, default="")
     quote_en: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    #: The passage the claim stands in, without who said it (context.py): what
+    #: its check is given to understand it.
+    context: Mapped[str] = mapped_column(Text, nullable=False, default="")
     claim: Mapped[str] = mapped_column(Text, nullable=False)
     question: Mapped[str] = mapped_column(Text, nullable=False)
     in_scope: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)

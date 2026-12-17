@@ -3,8 +3,13 @@
 The same service, model, prompt and tools as a fact check asked by a person
 (src/ask/service.py, route fact_check), so a claim checked here and one asked
 by hand get the same treatment. The question asked is the claim's open
-question, the text to check the claim itself with the day it was said, and the
-source the Parliament's verbatim report. The answer is kept under the fact
+question, the text to check the claim itself with the day it was said.
+
+Blind, like a paper sent for review (owner, 2026-12-17): the check is told
+what the debate was about and the passage the claim stands in, never who said
+it (context.py). The Parliament's verbatim report stays the answer's source
+for its readers, but the model is not given it (AskRequest.blind): from it, a
+look-up could find the speaker. The answer is kept under the fact
 checker's account and published through the question check, as any owner
 publishes one; one the check holds stays private, and the claim keeps its
 verdict without a page to link to.
@@ -21,8 +26,9 @@ from dishka import AsyncContainer
 from src.ask.answers import Viewer
 from src.ask.routing import Route, RouteDecision
 from src.ask.service import AskRequest, AskService, Refused
-from src.infra.postgres.models import ParliamentClaimModel
+from src.infra.postgres.models import ParliamentClaimModel, ParliamentSpeechModel
 from src.parliament_checks import FACT_CHECKER_ID
+from src.parliament_checks.context import for_the_check
 from src.parliament_checks.pipeline import Outcome
 from src.parliament_checks.verdicts import one_verdict
 
@@ -45,11 +51,13 @@ def events(line: str) -> tuple[str, dict] | None:
     return (name, data) if name and isinstance(data, dict) else None
 
 
-def request_for(claim: ParliamentClaimModel, source_url: str) -> AskRequest:
-    """The fact check a claim is asked as (src/ask/claims.py `ask_message`)."""
+def request_for(claim: ParliamentClaimModel, speech: ParliamentSpeechModel) -> AskRequest:
+    """The fact check a claim is asked as (src/ask/claims.py `ask_message`),
+    blind: with where it was said, without who said it."""
     return AskRequest(query=claim.question,
                       quote=f"{claim.claim} (said on {claim.sitting_date.isoformat()})",
-                      source_url=source_url, user_id=FACT_CHECKER_ID, locale="en")
+                      source_url=speech.report_url, user_id=FACT_CHECKER_ID, locale="en",
+                      context=for_the_check(speech.debate_title, claim.context), blind=True)
 
 
 def outcome_of(answer_id: str | None, answered: bool, recorded: list[dict]) -> Outcome:
@@ -68,11 +76,11 @@ class AskChecker:  # pylint: disable=too-few-public-methods
     def __init__(self, container: AsyncContainer) -> None:
         self._container = container
 
-    async def check(self, claim: ParliamentClaimModel, source_url: str) -> Outcome:
+    async def check(self, claim: ParliamentClaimModel, speech: ParliamentSpeechModel) -> Outcome:
         async with self._container() as scope:
             ask = await scope.get(AskService)
             answer_id, answered, recorded = None, False, []
-            async for line in ask.answer(request_for(claim, source_url), DECISION):
+            async for line in ask.answer(request_for(claim, speech), DECISION):
                 parsed = events(line)
                 if parsed is None:
                     continue

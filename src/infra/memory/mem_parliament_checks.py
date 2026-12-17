@@ -10,7 +10,7 @@ from collections import Counter
 from datetime import date, datetime, timezone
 
 from src.infra.postgres.models import ParliamentClaimModel, ParliamentSpeechModel
-from src.parliament_checks.store import SHOWN
+from src.parliament_checks.store import SHOWN, Waiting
 
 
 class InMemoryParliamentChecks:
@@ -45,11 +45,20 @@ class InMemoryParliamentChecks:
             claim.status, claim.error = "listed", ""
         return len(failed)
 
-    async def waiting(self, day: date, limit: int) -> list[tuple[ParliamentClaimModel, str]]:
+    async def waiting(self, day: date, limit: int) -> list[Waiting]:
         rows = sorted((c for c in self.claims.values()
                        if c.sitting_date == day and c.status == "listed"),
                       key=lambda c: (_desc(c.debate_id), c.speech_id, c.position))
-        return [(c, self.speeches[c.speech_id].report_url) for c in rows[:limit]]
+        return [(c, self.speeches[c.speech_id]) for c in rows[:limit]]
+
+    async def claims_of(self, speech_ids: list[str]) -> list[ParliamentClaimModel]:
+        return [c for c in self.claims.values() if c.speech_id in set(speech_ids)]
+
+    async def set_context(self, claim_id: str, context: str) -> None:
+        self.claims[claim_id].context = context
+
+    async def set_title(self, speech_id: str, title: str) -> None:
+        self.speeches[speech_id].debate_title = title
 
     async def start(self, claim_ids: list[str]) -> None:
         for claim_id in claim_ids:

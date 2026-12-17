@@ -17,7 +17,6 @@ model provider, whose limit the site's users share (pacing.py).
 from __future__ import annotations
 
 import asyncio
-import re
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import date
@@ -27,9 +26,10 @@ from loguru import logger
 
 from src.ask.claims import ClaimsUnavailable, ListedClaim
 from src.infra.postgres.models import ParliamentClaimModel, ParliamentSpeechModel
+from src.parliament_checks.context import context_of, locate
 from src.parliament_checks.pacing import CHECK_REQUESTS, Pacer
 from src.parliament_checks.source import Speech
-from src.parliament_checks.store import ParliamentChecks
+from src.parliament_checks.store import ParliamentChecks, Waiting
 
 #: Claims marked waiting per batch of a day: what one round of checks takes.
 BATCH = 50
@@ -44,6 +44,8 @@ class Source(Protocol):
     async def debates(self, since: date, until: date) -> dict[str, list[str]]: ...
 
     async def speeches(self, debate_id: str) -> list[Speech]: ...
+
+    def title(self, debate_id: str) -> str: ...
 
 
 @dataclass(frozen=True)
@@ -60,7 +62,8 @@ class Outcome:
 
 
 class Checker(Protocol):
-    async def check(self, claim: ParliamentClaimModel, source_url: str) -> Outcome: ...
+    async def check(self, claim: ParliamentClaimModel,
+                    speech: ParliamentSpeechModel) -> Outcome: ...
 
 
 @dataclass
@@ -86,15 +89,9 @@ class Report:  # pylint: disable=too-many-instance-attributes
                 f"verdicts {dict(sorted(self.verdicts.items()))}")
 
 
-def _plain(text: str) -> str:
-    """Text as compared when placing a quote: one space, straight quotes, any case."""
-    text = text.replace("’", "'").replace("‘", "'").replace("“", '"')
-    return re.sub(r"\s+", " ", text.replace("”", '"')).strip().lower()
-
-
 def placed(quote: str, text: str) -> bool:
     """Whether a page can find the quote in the text."""
-    return bool(quote.strip()) and _plain(quote) in _plain(text)
+    return locate(text, quote) is not None
 
 
 class Pipeline:  # pylint: disable=too-few-public-methods,too-many-instance-attributes
@@ -137,6 +134,33 @@ class Pipeline:  # pylint: disable=too-few-public-methods,too-many-instance-attr
                 break
         return self.report
 
+    async def refresh_context(self, since: date, until: date) -> int:
+        """Give the claims listed before checks were blind (migration 049) the
+        passage they stand in and their debate's subject, from the speeches as
+        fontem-api serves them now; nothing is listed or checked. The number
+        of claims given a passage."""
+        given = 0
+        for debate_ids in (await self._source.debates(since, until)).values():
+            for debate_id in debate_ids:
+                given += await self._refresh_debate(debate_id)
+        return given
+
+    async def _refresh_debate(self, debate_id: str) -> int:
+        """One debate's claims given their passage, and its speeches its title."""
+        speeches = {s.speech_id: s for s in await self._source.speeches(debate_id)}
+        given = 0
+        for claim in await self._store.claims_of(list(speeches)):
+            speech = speeches[claim.speech_id]
+            context = "" if claim.context else context_of(
+                speech.text, speech.text_en, claim.quote, claim.quote_en, speech.speaker_names)
+            if context:
+                await self._store.set_context(claim.id, context)
+                given += 1
+        for speech_id in await self._store.read_speeches(list(speeches)):
+            await self._store.set_title(speech_id, self._source.title(debate_id))
+        await self._store.commit()
+        return given
+
     # ── step one: the claims in each speech ──────────────────────
 
     async def _read(self, debate_id: str) -> None:
@@ -173,7 +197,8 @@ class Pipeline:  # pylint: disable=too-few-public-methods,too-many-instance-attr
         row = ParliamentSpeechModel(
             speech_id=speech.speech_id, debate_id=speech.debate_id, sitting_date=day,
             person_id=speech.person_id, language=speech.language,
-            report_url=speech.report_url, claims=len(claims))
+            report_url=speech.report_url, debate_title=self._source.title(speech.debate_id),
+            claims=len(claims))
         english = speech.text_en or speech.text
         out = []
         for position, claim in enumerate(claims):
@@ -186,7 +211,9 @@ class Pipeline:  # pylint: disable=too-few-public-methods,too-many-instance-attr
             out.append(ParliamentClaimModel(
                 speech_id=speech.speech_id, debate_id=speech.debate_id, sitting_date=day,
                 person_id=speech.person_id, position=position, quote=claim.quote,
-                quote_en=quote_en, claim=claim.claim, question=claim.question,
+                quote_en=quote_en, context=context_of(speech.text, speech.text_en, claim.quote,
+                                                      quote_en, speech.speaker_names),
+                claim=claim.claim, question=claim.question,
                 in_scope=claim.in_scope, status="listed" if claim.in_scope else "out_of_scope",
                 verdict=None, summary="", answer_id=None, published=False, error=""))
         return row, out
@@ -205,20 +232,21 @@ class Pipeline:  # pylint: disable=too-few-public-methods,too-many-instance-attr
                 self._left -= len(batch)
             await self._check_batch(batch)
 
-    async def _check_batch(self, batch: list[tuple[ParliamentClaimModel, str]]) -> None:
+    async def _check_batch(self, batch: list[Waiting]) -> None:
         gate = asyncio.Semaphore(self._concurrency)
 
-        async def checked(claim: ParliamentClaimModel, url: str) -> tuple[str, Outcome]:
+        async def checked(claim: ParliamentClaimModel,
+                          speech: ParliamentSpeechModel) -> tuple[str, Outcome]:
             async with gate:
                 await self._pacer.take(CHECK_REQUESTS)
                 try:
-                    return claim.id, await self._checker.check(claim, url)
+                    return claim.id, await self._checker.check(claim, speech)
                 # One check failing must not stop the others: it is kept as failed.
                 except Exception as exc:  # pylint: disable=broad-exception-caught
                     return claim.id, Outcome(status="failed",
                                              error=f"{type(exc).__name__}: {exc}")
 
-        for task in asyncio.as_completed([checked(c, u) for c, u in batch]):
+        for task in asyncio.as_completed([checked(c, s) for c, s in batch]):
             claim_id, outcome = await task
             await self._store.finish(
                 claim_id, status=outcome.status, verdict=outcome.verdict,

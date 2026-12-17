@@ -29,16 +29,24 @@ class Speech:  # pylint: disable=too-many-instance-attributes
     text: str
     text_en: str
     report_url: str
+    #: The speaker's name, group and party, in every form the speech names
+    #: them: what is taken out of the passage a check is given (context.py).
+    speaker_names: tuple[str, ...] = ()
 
     @classmethod
     def from_api(cls, debate_id: str, row: dict) -> "Speech":
         speaker = row.get("speaker") or {}
+        names = tuple(str(speaker[k]) for k in ("name", "group", "group_name", "party",
+                                                "party_name") if speaker.get(k))
+        # The surname alone too, as colleagues and the chair say it.
+        surname = str(speaker.get("name") or "").split()[-1:]
+        names += tuple(s for s in surname if len(s) >= 4)
         return cls(speech_id=str(row["speech_id"]), debate_id=debate_id,
                    date=str(row.get("date") or ""),
                    person_id=str(speaker["person_id"]) if speaker.get("person_id") else None,
                    language=str(row.get("language") or ""), text=str(row.get("text") or ""),
                    text_en=str(row.get("text_en") or ""),
-                   report_url=str(row.get("report_url") or ""))
+                   report_url=str(row.get("report_url") or ""), speaker_names=names)
 
 
 class SpeechSource:
@@ -47,6 +55,11 @@ class SpeechSource:
     def __init__(self, api_url: str, client: httpx.AsyncClient) -> None:
         self._api = api_url.rstrip("/")
         self._client = client
+        self._titles: dict[str, str] = {}
+
+    def title(self, debate_id: str) -> str:
+        """A debate's title, as the debates list gave it."""
+        return self._titles.get(debate_id, "")
 
     async def _get(self, path: str, **params) -> dict:
         response = await self._client.get(f"{self._api}{path}", params=params)
@@ -64,6 +77,7 @@ class SpeechSource:
                 day = str(row.get("date") or "")
                 if since.isoformat() <= day <= until.isoformat():
                     days.setdefault(day, []).append(str(row["debate_id"]))
+                    self._titles[str(row["debate_id"])] = str(row.get("title") or "")
             if len(rows) < PAGE or str(rows[-1].get("date") or "") < since.isoformat():
                 break
             offset += PAGE

@@ -7,7 +7,7 @@ from datetime import date
 
 from src.ask.service import AskService, Refused
 from src.assistant.tool_runtime import _sse as sse
-from src.infra.postgres.models import ParliamentClaimModel
+from src.infra.postgres.models import ParliamentClaimModel, ParliamentSpeechModel
 from src.parliament_checks import FACT_CHECKER_ID
 from src.parliament_checks.checker import AskChecker, events, request_for
 
@@ -21,7 +21,15 @@ def claim():
         id="c1", speech_id="s1", debate_id="D1", sitting_date=date(2026, 12, 15),
         person_id="1", position=0, quote="q", quote_en="q",
         claim="EU unemployment was 6% in 2025.", question="What was EU unemployment in 2025?",
-        in_scope=True, status="checking")
+        in_scope=True, status="checking",
+        context="Unemployment in the EU was 6% in 2025, as I said in my report.")
+
+
+def speech():
+    return ParliamentSpeechModel(
+        speech_id="s1", debate_id="D1", sitting_date=date(2026, 12, 15), person_id="1",
+        language="en", report_url="https://www.europarl.europa.eu/doceo/x.html",
+        debate_title="Labour market in the EU", claims=1)
 
 
 class FakeAsk:
@@ -68,17 +76,26 @@ class Container:
 
 
 def test_a_claim_is_asked_as_a_fact_check_under_the_fact_checkers_account():
-    req = request_for(claim(), "https://www.europarl.europa.eu/doceo/x.html")
+    req = request_for(claim(), speech())
     assert req.query == "What was EU unemployment in 2025?"
     assert req.quote == "EU unemployment was 6% in 2025. (said on 2026-12-15)"
     assert req.source_url == "https://www.europarl.europa.eu/doceo/x.html"
     assert req.user_id == FACT_CHECKER_ID
 
 
+def test_it_is_asked_blind_with_where_it_was_said():
+    req = request_for(claim(), speech())
+    assert req.blind is True
+    assert req.context == (
+        "A debate of the European Parliament on: Labour market in the EU\n"
+        "The passage the text comes from: Unemployment in the EU was 6% in 2025, "
+        "as I said in my report.")
+
+
 def test_its_verdict_summary_and_published_page_are_kept():
     ask = FakeAsk([{"claim": "EU unemployment was 6%", "verdict": "supported",
                     "summary": "Eurostat une_rt_a gives 5.9% for 2025."}])
-    outcome = run(AskChecker(Container(ask)).check(claim(), "https://x"))
+    outcome = run(AskChecker(Container(ask)).check(claim(), speech()))
     assert (outcome.status, outcome.verdict, outcome.answer_id, outcome.published) == \
         ("checked", "supported", "a1", True)
     assert outcome.summary == "Eurostat une_rt_a gives 5.9% for 2025."
@@ -88,13 +105,13 @@ def test_its_verdict_summary_and_published_page_are_kept():
 
 def test_a_page_the_question_check_holds_keeps_its_verdict_but_is_not_published():
     ask = FakeAsk([{"claim": "c", "verdict": "not_supported", "summary": "s"}], refuse=True)
-    outcome = run(AskChecker(Container(ask)).check(claim(), "https://x"))
+    outcome = run(AskChecker(Container(ask)).check(claim(), speech()))
     assert outcome.verdict == "not_supported" and outcome.published is False
 
 
 def test_a_check_that_wrote_no_answer_failed_and_publishes_nothing():
     ask = FakeAsk([], answered=False)
-    outcome = run(AskChecker(Container(ask)).check(claim(), "https://x"))
+    outcome = run(AskChecker(Container(ask)).check(claim(), speech()))
     assert outcome.status == "failed" and not ask.published
 
 
