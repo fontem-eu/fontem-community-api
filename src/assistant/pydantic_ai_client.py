@@ -406,6 +406,11 @@ class PydanticAIProxyClient:
             )
             # from_schema takes no `prepare`; the Tool it builds has one.
             tool.prepare = steps.prepare
+            # Never strict. Left unset, PydanticAI makes a tool strict when its
+            # schema happens to qualify (and rewrites that schema), so a turn's
+            # tools went out part strict, part not, which DeepSeek V4.1 Flash
+            # 1214 refuses outright: every turn failed on it (2026-12-17).
+            tool.strict = False
             tools.append(tool)
         return tools
 
