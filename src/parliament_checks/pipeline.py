@@ -142,18 +142,23 @@ class Pipeline:  # pylint: disable=too-few-public-methods,too-many-instance-attr
         given = 0
         for debate_ids in (await self._source.debates(since, until)).values():
             for debate_id in debate_ids:
-                speeches = {s.speech_id: s for s in await self._source.speeches(debate_id)}
-                for claim in await self._store.claims_of(list(speeches)):
-                    speech = speeches[claim.speech_id]
-                    if not claim.context:
-                        context = context_of(speech.text, speech.text_en, claim.quote,
-                                             claim.quote_en, speech.speaker_names)
-                        if context:
-                            await self._store.set_context(claim.id, context)
-                            given += 1
-                for speech_id in await self._store.read_speeches(list(speeches)):
-                    await self._store.set_title(speech_id, self._source.title(debate_id))
-                await self._store.commit()
+                given += await self._refresh_debate(debate_id)
+        return given
+
+    async def _refresh_debate(self, debate_id: str) -> int:
+        """One debate's claims given their passage, and its speeches its title."""
+        speeches = {s.speech_id: s for s in await self._source.speeches(debate_id)}
+        given = 0
+        for claim in await self._store.claims_of(list(speeches)):
+            speech = speeches[claim.speech_id]
+            context = "" if claim.context else context_of(
+                speech.text, speech.text_en, claim.quote, claim.quote_en, speech.speaker_names)
+            if context:
+                await self._store.set_context(claim.id, context)
+                given += 1
+        for speech_id in await self._store.read_speeches(list(speeches)):
+            await self._store.set_title(speech_id, self._source.title(debate_id))
+        await self._store.commit()
         return given
 
     # ── step one: the claims in each speech ──────────────────────
