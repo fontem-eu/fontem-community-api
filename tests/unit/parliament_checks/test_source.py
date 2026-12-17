@@ -7,7 +7,7 @@ from datetime import date
 
 import httpx
 
-from src.parliament_checks.source import PAGE, SpeechSource
+from src.parliament_checks.source import PAGE, Speech, SpeechSource
 
 
 def run(coro):
@@ -35,7 +35,8 @@ def api(requests):
                                              "results": DEBATES[offset:offset + limit]})
         speeches = [{"speech_id": f"S{i}", "date": "2026-12-15", "language": "de",
                      "text": f"Rede {i}", "text_en": f"Speech {i}", "report_url": "https://r",
-                     "speaker": {"person_id": str(i), "name": "N"}} for i in range(60)]
+                     "speaker": {"person_id": str(i), "name": "N", "group": "PPE",
+                                 "party": None}} for i in range(60)]
         speeches.append({"speech_id": "S-anon", "date": "2026-12-15", "language": "en",
                          "text": "words", "text_en": None, "speaker": None})
         page = speeches[offset:offset + limit]
@@ -63,4 +64,14 @@ def test_a_debates_speeches_are_read_to_the_end_with_speaker_and_english():
     first, last = speeches[0], speeches[-1]
     assert (first.person_id, first.text, first.text_en, first.debate_id) == \
         ("0", "Rede 0", "Speech 0", "D0")
+    assert first.speaker_names == ("N", "PPE")
+    named = Speech.from_api("D0", {"speech_id": "x", "speaker": {"person_id": "1", "name": "Anna Example"}})
+    assert named.speaker_names == ("Anna Example", "Example")
     assert (last.person_id, last.text_en, last.report_url) == (None, "", "")
+
+
+def test_a_debates_title_is_kept_from_the_list():
+    client = httpx.AsyncClient(transport=httpx.MockTransport(api([])))
+    source = SpeechSource("http://fontem-api/", client)
+    run(source.debates(date(2026, 12, 14), date(2026, 12, 15)))
+    assert source.title("D101") == "debate 101" and source.title("nope") == ""

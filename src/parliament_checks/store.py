@@ -14,6 +14,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.infra.postgres.models import ParliamentClaimModel, ParliamentSpeechModel
 
+#: A claim waiting for its check, with the speech it was said in.
+Waiting = tuple[ParliamentClaimModel, ParliamentSpeechModel]
+
 #: Claims a page shows: checked, and those outside Dargle's data (never checked).
 SHOWN = ("checked", "out_of_scope")
 
@@ -34,9 +37,18 @@ class ParliamentChecks(Protocol):
     async def requeue_failed(self) -> int:
         """Failed checks go back to waiting."""
 
-    async def waiting(self, day: date, limit: int) -> list[tuple[ParliamentClaimModel, str]]:
-        """A day's claims waiting for their check, with their speech's report,
-        in the order they were said."""
+    async def waiting(self, day: date, limit: int) -> list[Waiting]:
+        """A day's claims waiting for their check, with their speech (its
+        report and its debate's title), in the order they were said."""
+
+    async def claims_of(self, speech_ids: list[str]) -> list[ParliamentClaimModel]:
+        """The claims listed in these speeches."""
+
+    async def set_context(self, claim_id: str, context: str) -> None:
+        """The passage a claim stands in, without who said it."""
+
+    async def set_title(self, speech_id: str, title: str) -> None:
+        """What a speech's debate was about."""
 
     async def start(self, claim_ids: list[str]) -> None:
         """These claims are being checked."""
@@ -92,9 +104,9 @@ class PgParliamentChecks:
             .values(status="listed", error=""))
         return result.rowcount or 0
 
-    async def waiting(self, day: date, limit: int) -> list[tuple[ParliamentClaimModel, str]]:
+    async def waiting(self, day: date, limit: int) -> list[Waiting]:
         result = await self._session.execute(
-            select(ParliamentClaimModel, ParliamentSpeechModel.report_url)
+            select(ParliamentClaimModel, ParliamentSpeechModel)
             .join(ParliamentSpeechModel,
                   ParliamentSpeechModel.speech_id == ParliamentClaimModel.speech_id)
             .where(ParliamentClaimModel.sitting_date == day,
@@ -102,7 +114,24 @@ class PgParliamentChecks:
             .order_by(ParliamentClaimModel.debate_id.desc(), ParliamentClaimModel.speech_id,
                       ParliamentClaimModel.position)
             .limit(limit))
-        return [tuple(row) for row in result.all()]
+        return list(result.tuples())
+
+    async def claims_of(self, speech_ids: list[str]) -> list[ParliamentClaimModel]:
+        if not speech_ids:
+            return []
+        result = await self._session.execute(
+            select(ParliamentClaimModel).where(ParliamentClaimModel.speech_id.in_(speech_ids)))
+        return list(result.scalars())
+
+    async def set_context(self, claim_id: str, context: str) -> None:
+        await self._session.execute(
+            update(ParliamentClaimModel).where(ParliamentClaimModel.id == claim_id)
+            .values(context=context))
+
+    async def set_title(self, speech_id: str, title: str) -> None:
+        await self._session.execute(
+            update(ParliamentSpeechModel).where(ParliamentSpeechModel.speech_id == speech_id)
+            .values(debate_title=title))
 
     async def start(self, claim_ids: list[str]) -> None:
         if claim_ids:

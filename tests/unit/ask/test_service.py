@@ -787,3 +787,31 @@ class TestAuditRecord:
         assert (second["question"], second["user_id"], second["answer_id"]) == (
             "Add 2023.", "a1", s.answer.id)
         assert second["details"] == {"requested_as": "admin", "question": "How many contracts?"}
+
+
+class TestBlindFactCheck:
+    """A Parliament claim is checked blind: the model gets where it was said,
+    never the source a look-up could find the speaker from."""
+
+    DECISION = RouteDecision(Route.FACT_CHECK, 1.0, "parliament", "test")
+    SOURCE = "https://www.europarl.europa.eu/doceo/document/CRE-10-2026-12-15-ITM-003_EN.html"
+
+    def ask(self, blind):
+        s = Setup(RESEARCH_TURN)
+        collect(s.svc.answer(AskRequest(
+            "What was EU unemployment in 2025?", quote="EU unemployment was 6%. (said on 2026-12-15)",
+            source_url=self.SOURCE, user_id="u1", blind=blind,
+            context="A debate of the European Parliament on: Labour market"), self.DECISION))
+        return s
+
+    def test_the_model_gets_the_context_and_not_the_source(self):
+        s = self.ask(blind=True)
+        message = s.assistant.requests[0].message
+        assert "europarl" not in message
+        assert "(((\nA debate of the European Parliament on: Labour market\n)))" in message
+        # The page still shows where it was said.
+        assert s.answer.source_url == self.SOURCE
+
+    def test_a_check_asked_by_hand_keeps_its_source(self):
+        message = self.ask(blind=False).assistant.requests[0].message
+        assert f"Source of the text: {self.SOURCE}" in message

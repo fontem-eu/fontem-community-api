@@ -20,7 +20,8 @@ def speech(speech_id, debate_id, day, text, **said):
     return Speech(speech_id=speech_id, debate_id=debate_id, date=day,
                   person_id=said.get("person", "1"), language=said.get("language", "en"),
                   text=text, text_en=said.get("text_en", ""),
-                  report_url=f"https://www.europarl.europa.eu/doceo/{debate_id}.html")
+                  report_url=f"https://www.europarl.europa.eu/doceo/{debate_id}.html",
+                  speaker_names=said.get("names", ("Anna Example", "PPE")))
 
 
 class Source:
@@ -28,7 +29,8 @@ class Source:
 
     def __init__(self):
         self.by_debate = {
-            "D15-2": [speech("s1", "D15-2", "2026-12-15", "Prices rose by 30%. Thanks.")],
+            "D15-2": [speech("s1", "D15-2", "2026-12-15",
+                             "On behalf of the PPE Group: Prices rose by 30%. Thanks.")],
             "D15-1": [speech("s2", "D15-1", "2026-12-15",
                              "Die Preise stiegen um 30 %.", text_en="Prices rose by 30%.",
                              person="2", language="de"),
@@ -45,6 +47,9 @@ class Source:
     async def speeches(self, debate_id):
         return self.by_debate[debate_id]
 
+    def title(self, debate_id):
+        return f"Debate {debate_id}"
+
 
 class Extractor:
     """The claims step, scripted per speech text."""
@@ -57,7 +62,7 @@ class Extractor:
         self.read.append((text, translation))
         if text in self.fail:
             raise ClaimsUnavailable("down")
-        if text.startswith("Prices rose"):
+        if text.startswith("On behalf"):
             return [ListedClaim("Prices rose by 30%.", "Prices rose by 30% in 2026.",
                                 "How much did prices rise?", True)]
         if text.startswith("Die Preise"):
@@ -78,8 +83,8 @@ class Checker:
         self.asked = []
         self.fail = set(fail)
 
-    async def check(self, claim, source_url):
-        self.asked.append((claim.claim, source_url))
+    async def check(self, claim, said_in):
+        self.asked.append((claim.claim, said_in.report_url))
         if claim.claim in self.fail:
             raise RuntimeError("the model went away")
         return Outcome(status="checked", verdict="supported", summary=f"{claim.claim}: yes",
@@ -120,7 +125,7 @@ def test_a_speech_in_another_language_is_read_with_its_english():
     p, store = pipeline(extractor=extractor)
     run(p.run(*DEC))
     assert ("Die Preise stiegen um 30 %.", "Prices rose by 30%.") in extractor.read
-    assert ("Prices rose by 30%. Thanks.", "") in extractor.read
+    assert ("On behalf of the PPE Group: Prices rose by 30%. Thanks.", "") in extractor.read
     german = next(c for c in store.claims.values() if c.speech_id == "s2")
     english = next(c for c in store.claims.values() if c.speech_id == "s1")
     assert (german.quote, german.quote_en) == ("Die Preise stiegen um 30 %.", "Prices rose by 30%.")
@@ -246,3 +251,26 @@ def test_failed_checks_are_checked_again_only_when_asked():
     assert [c for c, _ in checker.asked] == ["German prices rose by 30%."]
     german = next(c for c in store.claims.values() if c.speech_id == "s2")
     assert german.status == "checked" and german.error == ""
+
+
+def test_each_claim_keeps_its_passage_without_who_said_it_and_its_debates_subject():
+    p, store = pipeline()
+    run(p.run(*DEC))
+    english = next(c for c in store.claims.values() if c.speech_id == "s1")
+    assert english.context == "On behalf of the [\u2026] Group: Prices rose by 30%. Thanks."
+    german = next(c for c in store.claims.values() if c.speech_id == "s2")
+    assert german.context == "Prices rose by 30%."
+    assert store.speeches["s1"].debate_title == "Debate D15-2"
+
+
+def test_claims_listed_before_checks_were_blind_are_given_their_passage():
+    store = InMemoryParliamentChecks()
+    run(Pipeline(Source(), Extractor(), store, None).run(*DEC))
+    for claim in store.claims.values():
+        claim.context = ""
+    for read in store.speeches.values():
+        read.debate_title = ""
+    given = run(Pipeline(Source(), Extractor(), store, None).refresh_context(*DEC))
+    assert given == 4
+    assert all(c.context for c in store.claims.values())
+    assert store.speeches["s4"].debate_title == "Debate D14-1"

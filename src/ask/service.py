@@ -108,6 +108,12 @@ class AskRequest:  # pylint: disable=too-many-instance-attributes
     #: Resolved by the router exactly as for a chat turn.
     credential: tuple[str, str, str | None] | None = None
     model_preference: str | None = None
+    #: Where the text was said (the debate's subject, the passage around it),
+    #: for the model to understand the text; the Parliament fact checks give it.
+    context: str = ""
+    #: The model is not told the source (the page still shows it): a source
+    #: says where, and from where who; the check is of the words alone.
+    blind: bool = False
 
 
 @dataclass(frozen=True)
@@ -346,7 +352,8 @@ class AskService:
         turn = _Turn()
         chat = ChatRequest(
             user_id=req.user_id, conversation_key=f"answer:{answer.id}",
-            message=harness.compose_message(req.query, req.quote, req.source_url),
+            message=harness.compose_message(
+                req.query, req.quote, "" if req.blind else req.source_url, req.context),
             context_block="", has_editor=False, credential=req.credential,
             local_model_id=model_id, ask_route=answer.route, locale=req.locale)
         async for line in self._stream(chat, turn):
