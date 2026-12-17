@@ -1,13 +1,15 @@
 """Fact-check the European Parliament's speeches (src/parliament_checks).
 
     python -m src.jobs.check_parliament [--since 2026-12-01] [--until 2026-12-31]
-        [--concurrency 4] [--max-checks 200] [--claims-only]
+        [--concurrency 2] [--rpm 15] [--max-checks 200] [--claims-only] [--retry-failed]
 
 The days from `--until` back to `--since`, newest first (default: this month
 so far). A Kubernetes job (templates/parliament-checks-cronjob.yaml) with the
 API's own environment: the same database, model provider and services.
 Settings may also come from the environment (PARLIAMENT_CHECKS_SINCE, _UNTIL,
-_CONCURRENCY, _MAX_CHECKS), which is how the CronJob passes them.
+_CONCURRENCY, _RPM, _MAX_CHECKS), which is how the CronJob passes them. `--rpm`
+is the model requests a minute the run may make: the provider's limit is the
+whole account's, the site's users included (src/parliament_checks/pacing.py).
 
 Exit codes: 0 when the run did its work (a check that failed is kept as failed
 and tried again by a later run, if it is reset), 1 when it checked nothing
@@ -28,9 +30,14 @@ from src.api.di import make_container
 from src.ask.claims import ClaimExtractor
 from src.assistant.tool_runtime import _DEFAULT_GMR_API
 from src.parliament_checks.checker import AskChecker
+from src.parliament_checks.pacing import Pacer
 from src.parliament_checks.pipeline import Pipeline, Report
 from src.parliament_checks.source import SpeechSource
 from src.parliament_checks.store import ParliamentChecks
+
+
+#: How often the claims step asks again after a 429 before the speech waits for the next run.
+CLAIMS_RETRIES = 5
 
 
 def _arguments(argv: list[str] | None = None) -> argparse.Namespace:
@@ -44,12 +51,17 @@ def _arguments(argv: list[str] | None = None) -> argparse.Namespace:
                         default=date.fromisoformat(env("PARLIAMENT_CHECKS_UNTIL") or
                                                    today.isoformat()))
     parser.add_argument("--concurrency", type=int,
-                        default=int(env("PARLIAMENT_CHECKS_CONCURRENCY") or 4))
+                        default=int(env("PARLIAMENT_CHECKS_CONCURRENCY") or 2))
+    parser.add_argument("--rpm", type=float,
+                        default=float(env("PARLIAMENT_CHECKS_RPM") or 15),
+                        help="model requests a minute; 0 for no pacing")
     parser.add_argument("--max-checks", type=int,
                         default=int(env("PARLIAMENT_CHECKS_MAX_CHECKS") or 0),
                         help="the most checks this run makes; 0 for no limit")
     parser.add_argument("--claims-only", action="store_true",
                         help="list the claims, check none")
+    parser.add_argument("--retry-failed", action="store_true",
+                        help="check again the claims whose check failed")
     return parser.parse_args(argv)
 
 
@@ -68,9 +80,10 @@ async def _main(args: argparse.Namespace) -> int:
         async with container() as scope, httpx.AsyncClient(timeout=60.0) as client:
             store = await scope.get(ParliamentChecks)
             pipeline = Pipeline(
-                SpeechSource(api, client), ClaimExtractor.from_env(), store,
+                SpeechSource(api, client), ClaimExtractor.from_env(retries=CLAIMS_RETRIES), store,
                 None if args.claims_only else AskChecker(container),
-                concurrency=args.concurrency, max_checks=args.max_checks or None)
+                concurrency=args.concurrency, max_checks=args.max_checks or None,
+                pacer=Pacer(args.rpm), retry_failed=args.retry_failed)
             report = await pipeline.run(args.since, args.until)
     finally:
         await container.close()

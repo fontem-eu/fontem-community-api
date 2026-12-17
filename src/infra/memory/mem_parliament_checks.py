@@ -39,6 +39,12 @@ class InMemoryParliamentChecks:
             claim.status = "listed"
         return len(stuck)
 
+    async def requeue_failed(self) -> int:
+        failed = [c for c in self.claims.values() if c.status == "failed"]
+        for claim in failed:
+            claim.status, claim.error = "listed", ""
+        return len(failed)
+
     async def waiting(self, day: date, limit: int) -> list[tuple[ParliamentClaimModel, str]]:
         rows = sorted((c for c in self.claims.values()
                        if c.sitting_date == day and c.status == "listed"),

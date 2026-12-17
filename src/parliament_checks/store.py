@@ -31,6 +31,9 @@ class ParliamentChecks(Protocol):
     async def release_interrupted(self) -> int:
         """Checks a killed run left `checking` go back to waiting."""
 
+    async def requeue_failed(self) -> int:
+        """Failed checks go back to waiting."""
+
     async def waiting(self, day: date, limit: int) -> list[tuple[ParliamentClaimModel, str]]:
         """A day's claims waiting for their check, with their speech's report,
         in the order they were said."""
@@ -81,6 +84,12 @@ class PgParliamentChecks:
         result = await self._session.execute(
             update(ParliamentClaimModel).where(ParliamentClaimModel.status == "checking")
             .values(status="listed"))
+        return result.rowcount or 0
+
+    async def requeue_failed(self) -> int:
+        result = await self._session.execute(
+            update(ParliamentClaimModel).where(ParliamentClaimModel.status == "failed")
+            .values(status="listed", error=""))
         return result.rowcount or 0
 
     async def waiting(self, day: date, limit: int) -> list[tuple[ParliamentClaimModel, str]]:

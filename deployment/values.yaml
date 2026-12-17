@@ -30,7 +30,10 @@ parliamentChecks:
   schedule: "45 5 * * *"
   since: ""
   until: ""
-  concurrency: 4
+  # Model requests a minute: the provider's limit is the whole account's, the
+  # site's users included (src/parliament_checks/pacing.py).
+  concurrency: 2
+  rpm: 15
   maxChecks: 0
   timeoutSeconds: 21600
 
