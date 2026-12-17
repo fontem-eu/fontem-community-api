@@ -308,3 +308,55 @@ async def test_an_ordinary_turn_still_gets_its_tools(monkeypatch, platform_key):
     _ = [e async for e in client.stream({"message": "hi", "has_editor": False})]
 
     assert _RecordingAgent.built and "mcp__gmr__search_entities" in _RecordingAgent.built[0]
+
+
+def _real_pydantic_ai_against(monkeypatch, seen: list[dict]):
+    """The real PydanticAI, talking to a provider that records each request
+    and answers with one streamed line of text."""
+    import json  # pylint: disable=import-outside-toplevel
+
+    import httpx  # pylint: disable=import-outside-toplevel
+    from pydantic_ai import Agent  # pylint: disable=import-outside-toplevel
+    from pydantic_ai.models.openai import OpenAIChatModel  # pylint: disable=import-outside-toplevel
+    from pydantic_ai.providers.openai import OpenAIProvider  # pylint: disable=import-outside-toplevel
+    from pydantic_ai.settings import ModelSettings  # pylint: disable=import-outside-toplevel
+    from pydantic_ai.tools import Tool  # pylint: disable=import-outside-toplevel
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(json.loads(request.content))
+        chunk = {"id": "c1", "object": "chat.completion.chunk", "created": 0, "model": "m",
+                 "choices": [{"index": 0, "delta": {"role": "assistant", "content": "Done."},
+                              "finish_reason": "stop"}]}
+        body = f"data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n"
+        return httpx.Response(200, text=body, headers={"content-type": "text/event-stream"})
+
+    def provider(base_url, api_key):
+        return OpenAIProvider(base_url=base_url, api_key=api_key, http_client=httpx.AsyncClient(
+            transport=httpx.MockTransport(handler)))
+
+    async def fetch_tools(client, api_url):
+        del client, api_url
+        return []
+
+    monkeypatch.setattr(pai, "_import_pydantic_ai", lambda: (
+        Agent, OpenAIChatModel, provider, Tool, ModelSettings))
+    monkeypatch.setattr(generated_tools, "fetch_tools", fetch_tools)
+
+
+@pytest.mark.asyncio
+async def test_no_tool_reaches_the_provider_as_strict(monkeypatch, platform_key):  # pylint: disable=unused-argument
+    """Left to itself PydanticAI marks a tool strict when its schema happens to
+    qualify, so a turn's tools went out part strict, part not. DeepSeek V4.1
+    Flash 1214 on Verda refuses that whole request ("Cannot use strict tool
+    with non-strict tool in the same request"): every assistant turn and fact
+    check failed for the ten minutes prod ran it (2026-12-17)."""
+    seen: list[dict] = []
+    _real_pydantic_ai_against(monkeypatch, seen)
+    client = pai.PydanticAIProxyClient(local_url="http://llm")
+
+    body = "".join([e async for e in client.stream({"message": "hi", "has_editor": False})])
+
+    assert "event: error" not in body
+    tools = seen[0]["tools"]
+    assert len(tools) > 1
+    assert not [t["function"]["name"] for t in tools if t["function"].get("strict")]
