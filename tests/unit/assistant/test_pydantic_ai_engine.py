@@ -310,25 +310,14 @@ async def test_an_ordinary_turn_still_gets_its_tools(monkeypatch, platform_key):
     assert _RecordingAgent.built and "mcp__gmr__search_entities" in _RecordingAgent.built[0]
 
 
-def _real_pydantic_ai_against(monkeypatch, seen: list[dict]):
-    """The real PydanticAI, talking to a provider that records each request
-    and answers with one streamed line of text."""
-    import json  # pylint: disable=import-outside-toplevel
-
+def _real_pydantic_ai_with(monkeypatch, handler):
+    """The real PydanticAI, talking to a provider that `handler` plays."""
     import httpx  # pylint: disable=import-outside-toplevel
     from pydantic_ai import Agent  # pylint: disable=import-outside-toplevel
     from pydantic_ai.models.openai import OpenAIChatModel  # pylint: disable=import-outside-toplevel
     from pydantic_ai.providers.openai import OpenAIProvider  # pylint: disable=import-outside-toplevel
     from pydantic_ai.settings import ModelSettings  # pylint: disable=import-outside-toplevel
     from pydantic_ai.tools import Tool  # pylint: disable=import-outside-toplevel
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        seen.append(json.loads(request.content))
-        chunk = {"id": "c1", "object": "chat.completion.chunk", "created": 0, "model": "m",
-                 "choices": [{"index": 0, "delta": {"role": "assistant", "content": "Done."},
-                              "finish_reason": "stop"}]}
-        body = f"data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n"
-        return httpx.Response(200, text=body, headers={"content-type": "text/event-stream"})
 
     def provider(base_url, api_key):
         return OpenAIProvider(base_url=base_url, api_key=api_key, http_client=httpx.AsyncClient(
@@ -341,6 +330,29 @@ def _real_pydantic_ai_against(monkeypatch, seen: list[dict]):
     monkeypatch.setattr(pai, "_import_pydantic_ai", lambda: (
         Agent, OpenAIChatModel, provider, Tool, ModelSettings))
     monkeypatch.setattr(generated_tools, "fetch_tools", fetch_tools)
+
+
+def _streamed(delta: dict, finish: str):
+    """One chat-completion chunk and the end of the stream, as a provider sends them."""
+    import json  # pylint: disable=import-outside-toplevel
+
+    import httpx  # pylint: disable=import-outside-toplevel
+    chunk = {"id": "c", "object": "chat.completion.chunk", "created": 0, "model": "m",
+             "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]}
+    return httpx.Response(200, text=f"data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n",
+                          headers={"content-type": "text/event-stream"})
+
+
+def _real_pydantic_ai_against(monkeypatch, seen: list[dict]):
+    """The real PydanticAI, talking to a provider that records each request
+    and answers with one streamed line of text."""
+    import json  # pylint: disable=import-outside-toplevel
+
+    def handler(request):
+        seen.append(json.loads(request.content))
+        return _streamed({"role": "assistant", "content": "Done."}, "stop")
+
+    _real_pydantic_ai_with(monkeypatch, handler)
 
 
 @pytest.mark.asyncio
@@ -360,3 +372,40 @@ async def test_no_tool_reaches_the_provider_as_strict(monkeypatch, platform_key)
     tools = seen[0]["tools"]
     assert len(tools) > 1
     assert not [t["function"]["name"] for t in tools if t["function"].get("strict")]
+
+
+@pytest.mark.asyncio
+async def test_a_fact_checks_review_reads_the_turns_message(monkeypatch, platform_key):  # pylint: disable=unused-argument
+    """The review of a green or red verdict (src/ask/review.py) judges it
+    against the claim, its date and its setting: the turn's message."""
+    import json  # pylint: disable=import-outside-toplevel
+
+    record = {"claims": [{"claim": "c", "claim_measure": "m", "data_measure": "m",
+                          "same_measure": True, "verdict": "supported", "summary": "s"}]}
+    calls = []
+
+    def handler(request):
+        calls.append(request)
+        if len(calls) == 1:
+            return _streamed({"role": "assistant", "tool_calls": [{
+                "index": 0, "id": "call_1", "type": "function",
+                "function": {"name": "mcp__gmr__ask_record_claims",
+                             "arguments": json.dumps(record)}}]}, "tool_calls")
+        return _streamed({"role": "assistant", "content": "Done."}, "stop")
+
+    reviewed = []
+
+    class Reviewer:  # pylint: disable=too-few-public-methods
+        async def objection(self, message, claims):
+            reviewed.append((message, claims))
+            return ""
+
+    _real_pydantic_ai_with(monkeypatch, handler)
+    client = pai.PydanticAIProxyClient(local_url="http://llm")
+    client._tools._reviewer = Reviewer  # pylint: disable=protected-access
+
+    message = "Is this correct?\n\n<<<\nPrices rose.\n>>>\nSaid on: 2024-03-07"
+    _ = [e async for e in client.stream({"message": message, "has_editor": False,
+                                         "ask_mode": "fact_check"})]
+
+    assert reviewed == [(message, record["claims"])]
