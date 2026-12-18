@@ -125,15 +125,17 @@ class TurnBudget(list):
 
     The one object every tool call of a turn already receives, whichever engine
     is driving. `files` is None for a turn whose model does not get Python, and
-    `getattr(budget, "files", None)` for a plain list.
+    `getattr(budget, "files", None)` for a plain list. `message` is the one the
+    turn answers, which a fact check's verdict review reads (src/ask/review.py).
     """
 
-    def __init__(self, cells: list, *, python: bool = False) -> None:
+    def __init__(self, cells: list, *, python: bool = False, message: str = "") -> None:
         super().__init__(cells)
         self.files = TurnFiles() if python else None
+        self.message = message
 
 
-def new_turn_budget(total: int, *, python: bool = False) -> list:
+def new_turn_budget(total: int, *, python: bool = False, message: str = "") -> list:
     """The per-turn cell every tool result is capped against.
 
     ``[remaining, total, started]``. It is a list because the tool closures
@@ -146,7 +148,7 @@ def new_turn_budget(total: int, *, python: bool = False) -> list:
     still pass ``[total]``, and `pacing_note` returns "" for those rather
     than guessing.
     """
-    return TurnBudget([total, total, time.monotonic()], python=python)
+    return TurnBudget([total, total, time.monotonic()], python=python, message=message)
 
 
 def attach_pacing(result: str, note: str) -> str:

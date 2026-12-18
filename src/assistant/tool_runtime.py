@@ -543,9 +543,6 @@ class ToolTurnContext:
     #: editor, or None. The Studio's own `doc`: what propose_query targets
     #: and what update_query must keep its hands off.
     studio_editor: dict | None = None
-    #: The message the turn answers: what a fact check's verdict review
-    #: reads the claim, its date and its setting from (src/ask/review.py).
-    message: str = ""
 
 
 #: Hard ceiling on one tool call, whatever it is doing. Two reasons this
@@ -1017,7 +1014,7 @@ class ToolRuntime:
         budget: list[int], name_cache: dict,
         traced: list | None = None, audit=None,
         allowed: frozenset[str] | None = None,
-        doc=None, studio_editor: dict | None = None, message: str = "",
+        doc=None, studio_editor: dict | None = None,
     ) -> tuple[str, int]:
         """Run one tool call. Returns (what the model sees, raw result length).
 
@@ -1125,7 +1122,7 @@ class ToolRuntime:
                         nav_routes=nav_routes, pending_nav=pending_nav,
                         budget=budget, name_cache=name_cache,
                         traced=traced, call_id=call_id, started=started,
-                        doc=doc, studio_editor=studio_editor, message=message,
+                        doc=doc, studio_editor=studio_editor,
                     ),
                     timeout=TOOL_CALL_TIMEOUT_S,
                 )
@@ -1152,7 +1149,7 @@ class ToolRuntime:
         studio, nav_routes: list, pending_nav: list,
         budget: list[int], name_cache: dict,
         traced: list | None, call_id: str, started: float,
-        doc=None, studio_editor: dict | None = None, message: str = "",
+        doc=None, studio_editor: dict | None = None,
     ) -> tuple[str, int]:
         """The dispatch itself, once provenance is in scope."""
         # The story verbs that need the turn's bound DocOps: reads, the
@@ -1219,7 +1216,8 @@ class ToolRuntime:
             return result, 0
 
         files = getattr(budget, "files", None)
-        raw = await self._looked_up(client, name, args, files, at_block, message)
+        raw = await self._looked_up(client, name, args, files, at_block,
+                                    getattr(budget, "message", ""))
         # Keep the id->name mapping fresh from every result, so the status
         # line says "Investigating Siemens Energy AG/ADR" rather than a UUID.
         # Read from the FULL result, before the budget cap truncates it.

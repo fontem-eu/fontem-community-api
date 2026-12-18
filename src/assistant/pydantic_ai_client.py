@@ -392,7 +392,7 @@ class PydanticAIProxyClient:
                         pending_nav=pending_nav, budget=budget,
                         name_cache=name_cache, traced=traced,
                         audit=c.audit, allowed=c.allowed,
-                        studio_editor=c.studio_editor, message=c.message,
+                        studio_editor=c.studio_editor,
                     )
                     return capped
                 if c.turn_lock is not None:
@@ -487,7 +487,7 @@ class PydanticAIProxyClient:
                 budget = tool_budget.new_turn_budget(
                     payload.get("tool_chars")
                     or tool_budget.MAX_TOOL_RESULT_CHARS_PER_TURN,
-                    python=not engine_tools.compact_for(payload))
+                    python=not engine_tools.compact_for(payload), message=message)
                 # Navigate emits queue here; the tool closures cannot yield.
                 pending_nav: list = []
                 # One dict, shared by the tool closures that fill it and the
@@ -506,7 +506,6 @@ class PydanticAIProxyClient:
                         doc=doc,
                         turn_lock=payload.get("turn_lock"),
                         studio_editor=studio_editor,
-                        message=message,
                     ),
                     steps=steps,
                 )

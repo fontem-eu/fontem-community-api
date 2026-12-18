@@ -8,6 +8,7 @@ import httpx
 
 from src.ask import harness
 from src.ask.review import REVIEWS, VerdictReviewer
+from src.assistant.tool_budget import new_turn_budget
 from src.assistant.tool_runtime import ToolRuntime
 
 MESSAGE = "Is this correct?\n\n<<<\nOver 500,000 jobs created in France since May 2017\n>>>"
@@ -92,7 +93,7 @@ def test_the_record_tool_refuses_what_its_review_does_not_keep():
 
     out, _ = asyncio.run(runtime.dispatch(
         None, harness.RECORD_CLAIMS, {"claims": [RED]}, studio=None, nav_routes=[],
-        pending_nav=[], budget=[10_000], name_cache={}, message=MESSAGE))
+        pending_nav=[], budget=new_turn_budget(10_000, message=MESSAGE), name_cache={}))
 
     assert json.loads(out)["error"].startswith("not recorded: a review of your record")
     assert json.loads(seen[0]["messages"][1]["content"])["message"] == MESSAGE
