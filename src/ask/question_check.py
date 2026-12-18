@@ -29,6 +29,7 @@ import time
 
 import httpx
 
+from src.assistant.local_models import message_text, small_call_options
 from src.services.discussion_moderation import (
     ModerationError, ModerationResult, auth_headers, default_model, default_url, parse,
 )
@@ -150,10 +151,10 @@ class QuestionCheck:
                 {"role": "system", "content": SYSTEM_PROMPT},
                 {"role": "user", "content": user_message(question, quote, feedback)},
             ],
-            "temperature": 0,
             "max_tokens": 300,
             "response_format": {"type": "json_object"},
-            "chat_template_kwargs": {"enable_thinking": False},
+            **small_call_options({"temperature": 0,
+                                  "chat_template_kwargs": {"enable_thinking": False}}),
         }
 
     async def check(self, question: str, quote: str = "", feedback: str = "") -> ModerationResult:
@@ -169,7 +170,7 @@ class QuestionCheck:
         if response.status_code != 200:
             raise CheckUnavailable(f"HTTP {response.status_code}: {response.text[:200]}")
         try:
-            content = response.json()["choices"][0]["message"]["content"]
+            content = message_text(response.json()["choices"][0]["message"])
             verdict, categories, reason = parse(content, CATEGORIES)
         except (ValueError, KeyError, IndexError, TypeError, ModerationError) as exc:
             raise CheckUnavailable(f"no verdict: {exc}") from exc

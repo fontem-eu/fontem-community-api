@@ -34,6 +34,8 @@ from typing import Awaitable, Callable
 import httpx
 import yaml
 
+from src.assistant.local_models import message_text, small_call_options
+
 logger = logging.getLogger(__name__)
 
 
@@ -265,12 +267,12 @@ class ModelRouter:
             "model": self.model,
             "messages": [{"role": "system", "content": ROUTER_SYSTEM_PROMPT},
                          {"role": "user", "content": query[:1000]}],
-            "temperature": 0,
             "max_tokens": 30,
             "response_format": {"type": "json_object"},
             # Same reason as the discussion moderation call: a label does not
             # need the model to think first, and thinking is most of the time.
-            "chat_template_kwargs": {"enable_thinking": False},
+            **small_call_options({"temperature": 0,
+                                  "chat_template_kwargs": {"enable_thinking": False}}),
         }
 
     async def decide(self, query: str) -> RouteDecision | None:
@@ -278,7 +280,7 @@ class ModelRouter:
             response = await client.post(f"{self.base_url}/v1/chat/completions",
                                          json=self.request_body(query))
         response.raise_for_status()
-        content = response.json()["choices"][0]["message"]["content"]
+        content = message_text(response.json()["choices"][0]["message"])
         match = re.search(r'"route"\s*:\s*"(\w+)"', content or "")
         if not match:
             return None

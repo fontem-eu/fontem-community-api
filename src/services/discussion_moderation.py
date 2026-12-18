@@ -33,7 +33,9 @@ from dataclasses import dataclass, field
 
 import httpx
 
-from src.assistant.local_models import hosted_base_url, hosted_key_for, hosted_served_models
+from src.assistant.local_models import (
+    hosted_base_url, hosted_key_for, hosted_served_models, message_text, small_call_options,
+)
 
 VERDICTS = ("ok", "review", "block")
 CATEGORIES = (
@@ -262,14 +264,14 @@ class ModerationClassifier:
                 {"role": "system", "content": SYSTEM_PROMPT},
                 {"role": "user", "content": user_message(body, title=title, subject=subject)},
             ],
-            "temperature": 0,
             "max_tokens": 300,
             "response_format": {"type": "json_object"},
             # Qwen3 thinks before answering unless told not to, and a
             # verdict does not need it: thinking multiplied the latency
             # without changing the answers on the calibration set. Kept for
-            # a llama-server; the hosted providers accept it.
-            "chat_template_kwargs": {"enable_thinking": False},
+            # a llama-server; a provider with fields of its own sends those.
+            **small_call_options({"temperature": 0,
+                                  "chat_template_kwargs": {"enable_thinking": False}}),
         }
 
     async def classify(self, body: str, *, title: str = "", subject: str = "") -> ModerationResult:
@@ -287,7 +289,7 @@ class ModerationClassifier:
         if response.status_code != 200:
             raise ModerationError(f"HTTP {response.status_code}: {response.text[:200]}")
         try:
-            content = response.json()["choices"][0]["message"]["content"]
+            content = message_text(response.json()["choices"][0]["message"])
         except (ValueError, KeyError, IndexError, TypeError) as exc:
             raise ModerationError(f"unexpected response: {response.text[:200]}") from exc
         verdict, categories, reason = parse(content)
