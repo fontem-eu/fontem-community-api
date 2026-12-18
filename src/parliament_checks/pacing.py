@@ -12,9 +12,11 @@ from __future__ import annotations
 import asyncio
 import time
 
-#: A fact check's requests to the model: 6.5 on average over 64 checks
-#: (parliament-claims/lean-2026-12-16), rounded up.
-CHECK_REQUESTS = 7
+#: A fact check's requests to the model: 11 tool calls on average over 60
+#: checks with one claim, one verdict (parliament-claims/iterate-2026-12-17;
+#: 6.5 before, 2026-12-16), the answer, and two reviews for the one in five
+#: that is green or red (src/ask/review.py), rounded up.
+CHECK_REQUESTS = 12
 
 
 class Pacer:  # pylint: disable=too-few-public-methods
