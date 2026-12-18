@@ -116,6 +116,22 @@ def test_a_page_the_question_check_holds_keeps_its_verdict_but_is_not_published(
     assert outcome.verdict == "not_supported" and outcome.published is False
 
 
+def test_a_failed_check_keeps_what_went_wrong():
+    """A spent provider budget read as "the check wrote no answer" (2026-12-18)."""
+    ask = FakeAsk([], answered=False)
+    original = ask.answer
+
+    async def answer(req, decision):
+        async for line in original(req, decision):
+            if line.startswith("event: ask_done"):
+                yield sse("error", {"error": "HTTP 402: Workspace spending limit of 10 EUR reached"})
+            yield line
+    ask.answer = answer
+    outcome = run(AskChecker(Container(ask)).check(claim(), speech()))
+    assert outcome.status == "failed"
+    assert "spending limit" in outcome.error
+
+
 def test_a_check_that_wrote_no_answer_failed_and_publishes_nothing():
     ask = FakeAsk([], answered=False)
     outcome = run(AskChecker(Container(ask)).check(claim(), speech()))

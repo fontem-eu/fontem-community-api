@@ -86,11 +86,16 @@ def message_of(req: AskRequest) -> str:
                                    req.context, req.said_on)
 
 
-def outcome_of(answer_id: str | None, answered: bool, recorded: list[dict]) -> Outcome:
-    """What a check's stream says it found."""
+def outcome_of(answer_id: str | None, answered: bool, recorded: list[dict],
+               errors: tuple[str, ...] = ()) -> Outcome:
+    """What a check's stream says it found. A check that failed keeps what
+    the stream said went wrong: on 2026-12-18 "the check wrote no answer"
+    hid that the provider's spending limit was reached."""
     if not answer_id or not answered:
+        why = "; ".join(errors)[:1500]
         return Outcome(status="failed", answer_id=answer_id,
-                       error="the check wrote no answer")
+                       error=f"the check wrote no answer: {why}" if why else
+                       "the check wrote no answer")
     summary = " ".join(str(c.get("summary") or "").strip() for c in recorded).strip()
     return Outcome(status="checked", verdict=one_verdict(recorded), summary=summary,
                    answer_id=answer_id)
@@ -98,7 +103,7 @@ def outcome_of(answer_id: str | None, answered: bool, recorded: list[dict]) -> O
 
 async def _answered(ask: AskService, req: AskRequest) -> Outcome:
     """What the ask service's stream for a check says, before publishing."""
-    answer_id, answered, recorded, records = None, False, [], []
+    answer_id, answered, recorded, records, errors = None, False, [], [], []
     async for line in ask.answer(req, DECISION):
         parsed = events(line)
         if parsed is None:
@@ -115,7 +120,9 @@ async def _answered(ask: AskService, req: AskRequest) -> Outcome:
                             "result": str(data.get("result") or "")[:2000]})
         elif name == "ask_done":
             answered = bool(data.get("answered"))
-    found = outcome_of(answer_id, answered, recorded)
+        elif name == "error":
+            errors.append(str(data.get("error") or data.get("message") or data)[:500])
+    found = outcome_of(answer_id, answered, recorded, tuple(errors))
     return Outcome(status=found.status, verdict=found.verdict, summary=found.summary,
                    answer_id=found.answer_id, error=found.error, request=message_of(req),
                    records=tuple(records))
