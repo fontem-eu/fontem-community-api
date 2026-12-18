@@ -7,6 +7,7 @@ from datetime import date
 
 from src.ask.claims import ClaimsUnavailable, ListedClaim
 from src.infra.memory.mem_parliament_checks import InMemoryParliamentChecks
+from src.parliament_checks.audit import Setup, sha256
 from src.parliament_checks.pipeline import Outcome, Pipeline, placed
 from src.parliament_checks.pacing import CHECK_REQUESTS
 from src.parliament_checks.source import Speech
@@ -58,6 +59,11 @@ class Extractor:
     def __init__(self, fail=()):
         self.read = []
         self.fail = set(fail)
+
+    async def audit_setup(self, translated):
+        return Setup(model="claims-model", model_id="", helper_model="claims-model",
+                     provider="P", base_url="http://p", prices=(), code_version="v1",
+                     texts={"claims_system": f"List the claims (translated: {translated})."})
 
     async def extract(self, text, _said_on="", _source="", translation=""):
         self.read.append((text, translation))
@@ -275,3 +281,107 @@ def test_claims_listed_before_checks_were_blind_are_given_their_passage():
     assert given == 4
     assert all(c.context for c in store.claims.values())
     assert store.speeches["s4"].debate_title == "Debate D14-1"
+
+
+def setup(model="model-a", prompt="Check the claim."):
+    """What the checks run with: changing the model or the prompt makes another setup."""
+    return Setup(model=model, model_id="ours", helper_model=model, provider="P",
+                 base_url="http://p", prices=(0.2, 0.02, 0.6), code_version="v1",
+                 texts={"fact_check_system": prompt})
+
+
+class RecordingChecker(Checker):
+    """Checks that say what they were given and recorded, as AskChecker does."""
+
+    def __init__(self, verdict="not_supported", fail=()):
+        super().__init__(fail)
+        self.verdict = verdict
+
+    async def check(self, claim, said_in):
+        self.asked.append((claim.claim, said_in.report_url))
+        if claim.claim in self.fail:
+            return Outcome(status="failed", error="HTTP 402: no credit left",
+                           request=f"<<<{claim.claim}>>>")
+        return Outcome(status="checked", verdict=self.verdict, summary="the data says no",
+                       answer_id=f"b-{claim.speech_id}", published=True,
+                       request=f"<<<{claim.claim}>>>",
+                       records=({"args": {"claims": [{"verdict": self.verdict}]},
+                                 "result": '{"recorded": 1}'},))
+
+
+def test_every_check_and_claims_step_is_in_the_audit_log_with_what_ran():
+    p, store = pipeline(checker=RecordingChecker(), setup=setup())
+    run(p.run(*DEC))
+    checks = [r for r in store.logged if r["step"] == "check"]
+    assert len(checks) == 3
+    row = next(r for r in checks if r["request"] == "<<<EU unemployment is 6%.>>>")
+    assert (row["model"], row["provider"], row["verdict"]) == ("model-a", "P", "not_supported")
+    assert row["prompts"] == {"fact_check_system": sha256("Check the claim.")}
+    assert row["setup"] == setup().key and row["code_version"] == "v1"
+    assert row["result"][0]["args"]["claims"][0]["verdict"] == "not_supported"
+    # The claims steps too, with their model and the prompt they sent.
+    steps = [r for r in store.logged if r["step"] == "claims"]
+    assert {r["speech_id"] for r in steps} == {"s1", "s2", "s3", "s4"}
+    assert all(r["model"] == "claims-model" for r in steps)
+    # Every prompt named is kept, by its hash.
+    named = {sha for r in store.logged for sha in r["prompts"].values()}
+    assert named <= set(store.prompts)
+
+
+def test_a_failed_claims_step_is_in_the_audit_log():
+    p, store = pipeline(extractor=Extractor(fail={"Unemployment is 6% in the EU."}),
+                        setup=setup())
+    run(p.run(*DEC))
+    failed = [r for r in store.logged if r["step"] == "claims" and r["status"] == "failed"]
+    assert [r["speech_id"] for r in failed] == ["s4"]
+
+
+def test_a_recheck_checks_again_what_another_setup_checked_and_says_which():
+    store = InMemoryParliamentChecks()
+    run(pipeline(store=store, setup=setup("model-a"))[0].run(*DEC))
+    assert {c.checked_with for c in store.claims.values() if c.status == "checked"} == {
+        setup("model-a").key}
+
+    checker = RecordingChecker(verdict="not_supported")
+    p, _ = pipeline(store=store, checker=checker, setup=setup("model-b"), recheck=True)
+    report = run(p.run(*DEC))
+    assert report.checked == report.rechecked == 3
+    checked = [c for c in store.claims.values() if c.status == "checked"]
+    assert {c.verdict for c in checked} == {"not_supported"}
+    assert {c.checked_with for c in checked} == {setup("model-b").key}
+    # Both verdicts of each claim stay in the log.
+    claim_id = checked[0].id
+    assert [r["model"] for r in store.logged if r.get("claim_id") == claim_id] == [
+        "model-a", "model-b"]
+
+
+def test_without_recheck_and_with_the_same_setup_nothing_is_checked_twice():
+    store = InMemoryParliamentChecks()
+    run(pipeline(store=store, setup=setup())[0].run(*DEC))
+    again = RecordingChecker()
+    run(pipeline(store=store, checker=again, setup=setup("model-b"))[0].run(*DEC))
+    same = RecordingChecker()
+    run(pipeline(store=store, checker=same, setup=setup(), recheck=True)[0].run(*DEC))
+    assert not again.asked and not same.asked
+
+
+def test_a_recheck_that_fails_keeps_the_earlier_verdict_shown():
+    store = InMemoryParliamentChecks()
+    run(pipeline(store=store, setup=setup("model-a"))[0].run(*DEC))
+    failing = RecordingChecker(fail={"EU unemployment is 6%."})
+    run(pipeline(store=store, checker=failing, setup=setup("model-b"), recheck=True)[0]
+        .run(*DEC))
+    claim = next(c for c in store.claims.values() if c.claim == "EU unemployment is 6%.")
+    assert (claim.status, claim.verdict) == ("checked", "supported")
+    assert claim.checked_with == setup("model-a").key
+    assert [r["status"] for r in store.logged if r.get("claim_id") == claim.id] == [
+        "checked", "failed"]
+
+
+def test_a_run_stops_when_checks_keep_failing():
+    """Out of credit, every check fails: the run stops instead of trying the archive."""
+    failing = RecordingChecker(fail={"Prices rose by 30% in 2026.", "German prices rose by 30%.",
+                                     "EU unemployment is 6%."})
+    p, _ = pipeline(checker=failing, setup=setup(), stop_after=2)
+    report = run(p.run(*DEC))
+    assert report.failed == 2 and report.days == ["2026-12-15"]

@@ -9,7 +9,8 @@ from src.ask.service import AskService, Refused
 from src.assistant.tool_runtime import _sse as sse
 from src.infra.postgres.models import ParliamentClaimModel, ParliamentSpeechModel
 from src.parliament_checks import FACT_CHECKER_ID
-from src.parliament_checks.checker import AskChecker, events, request_for
+from src.ask import harness
+from src.parliament_checks.checker import AskChecker, check_setup, events, request_for
 
 
 def run(coro):
@@ -38,12 +39,17 @@ class FakeAsk:
     def __init__(self, recorded, answered=True, refuse=False):
         self.recorded, self.answered, self.refuse = recorded, answered, refuse
         self.asked, self.published = [], []
+        #: The record tool's calls the stream reports, as (args, result).
+        self.records = []
 
     async def answer(self, req, decision):
         self.asked.append((req, decision))
         yield sse("ask_route", {"route": decision.route.value})
         yield sse("ask_answer", {"answer_id": "a1", "visibility": "private"})
         yield "event: chunk\ndata: {\"text\": \"...\"}\n\n"
+        for args, result in self.records:
+            yield sse("tool_result", {"tool": "mcp__gmr__ask_record_claims", "args": args,
+                                      "result": result})
         if self.recorded:
             yield sse("ask_verdicts", {"claims": self.recorded})
         yield sse("ask_done", {"answer_id": "a1", "answered": self.answered})
@@ -120,3 +126,40 @@ def test_only_whole_event_blocks_are_read():
     assert events(sse("ask_done", {"answered": True})) == ("ask_done", {"answered": True})
     assert events("event: chunk\ndata: not json\n\n") is None
     assert events(": keep-alive\n\n") is None
+
+
+def test_the_audit_log_gets_the_message_and_every_record_refused_or_kept():
+    ask = FakeAsk([{"claim": "EU unemployment was 6%", "verdict": "cant_check",
+                    "summary": "Dargle holds a different measure."}])
+    red = {"claims": [{"claim": "c", "verdict": "not_supported", "same_measure": True}]}
+    grey = {"claims": [{"claim": "c", "verdict": "cant_check", "same_measure": False}]}
+    ask.records = [(red, '{"error": "not recorded: a review of your record ..."}'),
+                   (grey, '{"recorded": 1}')]
+    outcome = run(AskChecker(Container(ask)).check(claim(), speech()))
+    assert [r["args"]["claims"][0]["verdict"] for r in outcome.records] == [
+        "not_supported", "cant_check"]
+    assert "not recorded" in outcome.records[0]["result"]
+    # What the model was given: the claim, its date and setting, never the source.
+    assert "<<<\nEU unemployment was 6% in 2025.\n>>>\nSaid on: 2026-12-15" in outcome.request
+    assert "europarl" not in outcome.request
+
+
+def test_a_checks_setup_names_its_model_provider_and_prompts(monkeypatch):
+    monkeypatch.setenv("HOSTED_LLM_PROVIDER", "Mistral")
+    monkeypatch.setenv("HOSTED_LLM_BASE_URL", "https://api.mistral.ai/v1")
+    monkeypatch.setenv("HOSTED_LLM_MODELS", '{"deepseek-v4.1-flash": {"served_name": '
+                       '"mistral-5-flash", "price_usd": [0.21, 0.025, 0.6]}}')
+    monkeypatch.setenv("APP_VERSION", "v123")
+    first = check_setup()
+    assert (first.model, first.provider, first.code_version) == ("mistral-5-flash", "Mistral",
+                                                                "v123")
+    assert first.texts["fact_check_system"] == harness.fact_check_prompt()
+    assert set(first.prompts) == {"fact_check_system", "record_tool", "review_system"}
+    monkeypatch.setenv("HOSTED_LLM_MODELS", '{"deepseek-v4.1-flash": {"served_name": '
+                       '"deepseek-4-1-flash-1214", "price_usd": [0.3, 0.012, 1.2]}}')
+    # Another model is another setup, whose claims a recheck takes; a release is not.
+    assert check_setup().key != first.key
+    monkeypatch.setenv("APP_VERSION", "v124")
+    monkeypatch.setenv("HOSTED_LLM_MODELS", '{"deepseek-v4.1-flash": {"served_name": '
+                       '"mistral-5-flash", "price_usd": [0.21, 0.025, 0.6]}}')
+    assert check_setup().key == first.key

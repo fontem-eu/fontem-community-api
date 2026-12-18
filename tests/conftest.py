@@ -407,6 +407,7 @@ TEST_HOSTED_MODELS = {
     "gpt-oss-120b": {"served_name": "gpt-oss-test-120b", "price_usd": [0.15, 0.1, 0.6]},
     "qwen3.5-397b": {"served_name": "qwen-test-397b", "price_usd": [0.6, 0.12, 3.6]},
     "glm-5.1": {"served_name": "glm-test-5.1", "price_usd": [1.4, 0.26, 4.4]},
+    "mistral-5-flash": {"served_name": "mistral-test-flash", "price_usd": [0.21, 0.025, 0.6]},
 }
 
 

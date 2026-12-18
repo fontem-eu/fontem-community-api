@@ -12,7 +12,15 @@ A run can stop anywhere: a speech whose claims step failed is read next time,
 and a check a killed run left half-done goes back to waiting when the next run
 starts; a failed check waits again when a run is asked to (`retry_failed`).
 `max_checks` bounds what one run spends, and its `Pacer` how fast it asks the
-model provider, whose limit the site's users share (pacing.py).
+model provider, whose limit the site's users share (pacing.py). A run stops
+when `stop_after` checks in a row have failed: the provider is down, or the
+account's credit is spent.
+
+Every claims step and every check is written to the audit log with what it ran
+with (audit.py, owner 2026-12-18). With `recheck`, a run also checks again the
+claims whose verdict came from another setup (another model, provider or
+prompt), newest day first; such a claim shows its earlier verdict until the new
+one replaces it, and keeps it if the new check fails.
 """
 from __future__ import annotations
 
@@ -26,6 +34,7 @@ from loguru import logger
 
 from src.ask.claims import ClaimsUnavailable, ListedClaim
 from src.infra.postgres.models import ParliamentClaimModel, ParliamentSpeechModel
+from src.parliament_checks.audit import Setup
 from src.parliament_checks.context import context_of, locate
 from src.parliament_checks.pacing import CHECK_REQUESTS, Pacer
 from src.parliament_checks.source import Speech
@@ -39,6 +48,9 @@ class Extractor(Protocol):
     async def extract(self, text: str, said_on: str = "", source: str = "",
                       translation: str = "") -> list[ListedClaim]: ...
 
+    async def audit_setup(self, translated: bool) -> Setup:
+        """What a claims step runs with: its model and the prompt it sends."""
+
 
 class Source(Protocol):
     async def debates(self, since: date, until: date) -> dict[str, list[str]]: ...
@@ -49,7 +61,7 @@ class Source(Protocol):
 
 
 @dataclass(frozen=True)
-class Outcome:
+class Outcome:  # pylint: disable=too-many-instance-attributes
     """What one check found: its verdict and the answer page that explains it,
     or why it failed (status "failed")."""
 
@@ -59,6 +71,10 @@ class Outcome:
     answer_id: str | None = None
     published: bool = False
     error: str = ""
+    #: For the audit log: the message the model was given, and every record
+    #: of the claim the check made ({args, result}), refused ones included.
+    request: str = ""
+    records: tuple = ()
 
 
 class Checker(Protocol):
@@ -78,6 +94,8 @@ class Report:  # pylint: disable=too-many-instance-attributes
     #: Quotes found in neither the speech nor its English: the page cannot mark them.
     quotes_unplaced: int = 0
     checked: int = 0
+    #: Of those checked, the claims checked before with another setup.
+    rechecked: int = 0
     failed: int = 0
     verdicts: Counter = field(default_factory=Counter)
 
@@ -85,7 +103,7 @@ class Report:  # pylint: disable=too-many-instance-attributes
         return (f"days {', '.join(self.days) or '-'}; speeches read {self.speeches_read} "
                 f"({self.speeches_failed} failed); claims {self.claims_listed} "
                 f"({self.out_of_scope} out of scope, {self.quotes_unplaced} unplaced); "
-                f"checked {self.checked}, failed {self.failed}; "
+                f"checked {self.checked} ({self.rechecked} again), failed {self.failed}; "
                 f"verdicts {dict(sorted(self.verdicts.items()))}")
 
 
@@ -102,7 +120,8 @@ class Pipeline:  # pylint: disable=too-few-public-methods,too-many-instance-attr
     def __init__(self, source: Source, extractor: Extractor, store: ParliamentChecks,
                  checker: Checker | None, *, concurrency: int = 2,
                  max_checks: int | None = None, pacer: Pacer | None = None,
-                 retry_failed: bool = False) -> None:
+                 retry_failed: bool = False, setup: Setup | None = None,
+                 recheck: bool = False, stop_after: int = 10) -> None:
         self._source = source
         self._extractor = extractor
         self._store = store
@@ -112,12 +131,19 @@ class Pipeline:  # pylint: disable=too-few-public-methods,too-many-instance-attr
         self._left = max_checks
         self._pacer = pacer or Pacer(0)
         self._retry_failed = retry_failed
+        #: What the checks run with (checker.py `check_setup`), for the audit log.
+        self._setup = setup
+        self._recheck = setup.key if recheck and setup is not None else ""
+        self._stop_after = max(1, stop_after)
+        self._failed_in_row = 0
         self.report = Report()
 
     async def run(self, since: date, until: date) -> Report:
         released = await self._store.release_interrupted()
         if self._retry_failed:
             released += await self._store.requeue_failed()
+        if self._setup is not None:
+            await self._store.keep_prompts(self._setup.texts)
         await self._store.commit()
         if released:
             logger.info("parliament checks: {} checks are waiting again", released)
@@ -130,7 +156,8 @@ class Pipeline:  # pylint: disable=too-few-public-methods,too-many-instance-attr
             if self._checker is not None:
                 await self._check_day(date.fromisoformat(day))
             if self._left == 0:
-                logger.info("parliament checks: the run's checks are spent; stopping at {}", day)
+                logger.info("parliament checks: the run's checks are spent or failing; "
+                            "stopping at {}", day)
                 break
         return self.report
 
@@ -184,12 +211,23 @@ class Pipeline:  # pylint: disable=too-few-public-methods,too-many-instance-attr
                     return speech, None
 
         for speech, claims in await asyncio.gather(*(listed(s) for s in todo)):
+            await self._log_claims(speech, claims)
             if claims is None:
                 self.report.speeches_failed += 1
                 continue
             await self._store.add_speech(*self._rows(speech, claims))
             self.report.speeches_read += 1
         await self._store.commit()
+
+    async def _log_claims(self, speech: Speech, claims: list[ListedClaim] | None) -> None:
+        """A claims step, in the audit log: its model, its prompt, its list."""
+        setup = await self._extractor.audit_setup(bool(speech.text_en.strip()))
+        await self._store.keep_prompts(setup.texts)
+        await self._store.log({
+            "step": "claims", "speech_id": speech.speech_id, **setup.row(),
+            "status": "failed" if claims is None else "listed",
+            "error": "the claims step failed" if claims is None else "",
+            "result": [c.as_dict() for c in claims or []]})
 
     def _rows(self, speech: Speech, claims: list[ListedClaim],
               ) -> tuple[ParliamentSpeechModel, list[ParliamentClaimModel]]:
@@ -221,45 +259,75 @@ class Pipeline:  # pylint: disable=too-few-public-methods,too-many-instance-attr
     # ── step two: each claim, checked ────────────────────────────
 
     async def _check_day(self, day: date) -> None:
+        taken: set[str] = set()
         while self._left != 0:
             take = BATCH if self._left is None else min(BATCH, self._left)
-            batch = await self._store.waiting(day, take)
+            batch = await self._store.waiting(day, take, recheck=self._recheck,
+                                              skip=frozenset(taken))
             if not batch:
                 return
-            await self._store.start([claim.id for claim, _ in batch])
+            taken.update(claim.id for claim, _ in batch)
+            # A claim checked before keeps showing its verdict while it is checked again.
+            again = {claim.id for claim, _ in batch if claim.status == "checked"}
+            await self._store.start([claim.id for claim, _ in batch if claim.id not in again])
             await self._store.commit()
             if self._left is not None:
                 self._left -= len(batch)
-            await self._check_batch(batch)
+            await self._check_batch(batch, again)
 
-    async def _check_batch(self, batch: list[Waiting]) -> None:
+    async def _check_batch(self, batch: list[Waiting], again: set[str]) -> None:
         gate = asyncio.Semaphore(self._concurrency)
 
         async def checked(claim: ParliamentClaimModel,
-                          speech: ParliamentSpeechModel) -> tuple[str, Outcome]:
+                          speech: ParliamentSpeechModel) -> tuple[ParliamentClaimModel, Outcome]:
             async with gate:
                 await self._pacer.take(CHECK_REQUESTS)
                 try:
-                    return claim.id, await self._checker.check(claim, speech)
+                    return claim, await self._checker.check(claim, speech)
                 # One check failing must not stop the others: it is kept as failed.
                 except Exception as exc:  # pylint: disable=broad-exception-caught
-                    return claim.id, Outcome(status="failed",
-                                             error=f"{type(exc).__name__}: {exc}")
+                    return claim, Outcome(status="failed",
+                                          error=f"{type(exc).__name__}: {exc}")
 
         for task in asyncio.as_completed([checked(c, s) for c, s in batch]):
-            claim_id, outcome = await task
-            await self._store.finish(
-                claim_id, status=outcome.status, verdict=outcome.verdict,
-                summary=outcome.summary, answer_id=outcome.answer_id,
-                published=outcome.published, error=outcome.error)
+            claim, outcome = await task
+            await self._log_check(claim, outcome)
+            if outcome.status == "checked" or claim.id not in again:
+                # A check that fails again keeps the claim's earlier verdict.
+                await self._store.finish(
+                    claim.id, status=outcome.status, verdict=outcome.verdict,
+                    summary=outcome.summary, answer_id=outcome.answer_id,
+                    published=outcome.published, error=outcome.error,
+                    checked_with=self._setup.key if self._setup is not None else "")
             await self._store.commit()
-            if outcome.status == "checked":
-                self.report.checked += 1
-                self.report.verdicts[outcome.verdict] += 1
-            else:
-                self.report.failed += 1
-                logger.warning("parliament checks: claim {} failed: {}", claim_id, outcome.error)
-            done = self.report.checked + self.report.failed
-            if done % 10 == 0:
-                logger.info("parliament checks: {} checked, {} failed", self.report.checked,
-                            self.report.failed)
+            self._count(claim, outcome, again)
+
+
+    async def _log_check(self, claim: ParliamentClaimModel, outcome: Outcome) -> None:
+        """A check, in the audit log: what ran, what it was given, what it found."""
+        what = self._setup.row() if self._setup is not None else {}
+        await self._store.log({
+            "step": "check", "speech_id": claim.speech_id, "claim_id": claim.id, **what,
+            "status": outcome.status, "verdict": outcome.verdict, "summary": outcome.summary,
+            "answer_id": outcome.answer_id, "error": outcome.error[:2000],
+            "request": outcome.request, "result": list(outcome.records)})
+
+    def _count(self, claim: ParliamentClaimModel, outcome: Outcome, again: set[str]) -> None:
+        """The report, and the stop when checks keep failing."""
+        if outcome.status == "checked":
+            self.report.checked += 1
+            self.report.rechecked += claim.id in again
+            self.report.verdicts[outcome.verdict] += 1
+            self._failed_in_row = 0
+        else:
+            self.report.failed += 1
+            self._failed_in_row += 1
+            logger.warning("parliament checks: claim {} failed: {}", claim.id, outcome.error)
+            if self._failed_in_row >= self._stop_after and self._left != 0:
+                logger.error("parliament checks: {} checks in a row failed; stopping the run "
+                             "(last: {})", self._failed_in_row, outcome.error)
+                self._left = 0
+        done = self.report.checked + self.report.failed
+        if done % 10 == 0:
+            logger.info("parliament checks: {} checked, {} failed", self.report.checked,
+                        self.report.failed)

@@ -20,17 +20,22 @@ session, so checks can run side by side.
 from __future__ import annotations
 
 import json
+import os
 
 from dishka import AsyncContainer
 
+from src.ask import harness, review
 from src.ask.answers import Viewer
 from src.ask.routing import Route, RouteDecision
-from src.ask.service import AskRequest, AskService, Refused
+from src.ask.service import AskRequest, AskService, Refused, ask_model_for
+from src.assistant import local_models
 from src.infra.postgres.models import ParliamentClaimModel, ParliamentSpeechModel
 from src.parliament_checks import FACT_CHECKER_ID
+from src.parliament_checks.audit import VERSION_ENV, Setup, served
 from src.parliament_checks.context import for_the_check
 from src.parliament_checks.pipeline import Outcome
 from src.parliament_checks.verdicts import one_verdict
+from src.services.discussion_moderation import MODEL_ID as HELPER_MODEL_ID
 
 #: How the claims reach the ask service: decided here, not by its router.
 DECISION = RouteDecision(route=Route.FACT_CHECK, confidence=1.0, layer="parliament",
@@ -60,6 +65,27 @@ def request_for(claim: ParliamentClaimModel, speech: ParliamentSpeechModel) -> A
                       said_on=claim.sitting_date.isoformat())
 
 
+def check_setup() -> Setup:
+    """What a check runs with, for the audit log (audit.py): the ask model, the
+    fact checker's prompt, its record tool, and the review's prompt and model."""
+    model_id = ask_model_for(None, anonymous=False)
+    model, prices = served(model_id)
+    return Setup(model=model, model_id=model_id, helper_model=served(HELPER_MODEL_ID)[0],
+                 provider=local_models.hosted_provider_name(),
+                 base_url=local_models.hosted_base_url(), prices=prices,
+                 code_version=os.environ.get(VERSION_ENV, ""),
+                 texts={"fact_check_system": harness.fact_check_prompt(),
+                        "record_tool": json.dumps(harness.RECORD_CLAIM_SPEC, sort_keys=True,
+                                                  ensure_ascii=False),
+                        "review_system": review.SYSTEM_PROMPT})
+
+
+def message_of(req: AskRequest) -> str:
+    """The message the model is given for a request, as the ask service composes it."""
+    return harness.compose_message(req.query, req.quote, "" if req.blind else req.source_url,
+                                   req.context, req.said_on)
+
+
 def outcome_of(answer_id: str | None, answered: bool, recorded: list[dict]) -> Outcome:
     """What a check's stream says it found."""
     if not answer_id or not answered:
@@ -70,6 +96,31 @@ def outcome_of(answer_id: str | None, answered: bool, recorded: list[dict]) -> O
                    answer_id=answer_id)
 
 
+async def _answered(ask: AskService, req: AskRequest) -> Outcome:
+    """What the ask service's stream for a check says, before publishing."""
+    answer_id, answered, recorded, records = None, False, [], []
+    async for line in ask.answer(req, DECISION):
+        parsed = events(line)
+        if parsed is None:
+            continue
+        name, data = parsed
+        if name == "ask_answer":
+            answer_id = data.get("answer_id")
+        elif name == "ask_verdicts":
+            recorded = [c for c in data.get("claims") or [] if isinstance(c, dict)]
+        elif name == "tool_result" and data.get("tool") == harness.RECORD_CLAIMS:
+            # Every record of the claim, with the measures and the refusals a
+            # review gave: the audit log keeps them all.
+            records.append({"args": data.get("args") or {},
+                            "result": str(data.get("result") or "")[:2000]})
+        elif name == "ask_done":
+            answered = bool(data.get("answered"))
+    found = outcome_of(answer_id, answered, recorded)
+    return Outcome(status=found.status, verdict=found.verdict, summary=found.summary,
+                   answer_id=found.answer_id, error=found.error, request=message_of(req),
+                   records=tuple(records))
+
+
 class AskChecker:  # pylint: disable=too-few-public-methods
     """Checks claims with the ask service from the app's container."""
 
@@ -77,21 +128,10 @@ class AskChecker:  # pylint: disable=too-few-public-methods
         self._container = container
 
     async def check(self, claim: ParliamentClaimModel, speech: ParliamentSpeechModel) -> Outcome:
+        req = request_for(claim, speech)
         async with self._container() as scope:
             ask = await scope.get(AskService)
-            answer_id, answered, recorded = None, False, []
-            async for line in ask.answer(request_for(claim, speech), DECISION):
-                parsed = events(line)
-                if parsed is None:
-                    continue
-                name, data = parsed
-                if name == "ask_answer":
-                    answer_id = data.get("answer_id")
-                elif name == "ask_verdicts":
-                    recorded = [c for c in data.get("claims") or [] if isinstance(c, dict)]
-                elif name == "ask_done":
-                    answered = bool(data.get("answered"))
-            outcome = outcome_of(answer_id, answered, recorded)
+            outcome = await _answered(ask, req)
             if outcome.status != "checked":
                 return outcome
             try:
@@ -101,4 +141,5 @@ class AskChecker:  # pylint: disable=too-few-public-methods
                 published = False
             return Outcome(status=outcome.status, verdict=outcome.verdict,
                            summary=outcome.summary, answer_id=outcome.answer_id,
-                           published=published)
+                           published=published, request=outcome.request,
+                           records=outcome.records)

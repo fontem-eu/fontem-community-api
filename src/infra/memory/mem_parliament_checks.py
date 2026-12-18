@@ -10,6 +10,7 @@ from collections import Counter
 from datetime import date, datetime, timezone
 
 from src.infra.postgres.models import ParliamentClaimModel, ParliamentSpeechModel
+from src.parliament_checks.audit import sha256
 from src.parliament_checks.store import SHOWN, Waiting
 
 
@@ -20,6 +21,9 @@ class InMemoryParliamentChecks:
         self.speeches: dict[str, ParliamentSpeechModel] = {}
         self.claims: dict[str, ParliamentClaimModel] = {}
         self.commits = 0
+        #: The audit log's rows, and its prompts by hash.
+        self.logged: list[dict] = []
+        self.prompts: dict[str, tuple[str, str]] = {}
 
     async def read_speeches(self, speech_ids: list[str]) -> set[str]:
         return {s for s in speech_ids if s in self.speeches}
@@ -45,9 +49,13 @@ class InMemoryParliamentChecks:
             claim.status, claim.error = "listed", ""
         return len(failed)
 
-    async def waiting(self, day: date, limit: int) -> list[Waiting]:
+    async def waiting(self, day: date, limit: int, *, recheck: str = "",
+                      skip: frozenset[str] = frozenset()) -> list[Waiting]:
+        def due(c: ParliamentClaimModel) -> bool:
+            return c.status == "listed" or bool(
+                recheck and c.status == "checked" and (c.checked_with or "") != recheck)
         rows = sorted((c for c in self.claims.values()
-                       if c.sitting_date == day and c.status == "listed"),
+                       if c.sitting_date == day and due(c) and c.id not in skip),
                       key=lambda c: (_desc(c.debate_id), c.speech_id, c.position))
         return [(c, self.speeches[c.speech_id]) for c in rows[:limit]]
 
@@ -66,11 +74,20 @@ class InMemoryParliamentChecks:
 
     # pylint: disable-next=too-many-arguments
     async def finish(self, claim_id: str, *, status: str, verdict: str | None, summary: str,
-                     answer_id: str | None, published: bool, error: str = "") -> None:
+                     answer_id: str | None, published: bool, error: str = "",
+                     checked_with: str = "") -> None:
         claim = self.claims[claim_id]
         claim.status, claim.verdict, claim.summary = status, verdict, summary
         claim.answer_id, claim.published, claim.error = answer_id, published, error[:2000]
+        claim.checked_with = checked_with
         claim.checked_at = datetime.now(timezone.utc)
+
+    async def keep_prompts(self, texts: dict[str, str]) -> None:
+        for name, body in texts.items():
+            self.prompts.setdefault(sha256(body), (name, body))
+
+    async def log(self, row: dict) -> None:
+        self.logged.append(dict(row))
 
     async def for_debate(self, debate_id: str) -> list[ParliamentClaimModel]:
         return sorted((c for c in self.claims.values()
