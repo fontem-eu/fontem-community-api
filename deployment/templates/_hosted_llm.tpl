@@ -14,6 +14,11 @@ and the secret holding the key. Empty values offer no hosted model.
   value: {{ $h.models | default dict | toJson | quote }}
 - name: HOSTED_LLM_CONTINUOUS_USAGE
   value: {{ $h.continuousUsage | default false | quote }}
+# What a short call (a check, a classification, a claims list) sends to keep the
+# model's thinking short, when the provider wants its own fields
+# (src/assistant/local_models.py small_call_options); empty: the callers' own.
+- name: HOSTED_LLM_SMALL_CALL
+  value: {{ if $h.smallCall }}{{ $h.smallCall | toJson | quote }}{{ else }}""{{ end }}
 # `optional: true` matters: where the secret is absent the variable is unset,
 # and the hosted models are hidden rather than offered and failing every turn.
 - name: HOSTED_LLM_API_KEY

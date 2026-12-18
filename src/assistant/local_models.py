@@ -81,6 +81,45 @@ def _env(name: str) -> str:
     return os.environ.get(name, "").strip()
 
 
+#: The request fields a short call sends (a question check, a moderation
+#: verdict, a route, a claims list, a verdict's review) to keep the model's
+#: thinking short and its sampling steady, when the provider has its own (JSON).
+#: Mistral 5 Flash refuses temperature 0 and chat_template_kwargs, which the
+#: others take, and is steered with reasoning_effort (2026-12-18).
+SMALL_CALL_ENV = "HOSTED_LLM_SMALL_CALL"
+
+
+def small_call_options(default: dict) -> dict:
+    """The provider's fields for a short call, or the caller's `default`."""
+    import json                     # pylint: disable=import-outside-toplevel
+    import logging                  # pylint: disable=import-outside-toplevel
+    raw = _env(SMALL_CALL_ENV)
+    if not raw:
+        return dict(default)
+    try:
+        options = json.loads(raw)
+    except ValueError:
+        options = None
+    if not isinstance(options, dict):
+        logging.getLogger(__name__).error("%s is not a JSON object; using the defaults",
+                                          SMALL_CALL_ENV)
+        return dict(default)
+    return options
+
+
+def message_text(message: dict | None) -> str:
+    """A chat completion message's text. Most providers send a string; Mistral's
+    reasoning models send blocks, the thinking first and then the text, and
+    only the text is the answer."""
+    content = (message or {}).get("content")
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return "".join(str(block.get("text") or "") for block in content
+                       if isinstance(block, dict) and block.get("type") == "text")
+    return ""
+
+
 def hosted_provider_name() -> str:
     """The hosted provider's name as a reader sees it, or a neutral word."""
     return _env(NAME_ENV) or "an external provider"

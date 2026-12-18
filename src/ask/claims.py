@@ -28,6 +28,7 @@ from dataclasses import asdict, dataclass
 import httpx
 
 from src.ask.harness import compose_message
+from src.assistant.local_models import message_text, small_call_options
 from src.assistant.tool_runtime import _DEFAULT_GMR_API as DEFAULT_GMR_API
 from src.services.discussion_moderation import auth_headers, default_model, default_url
 
@@ -244,7 +245,7 @@ class ClaimExtractor:  # pylint: disable=too-many-instance-attributes
                           "content": system_prompt(scope, bool(translation.strip()))},
                          {"role": "user",
                           "content": user_message(text, said_on, source, translation)}],
-            "temperature": 0,
+            **small_call_options({"temperature": 0}),
             # A list with both quotes is longer: ten claims, each quoted twice.
             "max_tokens": 4000 if translation.strip() else 3000,
             "response_format": {"type": "json_object"},
@@ -269,6 +270,6 @@ class ClaimExtractor:  # pylint: disable=too-many-instance-attributes
         if response.status_code != 200:
             raise ClaimsUnavailable(f"HTTP {response.status_code}: {response.text[:200]}")
         try:
-            return parse(response.json()["choices"][0]["message"]["content"])
+            return parse(message_text(response.json()["choices"][0]["message"]))
         except (ValueError, KeyError, IndexError, TypeError) as exc:
             raise ClaimsUnavailable(f"no claims list: {exc}") from exc

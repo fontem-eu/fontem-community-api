@@ -21,6 +21,7 @@ import logging
 
 import httpx
 
+from src.assistant.local_models import message_text, small_call_options
 from src.services.discussion_moderation import auth_headers, default_model, default_url
 
 log = logging.getLogger(__name__)
@@ -90,7 +91,7 @@ class VerdictReviewer:  # pylint: disable=too-few-public-methods
         record = {k: claim.get(k) for k in ("claim", "claim_measure", "data_measure",
                                             "same_measure", "verdict", "summary")}
         body = {"model": self.model, "response_format": {"type": "json_object"},
-                "max_tokens": 2000,
+                "max_tokens": 2000, **small_call_options({}),
                 "messages": [{"role": "system", "content": SYSTEM_PROMPT},
                              {"role": "user", "content": json.dumps(
                                  {"message": message, "record": record}, ensure_ascii=False)}]}
@@ -100,7 +101,7 @@ class VerdictReviewer:  # pylint: disable=too-few-public-methods
                 resp = await client.post(f"{self.base_url}/v1/chat/completions",
                                          json=body, headers=self._headers)
                 resp.raise_for_status()
-                text = resp.json()["choices"][0]["message"].get("content") or ""
+                text = message_text(resp.json()["choices"][0]["message"])
             review = json.loads(text[text.index("{"):text.rindex("}") + 1])
         except (httpx.HTTPError, KeyError, IndexError, ValueError, TypeError) as exc:
             log.warning("a verdict review failed, the verdict stands: %s", exc)
