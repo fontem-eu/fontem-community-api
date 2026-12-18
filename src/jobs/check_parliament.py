@@ -2,13 +2,16 @@
 
     python -m src.jobs.check_parliament [--since 2026-12-01] [--until 2026-12-31]
         [--concurrency 2] [--rpm 15] [--max-checks 200] [--claims-only] [--retry-failed]
-        [--refresh-context]
+        [--recheck] [--stop-after 10] [--refresh-context]
 
 The days from `--until` back to `--since`, newest first (default: this month
 so far). A Kubernetes job (templates/parliament-checks-cronjob.yaml) with the
 API's own environment: the same database, model provider and services.
 Settings may also come from the environment (PARLIAMENT_CHECKS_SINCE, _UNTIL,
-_CONCURRENCY, _RPM, _MAX_CHECKS), which is how the CronJob passes them. `--rpm`
+_CONCURRENCY, _RPM, _MAX_CHECKS, _RECHECK), which is how the CronJob passes them.
+`--recheck` checks again the claims whose verdict came from another model,
+provider or prompt (src/parliament_checks/audit.py); every step is written to
+the audit log either way. `--rpm`
 is the model requests a minute the run may make: the provider's limit is the
 whole account's, the site's users included (src/parliament_checks/pacing.py).
 
@@ -30,7 +33,7 @@ from loguru import logger
 from src.api.di import make_container
 from src.ask.claims import ClaimExtractor
 from src.assistant.tool_runtime import _DEFAULT_GMR_API
-from src.parliament_checks.checker import AskChecker
+from src.parliament_checks.checker import AskChecker, check_setup
 from src.parliament_checks.pacing import Pacer
 from src.parliament_checks.pipeline import Pipeline, Report
 from src.parliament_checks.source import SpeechSource
@@ -63,6 +66,12 @@ def _arguments(argv: list[str] | None = None) -> argparse.Namespace:
                         help="list the claims, check none")
     parser.add_argument("--retry-failed", action="store_true",
                         help="check again the claims whose check failed")
+    parser.add_argument("--recheck", action="store_true",
+                        default=(env("PARLIAMENT_CHECKS_RECHECK") or "").lower() in {"1", "true"},
+                        help="check again the claims checked with another model, provider "
+                             "or prompt")
+    parser.add_argument("--stop-after", type=int, default=10,
+                        help="stop the run after this many failed checks in a row")
     parser.add_argument("--refresh-context", action="store_true",
                         help="give claims listed before checks were blind their passage and "
                              "debate subject; list and check nothing")
@@ -83,11 +92,15 @@ async def _main(args: argparse.Namespace) -> int:
     try:
         async with container() as scope, httpx.AsyncClient(timeout=60.0) as client:
             store = await scope.get(ParliamentChecks)
+            setup = check_setup()
+            logger.info("parliament checks: checking with {} on {} (setup {})",
+                        setup.model, setup.provider, setup.key)
             pipeline = Pipeline(
                 SpeechSource(api, client), ClaimExtractor.from_env(retries=CLAIMS_RETRIES), store,
                 None if args.claims_only else AskChecker(container),
                 concurrency=args.concurrency, max_checks=args.max_checks or None,
-                pacer=Pacer(args.rpm), retry_failed=args.retry_failed)
+                pacer=Pacer(args.rpm), retry_failed=args.retry_failed, setup=setup,
+                recheck=args.recheck, stop_after=args.stop_after)
             if args.refresh_context:
                 given = await pipeline.refresh_context(args.since, args.until)
                 logger.info("parliament checks: {} claims given their passage", given)

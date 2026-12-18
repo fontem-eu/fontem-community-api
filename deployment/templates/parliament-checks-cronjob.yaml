@@ -9,11 +9,20 @@ its checks cost; `maxChecks` bounds one run.
 
 It runs the API's own services, so it has the API's environment
 (templates/_app_env.tpl): the database, the model provider, the sandbox and
-fontem-api. Its pods have their own label: the API's Service selects
+fontem-api. `parliamentChecks.hostedLlm` and `.modelId` give the checks a
+provider and model of their own (owner, 2026-12-18: Mistral, while the site
+stays on its provider); the audit log names what each step ran with. Its pods have their own label: the API's Service selects
 app=fontem-community-api, and a job's pod must not receive its traffic. The
 sandbox lets this label in (templates/sandbox.yaml).
 */}}
 {{- if .Values.parliamentChecks.enabled }}
+{{- $values := deepCopy .Values }}
+{{- with .Values.parliamentChecks.hostedLlm }}
+{{- $_ := set $values "hostedLlm" . }}
+{{- end }}
+{{- with .Values.parliamentChecks.modelId }}
+{{- $_ := set $values.ask "modelId" . }}
+{{- end }}
 apiVersion: batch/v1
 kind: CronJob
 metadata:
@@ -55,7 +64,7 @@ spec:
               imagePullPolicy: Always
               command: ["python", "-m", "src.jobs.check_parliament"]
               env:
-                {{- include "capi.appEnv" . | trim | nindent 16 }}
+                {{- include "capi.appEnv" (dict "Values" $values "Release" .Release "Chart" .Chart) | trim | nindent 16 }}
                 - name: PARLIAMENT_CHECKS_SINCE
                   value: {{ .Values.parliamentChecks.since | default "" | quote }}
                 - name: PARLIAMENT_CHECKS_UNTIL
@@ -66,6 +75,8 @@ spec:
                   value: {{ .Values.parliamentChecks.rpm | quote }}
                 - name: PARLIAMENT_CHECKS_MAX_CHECKS
                   value: {{ .Values.parliamentChecks.maxChecks | quote }}
+                - name: PARLIAMENT_CHECKS_RECHECK
+                  value: {{ .Values.parliamentChecks.recheck | default false | quote }}
               resources:
                 requests:
                   cpu: "100m"

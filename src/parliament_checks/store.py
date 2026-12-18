@@ -9,10 +9,14 @@ from __future__ import annotations
 from datetime import date, datetime, timezone
 from typing import Protocol
 
-from sqlalchemy import func, select, update
+from sqlalchemy import and_, func, or_, select, update
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.infra.postgres.models import ParliamentClaimModel, ParliamentSpeechModel
+from src.infra.postgres.models import (
+    LlmPromptModel, ParliamentClaimModel, ParliamentLogModel, ParliamentSpeechModel,
+)
+from src.parliament_checks.audit import sha256
 
 #: A claim waiting for its check, with the speech it was said in.
 Waiting = tuple[ParliamentClaimModel, ParliamentSpeechModel]
@@ -37,9 +41,12 @@ class ParliamentChecks(Protocol):
     async def requeue_failed(self) -> int:
         """Failed checks go back to waiting."""
 
-    async def waiting(self, day: date, limit: int) -> list[Waiting]:
+    async def waiting(self, day: date, limit: int, *, recheck: str = "",
+                      skip: frozenset[str] = frozenset()) -> list[Waiting]:
         """A day's claims waiting for their check, with their speech (its
-        report and its debate's title), in the order they were said."""
+        report and its debate's title), in the order they were said. With
+        `recheck` (a setup's key), also the claims checked with another setup;
+        `skip` are claims this run has already taken."""
 
     async def claims_of(self, speech_ids: list[str]) -> list[ParliamentClaimModel]:
         """The claims listed in these speeches."""
@@ -56,8 +63,16 @@ class ParliamentChecks(Protocol):
     # One argument per outcome field.
     # pylint: disable-next=too-many-arguments
     async def finish(self, claim_id: str, *, status: str, verdict: str | None, summary: str,
-                     answer_id: str | None, published: bool, error: str = "") -> None:
-        """A claim's check is over: what it found, or why it failed."""
+                     answer_id: str | None, published: bool, error: str = "",
+                     checked_with: str = "") -> None:
+        """A claim's check is over: what it found, or why it failed, and the
+        setup it was checked with."""
+
+    async def keep_prompts(self, texts: dict[str, str]) -> None:
+        """Prompts (name -> text) the audit log names, kept once each by hash."""
+
+    async def log(self, row: dict) -> None:
+        """A row of the audit log (ParliamentLogModel's columns)."""
 
     async def for_debate(self, debate_id: str) -> list[ParliamentClaimModel]:
         """A debate's claims a page shows, speech by speech."""
@@ -104,13 +119,21 @@ class PgParliamentChecks:
             .values(status="listed", error=""))
         return result.rowcount or 0
 
-    async def waiting(self, day: date, limit: int) -> list[Waiting]:
-        result = await self._session.execute(
+    async def waiting(self, day: date, limit: int, *, recheck: str = "",
+                      skip: frozenset[str] = frozenset()) -> list[Waiting]:
+        due = ParliamentClaimModel.status == "listed"
+        if recheck:
+            due = or_(due, and_(ParliamentClaimModel.status == "checked",
+                                ParliamentClaimModel.checked_with != recheck))
+        query = (
             select(ParliamentClaimModel, ParliamentSpeechModel)
             .join(ParliamentSpeechModel,
                   ParliamentSpeechModel.speech_id == ParliamentClaimModel.speech_id)
-            .where(ParliamentClaimModel.sitting_date == day,
-                   ParliamentClaimModel.status == "listed")
+            .where(ParliamentClaimModel.sitting_date == day, due))
+        if skip:
+            query = query.where(ParliamentClaimModel.id.not_in(list(skip)))
+        result = await self._session.execute(
+            query
             .order_by(ParliamentClaimModel.debate_id.desc(), ParliamentClaimModel.speech_id,
                       ParliamentClaimModel.position)
             .limit(limit))
@@ -141,12 +164,22 @@ class PgParliamentChecks:
 
     # pylint: disable-next=too-many-arguments
     async def finish(self, claim_id: str, *, status: str, verdict: str | None, summary: str,
-                     answer_id: str | None, published: bool, error: str = "") -> None:
+                     answer_id: str | None, published: bool, error: str = "",
+                     checked_with: str = "") -> None:
         await self._session.execute(
             update(ParliamentClaimModel).where(ParliamentClaimModel.id == claim_id)
             .values(status=status, verdict=verdict, summary=summary, answer_id=answer_id,
-                    published=published, error=error[:2000],
+                    published=published, error=error[:2000], checked_with=checked_with,
                     checked_at=datetime.now(timezone.utc)))
+
+    async def keep_prompts(self, texts: dict[str, str]) -> None:
+        for name, body in texts.items():
+            await self._session.execute(
+                insert(LlmPromptModel).values(sha256=sha256(body), name=name, body=body)
+                .on_conflict_do_nothing(index_elements=["sha256"]))
+
+    async def log(self, row: dict) -> None:
+        self._session.add(ParliamentLogModel(**row))
 
     async def for_debate(self, debate_id: str) -> list[ParliamentClaimModel]:
         result = await self._session.execute(

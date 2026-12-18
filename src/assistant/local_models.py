@@ -265,6 +265,18 @@ LOCAL_MODELS: tuple[LocalModel, ...] = (
         note="About $0.56 an answer (Nebius's prices, 2026-11).",
     ),
     LocalModel(
+        # The Parliament fact checks' model since 2026-12-18 (owner), on Mistral's
+        # own platform: 2 dev-set runs as precise as DeepSeek V4.1 Flash with a
+        # tenth of its query errors. Not in the chat picker.
+        id="mistral-5-flash", label="Mistral 5 Flash",
+        served_name="",
+        provider=HOSTED_PROVIDER,
+        tokens_per_second=40, context_tokens=1048576,
+        reasoning=True, eval_max_rounds=12, eval_max_tokens=4000,
+        reply_max_tokens=32_000, in_chat=False,
+        note=_LEAVES_THE_CLUSTER,
+    ),
+    LocalModel(
         id="glm-5.1", label="GLM 5.1",
         served_name="",
         provider=HOSTED_PROVIDER,

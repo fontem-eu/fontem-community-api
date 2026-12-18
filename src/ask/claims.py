@@ -226,6 +226,14 @@ class ClaimExtractor:  # pylint: disable=too-many-instance-attributes
             logger.warning("claims: catalogue unavailable (%s)", type(exc).__name__)
         return text
 
+    async def audit_setup(self, translated: bool):
+        """What a claims step runs with, for the Parliament checks' audit log:
+        the model, its address and the system prompt it sends."""
+        # Imported here: src.parliament_checks imports this module.
+        from src.parliament_checks.audit import claims_setup  # pylint: disable=import-outside-toplevel
+        return claims_setup(self.model, self.base_url,
+                            system_prompt(await self.scope(), translated))
+
     # One argument per part of the message, as `extract` takes them.
     # pylint: disable-next=too-many-arguments,too-many-positional-arguments
     def request_body(self, scope: str, text: str, said_on: str = "", source: str = "",

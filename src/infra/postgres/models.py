@@ -1956,3 +1956,74 @@ class ParliamentClaimModel(Base):
     published: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     error: Mapped[str] = mapped_column(Text, nullable=False, default="")
     checked_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
+    #: The setup the verdict came from (src/parliament_checks/audit.py `Setup.key`):
+    #: model, provider and prompts. A run that re-checks takes the claims checked
+    #: with another one. "" before the audit log (2026-12-18).
+    checked_with: Mapped[str] = mapped_column(Text, nullable=False, default="")
+
+
+class LlmPromptModel(Base):
+    """A prompt as it was sent, kept once by its hash, so the audit log can say
+    exactly which text a speech or a claim was processed with."""
+
+    __tablename__ = "llm_prompts"
+
+    sha256: Mapped[str] = mapped_column(Text, primary_key=True)
+    #: What it is: fact_check_system, record_tool, review_system, claims_system...
+    name: Mapped[str] = mapped_column(Text, nullable=False)
+    body: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True), nullable=False, default=_utcnow)
+
+
+class ParliamentLogModel(Base):
+    """The audit log of the Parliament checks: one row per claims step and per
+    check, never changed afterwards (owner, 2026-12-18: "the model and prompts
+    used to process the debates and the claims are kept in an audit log").
+
+    What ran (the provider's name for the model and ours, the provider, its
+    address and prices, the prompts by hash, the code's version), what it was
+    given and what it found. A check that is done again adds a row: the claim's
+    earlier verdicts stay here when the claim itself shows the newest.
+    `claim_id` and `answer_id` are plain columns: the log outlives them.
+    """
+
+    __tablename__ = "parliament_processing_log"
+    __table_args__ = (
+        Index("ix_parliament_log_claim", "claim_id", "created_at"),
+        Index("ix_parliament_log_speech", "speech_id", "created_at"),
+        Index("ix_parliament_log_created", text("created_at DESC")),
+        CheckConstraint("step IN ('claims', 'check')", name="ck_parliament_log_step"),
+    )
+
+    id: Mapped[str] = mapped_column(UUID(as_uuid=False), primary_key=True, default=_new_uuid)
+    created_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True), nullable=False, default=_utcnow)
+    step: Mapped[str] = mapped_column(Text, nullable=False)
+    speech_id: Mapped[str] = mapped_column(Text, nullable=False)
+    claim_id: Mapped[str | None] = mapped_column(UUID(as_uuid=False), nullable=True)
+    #: The provider's name for the model, and ours.
+    model: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    model_id: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    #: The model of the run's small calls: the claims step, a verdict's review.
+    helper_model: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    provider: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    base_url: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    #: Dollars per million tokens: input, cached input, output.
+    prices: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+    #: name -> sha256 in llm_prompts.
+    prompts: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    code_version: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    #: The setup's key, as parliament_claims.checked_with keeps it.
+    setup: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    status: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    verdict: Mapped[str | None] = mapped_column(Text, nullable=True)
+    summary: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    answer_id: Mapped[str | None] = mapped_column(UUID(as_uuid=False), nullable=True)
+    error: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    #: What the model was given: a check's message (the claim, its date and
+    #: setting); empty for the claims step, whose text is the speech itself.
+    request: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    #: What it found: a check's every record of its claim (the refused ones with
+    #: the refusal), the claims step's list.
+    result: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)

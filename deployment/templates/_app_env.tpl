@@ -4,6 +4,10 @@ Deployment and the jobs that run the same services (the Parliament fact checks,
 templates/parliament-checks-cronjob.yaml) include it, so they cannot drift apart.
 */}}
 {{- define "capi.appEnv" -}}
+# Which release runs: the Parliament checks' audit log names it
+# (src/parliament_checks/audit.py).
+- name: APP_VERSION
+  value: {{ .Values.version | default "" | quote }}
 {{- if and .Values.sandbox .Values.sandbox.enabled }}
 - name: SANDBOX_URL
   value: "http://fontem-sandbox:8002"
