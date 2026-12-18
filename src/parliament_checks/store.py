@@ -180,6 +180,7 @@ class PgParliamentChecks:
 
     async def log(self, row: dict) -> None:
         self._session.add(ParliamentLogModel(**row))
+        await self._session.flush()
 
     async def for_debate(self, debate_id: str) -> list[ParliamentClaimModel]:
         result = await self._session.execute(

@@ -21,7 +21,6 @@ from __future__ import annotations
 
 import json
 import os
-from dataclasses import replace
 
 from dishka import AsyncContainer
 
@@ -116,7 +115,9 @@ async def _answered(ask: AskService, req: AskRequest) -> Outcome:
                             "result": str(data.get("result") or "")[:2000]})
         elif name == "ask_done":
             answered = bool(data.get("answered"))
-    return replace(outcome_of(answer_id, answered, recorded), request=message_of(req),
+    found = outcome_of(answer_id, answered, recorded)
+    return Outcome(status=found.status, verdict=found.verdict, summary=found.summary,
+                   answer_id=found.answer_id, error=found.error, request=message_of(req),
                    records=tuple(records))
 
 
@@ -138,4 +139,7 @@ class AskChecker:  # pylint: disable=too-few-public-methods
                 published = page.get("visibility") == "public"
             except Refused:
                 published = False
-            return replace(outcome, published=published)
+            return Outcome(status=outcome.status, verdict=outcome.verdict,
+                           summary=outcome.summary, answer_id=outcome.answer_id,
+                           published=published, request=outcome.request,
+                           records=outcome.records)
