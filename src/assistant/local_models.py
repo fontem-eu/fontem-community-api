@@ -54,7 +54,7 @@ ANON_ENV = "ASSIST_ANON_MODEL_ID"
 #: HOSTED_LLM_MODELS says which of the models below it serves, under what name,
 #: at what price:
 #:
-#:     {"deepseek-v4.1-flash": {"served_name": "deepseek-4-1-flash-1017",
+#:     {"deepseek-v4.1-flash": {"served_name": "deepseek-4-1-flash-1214",
 #:                              "price_usd": [0.30, 0.012, 1.20]}}
 #:
 #: A model it does not list is not offered: there is no provider default for a

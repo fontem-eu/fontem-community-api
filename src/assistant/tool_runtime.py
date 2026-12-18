@@ -55,7 +55,7 @@ from src.assistant.entities import (
     _build_summary, _capture_names, compact_wikidata, entity_name,
     slim_contract, slim_graph, slim_props,
 )
-from src.ask import harness
+from src.ask import harness, review
 from src.services import audit_context, studio_validation
 
 
@@ -961,6 +961,9 @@ class ToolRuntime:
         # process: the spec changes only on deploy, and a deploy makes a
         # new pod.
         self._generated: list[dict] | None = None
+        # Who reviews a fact check's green or red verdict (src/ask/review.py):
+        # made per record, so it reads the provider's configuration then.
+        self._reviewer = review.VerdictReviewer
 
     async def _get_generated_tools(self, client: httpx.AsyncClient) -> list[dict]:
         """Schemas for endpoints marked x-agent-tool. Empty on any failure."""
@@ -1213,7 +1216,8 @@ class ToolRuntime:
             return result, 0
 
         files = getattr(budget, "files", None)
-        raw = await self._looked_up(client, name, args, files, at_block)
+        raw = await self._looked_up(client, name, args, files, at_block,
+                                    getattr(budget, "message", ""))
         # Keep the id->name mapping fresh from every result, so the status
         # line says "Investigating Siemens Energy AG/ADR" rather than a UUID.
         # Read from the FULL result, before the budget cap truncates it.
@@ -1229,12 +1233,18 @@ class ToolRuntime:
         return capped, len(raw)
 
     async def _looked_up(self, client: httpx.AsyncClient, name: str, args: dict,
-                         files, at_block) -> str:
+                         files, at_block, message: str = "") -> str:
         """What a tool answered, and never nothing: see EMPTY_RESULT."""
         if name == calc_tools.CALC_TOOL_NAME:
             raw = await calc_tools.run(client, args, files)
         else:
             raw = _with_at_block(await self.execute_tool(client, name, args), at_block)
+            if name == harness.RECORD_CLAIMS and '"recorded"' in raw:
+                # A green or red verdict is recorded only if its review keeps
+                # it (src/ask/review.py), so the answer written next agrees.
+                objection = await self._reviewer().objection(message, args.get("claims") or [])
+                if objection:
+                    raw = json.dumps({"error": f"not recorded: {objection}"})
         return raw if (raw or "").strip() else EMPTY_RESULT
 
     async def _search_entities(self, client: httpx.AsyncClient, args: dict) -> str:
@@ -1344,7 +1354,8 @@ class ToolRuntime:
         if name in harness.ASK_TOOLS:
             # An answer's record of its claims or of a data gap: validated
             # and echoed. The ask service reads them back off the turn's tool
-            # results (src/ask/service.py).
+            # results (src/ask/service.py); `_looked_up` has a green or red
+            # verdict reviewed first.
             return harness.answer(name, args)
         return await self._propose(client, name, args)
 

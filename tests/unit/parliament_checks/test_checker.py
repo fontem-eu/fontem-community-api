@@ -78,7 +78,8 @@ class Container:
 def test_a_claim_is_asked_as_a_fact_check_under_the_fact_checkers_account():
     req = request_for(claim(), speech())
     assert req.query == "What was EU unemployment in 2025?"
-    assert req.quote == "EU unemployment was 6% in 2025. (said on 2026-12-15)"
+    assert req.quote == "EU unemployment was 6% in 2025."
+    assert req.said_on == "2026-12-15"
     assert req.source_url == "https://www.europarl.europa.eu/doceo/x.html"
     assert req.user_id == FACT_CHECKER_ID
 

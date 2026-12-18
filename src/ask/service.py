@@ -114,6 +114,8 @@ class AskRequest:  # pylint: disable=too-many-instance-attributes
     #: The model is not told the source (the page still shows it): a source
     #: says where, and from where who; the check is of the words alone.
     blind: bool = False
+    #: When the text was said (ISO date): what the check is as of.
+    said_on: str = ""
 
 
 @dataclass(frozen=True)
@@ -353,7 +355,8 @@ class AskService:
         chat = ChatRequest(
             user_id=req.user_id, conversation_key=f"answer:{answer.id}",
             message=harness.compose_message(
-                req.query, req.quote, "" if req.blind else req.source_url, req.context),
+                req.query, req.quote, "" if req.blind else req.source_url, req.context,
+                req.said_on),
             context_block="", has_editor=False, credential=req.credential,
             local_model_id=model_id, ask_route=answer.route, locale=req.locale)
         async for line in self._stream(chat, turn):

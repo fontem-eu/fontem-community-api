@@ -65,7 +65,7 @@ moderation:
 #   provider: Verda                         # as readers see it, in notes
 #   baseUrl: https://inference.verda.com/v1
 #   models:                                 # our id -> its name there, $/Mtok
-#     deepseek-v4.1-flash: {served_name: deepseek-4-1-flash-1017,
+#     deepseek-v4.1-flash: {served_name: deepseek-4-1-flash-1214,
 #                           price_usd: [0.30, 0.012, 1.20]}
 #   secretName: hosted-llm-api              # key API_KEY
 hostedLlm:

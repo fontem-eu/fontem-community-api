@@ -8,6 +8,7 @@ from datetime import date
 from src.ask.claims import ClaimsUnavailable, ListedClaim
 from src.infra.memory.mem_parliament_checks import InMemoryParliamentChecks
 from src.parliament_checks.pipeline import Outcome, Pipeline, placed
+from src.parliament_checks.pacing import CHECK_REQUESTS
 from src.parliament_checks.source import Speech
 
 
@@ -236,8 +237,8 @@ def test_every_claims_step_and_every_check_waits_its_turn():
     pacer = CountingPacer()
     p, _ = pipeline(pacer=pacer)
     report = run(p.run(*DEC))
-    # Four speeches read (one request each), three claims checked (seven each).
-    assert sorted(pacer.taken) == [1, 1, 1, 1, 7, 7, 7]
+    # Four speeches read (one request each), three claims checked (a check's each).
+    assert sorted(pacer.taken) == [1, 1, 1, 1] + [CHECK_REQUESTS] * 3
     assert report.checked == 3
 
 

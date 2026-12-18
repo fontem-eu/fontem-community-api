@@ -799,10 +799,14 @@ class TestBlindFactCheck:
     def ask(self, blind):
         s = Setup(RESEARCH_TURN)
         collect(s.svc.answer(AskRequest(
-            "What was EU unemployment in 2025?", quote="EU unemployment was 6%. (said on 2026-12-15)",
-            source_url=self.SOURCE, user_id="u1", blind=blind,
+            "What was EU unemployment in 2025?", quote="EU unemployment was 6%.",
+            source_url=self.SOURCE, user_id="u1", blind=blind, said_on="2026-12-15",
             context="A debate of the European Parliament on: Labour market"), self.DECISION))
         return s
+
+    def test_the_model_is_told_when_outside_the_text_to_check(self):
+        message = self.ask(blind=True).assistant.requests[0].message
+        assert "<<<\nEU unemployment was 6%.\n>>>\nSaid on: 2026-12-15\n" in message
 
     def test_the_model_gets_the_context_and_not_the_source(self):
         s = self.ask(blind=True)
