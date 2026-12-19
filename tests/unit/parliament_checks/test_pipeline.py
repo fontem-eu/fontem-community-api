@@ -365,6 +365,23 @@ def test_without_recheck_and_with_the_same_setup_nothing_is_checked_twice():
     assert not again.asked and not same.asked
 
 
+def test_a_recheck_of_one_setup_checks_again_only_the_claims_that_setup_checked():
+    """The checks made before the audit log are done again; another setup's stay."""
+    store = InMemoryParliamentChecks()
+    run(pipeline(store=store, max_checks=1)[0].run(*DEC))
+    run(pipeline(store=store, setup=setup("model-a"))[0].run(*DEC))
+    before = {c.claim for c in store.claims.values() if c.checked_with == ""}
+    assert len(before) == 1
+
+    checker = RecordingChecker(verdict="not_supported")
+    p, _ = pipeline(store=store, checker=checker, setup=setup("model-b"), recheck_setup="")
+    report = run(p.run(*DEC))
+    assert {claim for claim, _ in checker.asked} == before
+    assert report.checked == report.rechecked == 1
+    keys = sorted(c.checked_with for c in store.claims.values() if c.status == "checked")
+    assert keys == sorted([setup("model-a").key] * 2 + [setup("model-b").key])
+
+
 def test_a_recheck_that_fails_keeps_the_earlier_verdict_shown():
     store = InMemoryParliamentChecks()
     run(pipeline(store=store, setup=setup("model-a"))[0].run(*DEC))

@@ -2,7 +2,7 @@
 
     python -m src.jobs.check_parliament [--since 2026-12-01] [--until 2026-12-31]
         [--concurrency 2] [--rpm 15] [--max-checks 200] [--claims-only] [--retry-failed]
-        [--recheck] [--stop-after 10] [--refresh-context]
+        [--recheck | --recheck-setup SETUP] [--stop-after 10] [--refresh-context]
 
 The days from `--until` back to `--since`, newest first (default: this month
 so far). A Kubernetes job (templates/parliament-checks-cronjob.yaml) with the
@@ -10,8 +10,9 @@ API's own environment: the same database, model provider and services.
 Settings may also come from the environment (PARLIAMENT_CHECKS_SINCE, _UNTIL,
 _CONCURRENCY, _RPM, _MAX_CHECKS, _RECHECK), which is how the CronJob passes them.
 `--recheck` checks again the claims whose verdict came from another model,
-provider or prompt (src/parliament_checks/audit.py); every step is written to
-the audit log either way. `--rpm`
+provider or prompt (src/parliament_checks/audit.py); `--recheck-setup` only
+those of one setup, by its key in the audit log, or `none` for the checks made
+before the audit log. Every step is written to the audit log either way. `--rpm`
 is the model requests a minute the run may make: the provider's limit is the
 whole account's, the site's users included (src/parliament_checks/pacing.py).
 
@@ -66,16 +67,26 @@ def _arguments(argv: list[str] | None = None) -> argparse.Namespace:
                         help="list the claims, check none")
     parser.add_argument("--retry-failed", action="store_true",
                         help="check again the claims whose check failed")
-    parser.add_argument("--recheck", action="store_true",
-                        default=(env("PARLIAMENT_CHECKS_RECHECK") or "").lower() in {"1", "true"},
-                        help="check again the claims checked with another model, provider "
-                             "or prompt")
+    again = parser.add_mutually_exclusive_group()
+    again.add_argument("--recheck", action="store_true",
+                       default=(env("PARLIAMENT_CHECKS_RECHECK") or "").lower() in {"1", "true"},
+                       help="check again the claims checked with another model, provider "
+                            "or prompt")
+    again.add_argument("--recheck-setup", type=_setup_key, metavar="SETUP",
+                       help="check again only the claims checked with this setup (its key "
+                            "in the audit log; none: the checks made before the audit log)")
     parser.add_argument("--stop-after", type=int, default=10,
                         help="stop the run after this many failed checks in a row")
     parser.add_argument("--refresh-context", action="store_true",
                         help="give claims listed before checks were blind their passage and "
                              "debate subject; list and check nothing")
     return parser.parse_args(argv)
+
+
+def _setup_key(value: str) -> str:
+    """A setup's key as the claims keep it: none is the checks made before the
+    audit log, which name no setup."""
+    return "" if value == "none" else value
 
 
 def exit_code(report: Report) -> int:
@@ -100,7 +111,8 @@ async def _main(args: argparse.Namespace) -> int:
                 None if args.claims_only else AskChecker(container),
                 concurrency=args.concurrency, max_checks=args.max_checks or None,
                 pacer=Pacer(args.rpm), retry_failed=args.retry_failed, setup=setup,
-                recheck=args.recheck, stop_after=args.stop_after)
+                recheck=args.recheck, recheck_setup=args.recheck_setup,
+                stop_after=args.stop_after)
             if args.refresh_context:
                 given = await pipeline.refresh_context(args.since, args.until)
                 logger.info("parliament checks: {} claims given their passage", given)

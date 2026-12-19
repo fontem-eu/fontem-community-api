@@ -20,7 +20,8 @@ Every claims step and every check is written to the audit log with what it ran
 with (audit.py, owner 2026-12-18). With `recheck`, a run also checks again the
 claims whose verdict came from another setup (another model, provider or
 prompt), newest day first; such a claim shows its earlier verdict until the new
-one replaces it, and keeps it if the new check fails.
+one replaces it, and keeps it if the new check fails. `recheck_setup` narrows
+that to the claims of one setup ("": the checks made before the audit log).
 """
 from __future__ import annotations
 
@@ -121,7 +122,8 @@ class Pipeline:  # pylint: disable=too-few-public-methods,too-many-instance-attr
                  checker: Checker | None, *, concurrency: int = 2,
                  max_checks: int | None = None, pacer: Pacer | None = None,
                  retry_failed: bool = False, setup: Setup | None = None,
-                 recheck: bool = False, stop_after: int = 10) -> None:
+                 recheck: bool = False, recheck_setup: str | None = None,
+                 stop_after: int = 10) -> None:
         self._source = source
         self._extractor = extractor
         self._store = store
@@ -134,6 +136,8 @@ class Pipeline:  # pylint: disable=too-few-public-methods,too-many-instance-attr
         #: What the checks run with (checker.py `check_setup`), for the audit log.
         self._setup = setup
         self._recheck = setup.key if recheck and setup is not None else ""
+        #: Check again only the claims checked with this setup ("": before the audit log).
+        self._recheck_setup = recheck_setup
         self._stop_after = max(1, stop_after)
         self._failed_in_row = 0
         self.report = Report()
@@ -263,6 +267,7 @@ class Pipeline:  # pylint: disable=too-few-public-methods,too-many-instance-attr
         while self._left != 0:
             take = BATCH if self._left is None else min(BATCH, self._left)
             batch = await self._store.waiting(day, take, recheck=self._recheck,
+                                              recheck_setup=self._recheck_setup,
                                               skip=frozenset(taken))
             if not batch:
                 return

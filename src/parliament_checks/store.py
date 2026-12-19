@@ -41,12 +41,17 @@ class ParliamentChecks(Protocol):
     async def requeue_failed(self) -> int:
         """Failed checks go back to waiting."""
 
+    # The day, how many, and which checked claims count as waiting again.
+    # pylint: disable-next=too-many-arguments
     async def waiting(self, day: date, limit: int, *, recheck: str = "",
+                      recheck_setup: str | None = None,
                       skip: frozenset[str] = frozenset()) -> list[Waiting]:
         """A day's claims waiting for their check, with their speech (its
         report and its debate's title), in the order they were said. With
         `recheck` (a setup's key), also the claims checked with another setup;
-        `skip` are claims this run has already taken."""
+        with `recheck_setup`, also the claims checked with that setup ("": the
+        checks made before the audit log); `skip` are claims this run has
+        already taken."""
 
     async def claims_of(self, speech_ids: list[str]) -> list[ParliamentClaimModel]:
         """The claims listed in these speeches."""
@@ -119,12 +124,18 @@ class PgParliamentChecks:
             .values(status="listed", error=""))
         return result.rowcount or 0
 
+    # The day, how many, and which checked claims count as waiting again.
+    # pylint: disable-next=too-many-arguments
     async def waiting(self, day: date, limit: int, *, recheck: str = "",
+                      recheck_setup: str | None = None,
                       skip: frozenset[str] = frozenset()) -> list[Waiting]:
         due = ParliamentClaimModel.status == "listed"
         if recheck:
             due = or_(due, and_(ParliamentClaimModel.status == "checked",
                                 ParliamentClaimModel.checked_with != recheck))
+        if recheck_setup is not None:
+            due = or_(due, and_(ParliamentClaimModel.status == "checked",
+                                ParliamentClaimModel.checked_with == recheck_setup))
         query = (
             select(ParliamentClaimModel, ParliamentSpeechModel)
             .join(ParliamentSpeechModel,

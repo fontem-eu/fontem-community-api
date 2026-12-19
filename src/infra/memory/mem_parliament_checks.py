@@ -49,11 +49,18 @@ class InMemoryParliamentChecks:
             claim.status, claim.error = "listed", ""
         return len(failed)
 
+    # The day, how many, and which checked claims count as waiting again.
+    # pylint: disable-next=too-many-arguments
     async def waiting(self, day: date, limit: int, *, recheck: str = "",
+                      recheck_setup: str | None = None,
                       skip: frozenset[str] = frozenset()) -> list[Waiting]:
         def due(c: ParliamentClaimModel) -> bool:
-            return c.status == "listed" or bool(
-                recheck and c.status == "checked" and (c.checked_with or "") != recheck)
+            if c.status == "listed":
+                return True
+            if c.status != "checked":
+                return False
+            setup = c.checked_with or ""
+            return bool(recheck and setup != recheck) or setup == recheck_setup
         rows = sorted((c for c in self.claims.values()
                        if c.sitting_date == day and due(c) and c.id not in skip),
                       key=lambda c: (_desc(c.debate_id), c.speech_id, c.position))
