@@ -28,6 +28,18 @@ def test_the_cronjob_sets_it_through_the_environment(monkeypatch):
     assert args.until == date(2026, 12, 15)
 
 
+def test_a_recheck_of_one_setup_names_it_by_key_or_none_for_before_the_audit_log(monkeypatch):
+    monkeypatch.delenv("PARLIAMENT_CHECKS_RECHECK", raising=False)
+    args = check_parliament._arguments([])  # pylint: disable=protected-access
+    assert args.recheck_setup is None
+    args = check_parliament._arguments(  # pylint: disable=protected-access
+        ["--recheck-setup", "none"])
+    assert (args.recheck, args.recheck_setup) == (False, "")
+    args = check_parliament._arguments(  # pylint: disable=protected-access
+        ["--recheck-setup", "936610437f56b069"])
+    assert args.recheck_setup == "936610437f56b069"
+
+
 def test_it_fails_only_when_every_check_it_tried_failed():
     assert check_parliament.exit_code(Report(checked=0, failed=3)) == 1
     assert check_parliament.exit_code(Report(checked=5, failed=3)) == 0

@@ -64,6 +64,14 @@ def test_a_recheck_takes_the_claims_another_setup_checked(migrated_url):  # noqa
     assert asyncio.run(with_store(migrated_url, scenario)) == ([0], [0, 1], [1])
 
 
+def test_a_recheck_of_one_setup_takes_only_the_claims_it_checked(migrated_url):  # noqa: F811
+    async def scenario(store):
+        return [positions(await store.waiting(DAY, 10, recheck_setup=key))
+                for key in ("old", "new", "")]
+    # "" is the checks made before the audit log: none of the three here.
+    assert asyncio.run(with_store(migrated_url, scenario)) == [[0, 1], [0, 2], [0]]
+
+
 def test_a_finished_check_says_its_setup(migrated_url):  # noqa: F811
     async def scenario(store):
         first = (await store.waiting(DAY, 1))[0][0]
