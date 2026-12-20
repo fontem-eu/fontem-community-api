@@ -54,7 +54,9 @@ ENTITY_COUNTRIES: tuple[str, ...] = (
     "CHE", "GBR",
 )
 
-# Not /feed: it is a redirect to /, and a sitemap lists final URLs only.
+# Not /feed or /development: both redirect (to / and /communications), and a
+# sitemap lists final URLs only. Search Console reports every listed
+# redirect as "Page with redirect" and indexes none of them.
 _CORE_ROUTES: list[tuple[str, str]] = [
     ("/", "daily"),
     ("/search", "monthly"),
@@ -68,9 +70,12 @@ _CORE_ROUTES: list[tuple[str, str]] = [
     ("/discussions", "daily"),
     ("/petitions", "weekly"),
     ("/debates", "weekly"),
+    ("/parliament", "weekly"),
+    ("/answers", "daily"),
+    ("/catalogue", "weekly"),
     ("/about", "monthly"),
     ("/help", "monthly"),
-    ("/development", "monthly"),
+    ("/communications", "monthly"),
     ("/privacy", "yearly"),
     ("/sparql", "monthly"),
     ("/data-quality", "daily"),
