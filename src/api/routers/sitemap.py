@@ -137,6 +137,14 @@ def sitemap_index() -> Response:
         # Members of the European Parliament and others in office who spoke
         # there (the owner opened their pages to search engines, 2026-12-14).
         f"{_CANONICAL_URL}/sitemap-politicians.xml",
+        # The pages every entity the graph links to got (2026-12-20): listed
+        # investment funds per country, trading venues, the legal acts the
+        # graph ties to something, and the sanctioned entities (sanctioned
+        # people's pages stay out of search engines, as every person's do).
+        *(f"{_CANONICAL_URL}/sitemap-funds-{c}.xml" for c in ENTITY_COUNTRIES),
+        f"{_CANONICAL_URL}/sitemap-venues.xml",
+        f"{_CANONICAL_URL}/sitemap-legal-acts.xml",
+        f"{_CANONICAL_URL}/sitemap-sanctions.xml",
     ]
     items = "\n".join(
         f"  <sitemap><loc>{escape(u)}</loc><lastmod>{today}</lastmod></sitemap>"

@@ -169,6 +169,15 @@ class TestSitemap:
             assert f"/sitemap-grants-{code}.xml" in body, code
         assert "/sitemap-lobbyists.xml" in body
 
+    def test_index_lists_the_new_entity_pages(self, client, services):
+        """Funds, venues, legal acts and sanctioned entities have pages since
+        fontem-web's one-page entities; fontem-api serves their shards."""
+        body = client.get("/sitemap.xml").text
+        for code in sitemap_mod.ENTITY_COUNTRIES:
+            assert f"/sitemap-funds-{code}.xml" in body, code
+        for shard in ("venues", "legal-acts", "sanctions"):
+            assert f"/sitemap-{shard}.xml" in body, shard
+
     def test_index_lists_the_politicians_and_core_the_debates(self, client, services):
         """Politician pages are open to search engines since 2026-12-14 (fontem-web
         renders them; fontem-api lists who is a politician). The debates page is
