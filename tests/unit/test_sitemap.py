@@ -54,6 +54,9 @@ class TestSitemap:
         assert any(u.endswith("/") for u in locs)
         # /feed is a redirect to /; a sitemap lists final URLs only.
         assert not any(u.endswith("/feed") for u in locs)
+        assert not any(u.endswith("/development") for u in locs)  # → /communications
+        assert any(u.endswith("/communications") for u in locs)
+        assert any(u.endswith("/catalogue") for u in locs)
         assert any(u.endswith("/search") for u in locs)
         assert any(u.endswith("/countries") for u in locs)
         # Reached through /countries, which links only those with data.
