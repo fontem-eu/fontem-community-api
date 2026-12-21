@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 from datetime import date
 
 from src.ask.claims import ClaimsUnavailable, ListedClaim
@@ -125,6 +126,34 @@ def test_every_speech_with_words_is_read_and_kept_even_with_no_claims():
     assert set(store.speeches) == {"s1", "s2", "s3", "s4"}     # s5 has no words
     assert store.speeches["s3"].claims == 0
     assert report.speeches_read == 4 and report.claims_listed == 4
+
+
+def test_a_speech_waits_for_its_english_and_is_read_once_it_is_out():
+    # How a report comes out: the words as said the day after, their English
+    # three to six hours later (sittings of 14 to 17 December 2026).
+    source, extractor, store = Source(), Extractor(), InMemoryParliamentChecks()
+    english = source.by_debate["D15-1"][0]
+    source.by_debate["D15-1"][0] = replace(english, text_en="")
+
+    def next_run(today):
+        p = Pipeline(source, extractor, store, Checker(), today=today)
+        return run(p.run(*DEC))
+
+    first = next_run(date(2026, 12, 16))
+    assert first.speeches_waiting == 1 and "s2" not in store.speeches
+    assert {"s1", "s3", "s4"} <= set(store.speeches)     # the others are not held up
+    source.by_debate["D15-1"][0] = english
+    second = next_run(date(2026, 12, 16))
+    assert (second.speeches_waiting, second.speeches_read, second.checked) == (0, 1, 1)
+    assert extractor.read[-1] == ("Die Preise stiegen um 30 %.", "Prices rose by 30%.")
+
+
+def test_a_speech_whose_english_never_comes_is_read_without_it_after_a_week():
+    source, store = Source(), InMemoryParliamentChecks()
+    source.by_debate["D15-1"][0] = replace(source.by_debate["D15-1"][0], text_en="")
+    for today, read in ((date(2026, 12, 21), False), (date(2026, 12, 22), True)):
+        run(Pipeline(source, Extractor(), store, Checker(), today=today).run(*DEC))
+        assert ("s2" in store.speeches) is read, today
 
 
 def test_a_speech_in_another_language_is_read_with_its_english():

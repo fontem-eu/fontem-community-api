@@ -27,9 +27,14 @@ feedRefresh:
 parliamentChecks:
   enabled: true
   suspend: true
-  schedule: "45 5 * * *"
+  # Half an hour after each run of the loader (fontem-api, 25 */3 * * *).
+  schedule: "55 */3 * * *"
   since: ""
   until: ""
+  # Go no further back than this many days; 0 for no limit.
+  lookbackDays: 0
+  # Check again, each run, the claims whose check failed.
+  retryFailed: false
   # Model requests a minute: the provider's limit is the whole account's, the
   # site's users included (src/parliament_checks/pacing.py).
   concurrency: 2

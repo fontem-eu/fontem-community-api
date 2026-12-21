@@ -33,6 +33,11 @@ class Speech:  # pylint: disable=too-many-instance-attributes
     #: them: what is taken out of the passage a check is given (context.py).
     speaker_names: tuple[str, ...] = ()
 
+    @property
+    def awaits_english(self) -> bool:
+        """Made in another language, and the Parliament's English is not out."""
+        return self.language not in ("", "en") and not self.text_en.strip()
+
     @classmethod
     def from_api(cls, debate_id: str, row: dict) -> "Speech":
         speaker = row.get("speaker") or {}

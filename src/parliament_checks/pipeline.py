@@ -8,6 +8,11 @@ the most recent day and go back in time"):
    in both; a speech with no claims is recorded too, and is not read again;
 2. every claim of the day within Dargle's data is checked, a few side by side.
 
+A report comes out without the English of what was said in other languages;
+that follows hours later (3 to 6 in December 2026). As a speech is read once,
+one still without its English is left for a later run, for a week at most
+(TRANSLATION_WAIT).
+
 A run can stop anywhere: a speech whose claims step failed is read next time,
 and a check a killed run left half-done goes back to waiting when the next run
 starts; a failed check waits again when a run is asked to (`retry_failed`).
@@ -28,7 +33,7 @@ from __future__ import annotations
 import asyncio
 from collections import Counter
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 from typing import Protocol
 
 from loguru import logger
@@ -43,6 +48,9 @@ from src.parliament_checks.store import ParliamentChecks, Waiting
 
 #: Claims marked waiting per batch of a day: what one round of checks takes.
 BATCH = 50
+
+#: How long after the sitting a speech waits for its English; then it is read without.
+TRANSLATION_WAIT = timedelta(days=7)
 
 
 class Extractor(Protocol):
@@ -90,6 +98,8 @@ class Report:  # pylint: disable=too-many-instance-attributes
     days: list[str] = field(default_factory=list)
     speeches_read: int = 0
     speeches_failed: int = 0
+    #: Left for a later run: their English is not out yet.
+    speeches_waiting: int = 0
     claims_listed: int = 0
     out_of_scope: int = 0
     #: Quotes found in neither the speech nor its English: the page cannot mark them.
@@ -102,7 +112,8 @@ class Report:  # pylint: disable=too-many-instance-attributes
 
     def line(self) -> str:
         return (f"days {', '.join(self.days) or '-'}; speeches read {self.speeches_read} "
-                f"({self.speeches_failed} failed); claims {self.claims_listed} "
+                f"({self.speeches_failed} failed, {self.speeches_waiting} waiting for their "
+                f"English); claims {self.claims_listed} "
                 f"({self.out_of_scope} out of scope, {self.quotes_unplaced} unplaced); "
                 f"checked {self.checked} ({self.rechecked} again), failed {self.failed}; "
                 f"verdicts {dict(sorted(self.verdicts.items()))}")
@@ -123,7 +134,7 @@ class Pipeline:  # pylint: disable=too-few-public-methods,too-many-instance-attr
                  max_checks: int | None = None, pacer: Pacer | None = None,
                  retry_failed: bool = False, setup: Setup | None = None,
                  recheck: bool = False, recheck_setup: str | None = None,
-                 stop_after: int = 10) -> None:
+                 stop_after: int = 10, today: date | None = None) -> None:
         self._source = source
         self._extractor = extractor
         self._store = store
@@ -140,6 +151,7 @@ class Pipeline:  # pylint: disable=too-few-public-methods,too-many-instance-attr
         self._recheck_setup = recheck_setup
         self._stop_after = max(1, stop_after)
         self._failed_in_row = 0
+        self._today = today or datetime.now(timezone.utc).date()
         self.report = Report()
 
     async def run(self, since: date, until: date) -> Report:
@@ -197,7 +209,9 @@ class Pipeline:  # pylint: disable=too-few-public-methods,too-many-instance-attr
     async def _read(self, debate_id: str) -> None:
         speeches = [s for s in await self._source.speeches(debate_id) if s.text.strip()]
         done = await self._store.read_speeches([s.speech_id for s in speeches])
-        todo = [s for s in speeches if s.speech_id not in done]
+        unread = [s for s in speeches if s.speech_id not in done]
+        todo = [s for s in unread if not self._left_for_later(s)]
+        self.report.speeches_waiting += len(unread) - len(todo)
         if not todo:
             return
         gate = asyncio.Semaphore(self._concurrency)
@@ -222,6 +236,10 @@ class Pipeline:  # pylint: disable=too-few-public-methods,too-many-instance-attr
             await self._store.add_speech(*self._rows(speech, claims))
             self.report.speeches_read += 1
         await self._store.commit()
+
+    def _left_for_later(self, speech: Speech) -> bool:
+        return (speech.awaits_english
+                and self._today - date.fromisoformat(speech.date) < TRANSLATION_WAIT)
 
     async def _log_claims(self, speech: Speech, claims: list[ListedClaim] | None) -> None:
         """A claims step, in the audit log: its model, its prompt, its list."""
