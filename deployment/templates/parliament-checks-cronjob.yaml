@@ -1,11 +1,13 @@
 {{- /*
 The European Parliament's speeches, fact-checked (src/parliament_checks).
 
-A CronJob that is suspended: it runs when started by hand, as
-`kubectl create job --from=cronjob/fontem-parliament-checks <name>`, for the
-days its values name (newest first), until someone decides it should run on a
-schedule. Each check is a fact check on the hosted model, so a run costs what
-its checks cost; `maxChecks` bounds one run.
+On a schedule where `suspend` is false (prod, owner 2026-12-21: the debates
+from 15 December 2026 on, as they come in), a run reads the speeches that came
+in since the last and checks their claims, newest day first; with nothing new
+it asks the model nothing. Elsewhere it is suspended and started by hand, as
+`kubectl create job --from=cronjob/fontem-parliament-checks <name>`. Each check
+is a fact check on the hosted model, so a run costs what its checks cost;
+`maxChecks` bounds one run.
 
 It runs the API's own services, so it has the API's environment
 (templates/_app_env.tpl): the database, the model provider, the sandbox and
@@ -35,7 +37,8 @@ metadata:
     argocd.argoproj.io/ignore-healthcheck: "true"
 spec:
   schedule: {{ .Values.parliamentChecks.schedule | quote }}
-  timeZone: "Europe/Paris"
+  # UTC, like the schedule of the loader it follows (fontem-api etl-eu-parliament).
+  timeZone: "Etc/UTC"
   suspend: {{ .Values.parliamentChecks.suspend }}
   # Two runs would check the same claims twice.
   concurrencyPolicy: Forbid
@@ -69,6 +72,10 @@ spec:
                   value: {{ .Values.parliamentChecks.since | default "" | quote }}
                 - name: PARLIAMENT_CHECKS_UNTIL
                   value: {{ .Values.parliamentChecks.until | default "" | quote }}
+                - name: PARLIAMENT_CHECKS_LOOKBACK_DAYS
+                  value: {{ .Values.parliamentChecks.lookbackDays | quote }}
+                - name: PARLIAMENT_CHECKS_RETRY_FAILED
+                  value: {{ .Values.parliamentChecks.retryFailed | quote }}
                 - name: PARLIAMENT_CHECKS_CONCURRENCY
                   value: {{ .Values.parliamentChecks.concurrency | quote }}
                 - name: PARLIAMENT_CHECKS_RPM

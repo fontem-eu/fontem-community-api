@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from src.infra.postgres.models import (
     LlmPromptModel, ParliamentClaimModel, ParliamentLogModel, ParliamentSpeechModel,
 )
+from src.jobs.check_parliament import only_run
 from src.parliament_checks.audit import sha256
 from src.parliament_checks.store import PgParliamentChecks
 from tests.integration.test_migrations_integration import migrated_url  # noqa: F401  pylint: disable=unused-import
@@ -103,3 +104,16 @@ def test_the_audit_log_and_its_prompts_are_kept(migrated_url):  # noqa: F811
     prompts, row = asyncio.run(with_store(migrated_url, scenario))
     assert prompts == [(sha256("Check it."), "Check it.")]
     assert row == ("mistral-5-flash", [0.21, 0.025, 0.6], [{"args": {"claims": []}, "result": "{}"}])
+
+
+def test_only_one_run_works_at_a_time(migrated_url):  # noqa: F811
+    url = migrated_url.replace("postgresql://", "postgresql+asyncpg://")
+
+    async def scenario():
+        async with only_run(url) as first:
+            async with only_run(url) as second:
+                pass
+        async with only_run(url) as after:
+            return first, second, after
+
+    assert asyncio.run(scenario()) == (True, False, True)
