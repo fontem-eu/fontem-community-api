@@ -10,9 +10,22 @@ Shards:
                   search, countries and each country, about, data-quality/*)
   - stories     — every public data story
   - answers     — every public structured answer (src/ask/answers.py)
-  - entities    — companies, authorities, contracts and cohesion grants per
-                  country, the lobbyists and the politicians: served by
-                  fontem-api, named here
+  - entities    — companies, authorities and cohesion grants per country,
+                  the lobbyists, politicians, legal acts and sanctioned
+                  entities: served by fontem-api, named here
+
+Only pages with something to say (2026-12-24). Search Console left more than
+half of what was submitted "crawled, currently not indexed". fontem-web now
+marks a record page under 150 words `noindex, follow`, so the index no longer
+names the shards whose pages were all under that line: contracts (median 74
+words as Googlebot gets them), listed funds (58) and trading venues (50).
+fontem-api serves those shards empty meanwhile and picks the other kinds by
+substance (src/data/sitemap_lists.py). Contracts come back when their pages
+say more than the notice they restate.
+
+No <lastmod> on the core pages: they carried the day the file was made, which
+a search engine learns to ignore. The index keeps one per shard, as the
+entity shards are rebuilt every night.
 
 Everything is rendered fresh on request. At current volume (thousands
 of reports, not millions) that's well under the response budget.  If
@@ -133,21 +146,19 @@ def sitemap_index() -> Response:
         # answered 200 with a not-found view for those URLs: advertising
         # ~16,000 of them would have advertised ~16,000 soft-404s.
         *(f"{_CANONICAL_URL}/sitemap-authorities-{c}.xml" for c in ENTITY_COUNTRIES),
-        # The largest contracts and cohesion grants per country, and every
-        # lobbyist: picked nightly by fontem-api's search-rank job, now that
-        # each has a server-rendered page.
-        *(f"{_CANONICAL_URL}/sitemap-contracts-{c}.xml" for c in ENTITY_COUNTRIES),
+        # Cohesion grants with a description per country, and every
+        # lobbyist: picked nightly by fontem-api's search-rank job. Contracts
+        # are left out while their pages are thin (module docstring).
         *(f"{_CANONICAL_URL}/sitemap-grants-{c}.xml" for c in ENTITY_COUNTRIES),
         f"{_CANONICAL_URL}/sitemap-lobbyists.xml",
         # Members of the European Parliament and others in office who spoke
         # there (the owner opened their pages to search engines, 2026-12-14).
         f"{_CANONICAL_URL}/sitemap-politicians.xml",
-        # The pages every entity the graph links to got (2026-12-20): listed
-        # investment funds per country, trading venues, the legal acts the
-        # graph ties to something, and the sanctioned entities (sanctioned
-        # people's pages stay out of search engines, as every person's do).
-        *(f"{_CANONICAL_URL}/sitemap-funds-{c}.xml" for c in ENTITY_COUNTRIES),
-        f"{_CANONICAL_URL}/sitemap-venues.xml",
+        # The pages every entity the graph links to got (2026-12-20): the
+        # legal acts the graph ties to enough, and the sanctioned entities
+        # (sanctioned people's pages stay out of search engines, as every
+        # person's do). Listed funds and trading venues are left out while
+        # their pages are thin (module docstring).
         f"{_CANONICAL_URL}/sitemap-legal-acts.xml",
         f"{_CANONICAL_URL}/sitemap-sanctions.xml",
     ]
@@ -166,10 +177,9 @@ def sitemap_index() -> Response:
 
 @router.get("/sitemap-core.xml", include_in_schema=False)
 def sitemap_core() -> Response:
-    today = datetime.now(timezone.utc).date().isoformat()
     items = "\n".join(
         f"  <url><loc>{escape(_CANONICAL_URL)}{escape(path)}</loc>"
-        f"<lastmod>{today}</lastmod><changefreq>{freq}</changefreq></url>"
+        f"<changefreq>{freq}</changefreq></url>"
         for path, freq in _CORE_ROUTES
     )
     xml = (
