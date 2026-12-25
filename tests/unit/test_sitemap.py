@@ -172,12 +172,20 @@ class TestSitemap:
         assert "/sitemap-lobbyists.xml" in body
 
     def test_thin_kinds_are_not_advertised(self, client, services):
-        """2026-12-24: contract (median 74 words), listed-fund (58) and venue
-        (50) pages are `noindex, follow` in fontem-web while that thin, and a
-        sitemap should not name pages that ask not to be indexed."""
+        """2026-12-24: listed-fund (median 58 words) and venue (50) pages are
+        `noindex, follow` in fontem-web while that thin, and a sitemap should
+        not name pages that ask not to be indexed."""
         body = client.get("/sitemap.xml").text
-        for shard in ("sitemap-contracts-", "sitemap-funds-", "sitemap-venues"):
+        for shard in ("sitemap-funds-", "sitemap-venues"):
             assert shard not in body, shard
+
+    def test_contract_shards_are_named_again(self, client, services):
+        """2026-12-25: with what the record says around them, the listed
+        contracts' pages clear 150 words (median 365), so the index names
+        their shards again, one per country."""
+        body = client.get("/sitemap.xml").text
+        for code in sitemap_mod.ENTITY_COUNTRIES:
+            assert f"/sitemap-contracts-{code}.xml" in body, code
 
     def test_core_pages_claim_no_modification_date(self, client, services):
         """A lastmod that is always the day the file was made is one a
