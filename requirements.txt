@@ -65,7 +65,14 @@ langgraph>=1.2.10
 # Third assistant executor, behind ASSISTANT_ENGINE=pydantic-ai. Imported
 # lazily like the LangGraph one, but pinned here because the image has to
 # contain it for the flag to be flippable.
-pydantic-ai>=2.63.0
+# Below 2.84: 2.84.0 (released between 2026-12-21 and 2026-12-25) wraps a
+# message given to the model mid-turn in <system>...</system>, so the closing
+# directives and hand-overs the assistant writes reach the model in another
+# form, and six tests that pin them (tests/unit/assistant/test_bounded_turns.py,
+# test_yield_to_user.py) fail. CI installs the newest release, so main would
+# have shipped that change in its next image. Moving past 2.84 is a decision
+# about what the model is shown, to make with those tests, not by floating.
+pydantic-ai>=2.63.0,<2.84
 # For the sandbox (src/sandbox), not the API: nothing under src/api imports these.
 numpy>=2.5
 pandas>=3.1
