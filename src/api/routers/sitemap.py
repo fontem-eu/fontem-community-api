@@ -10,18 +10,23 @@ Shards:
                   search, countries and each country, about, data-quality/*)
   - stories     — every public data story
   - answers     — every public structured answer (src/ask/answers.py)
-  - entities    — companies, authorities and cohesion grants per country,
+  - entities    — companies, authorities, contracts and cohesion grants per country,
                   the lobbyists, politicians, legal acts and sanctioned
                   entities: served by fontem-api, named here
 
 Only pages with something to say (2026-12-24). Search Console left more than
 half of what was submitted "crawled, currently not indexed". fontem-web now
 marks a record page under 150 words `noindex, follow`, so the index no longer
-names the shards whose pages were all under that line: contracts (median 74
-words as Googlebot gets them), listed funds (58) and trading venues (50).
-fontem-api serves those shards empty meanwhile and picks the other kinds by
-substance (src/data/sitemap_lists.py). Contracts come back when their pages
-say more than the notice they restate.
+names the shards whose pages are all under that line: listed funds (median
+58 words as Googlebot gets them) and trading venues (50). fontem-api serves
+those shards empty meanwhile and picks the other kinds by substance
+(src/data/sitemap_lists.py).
+
+Contracts were under it too (median 74 words) and were left out until their
+pages showed what the record says around them: the buyer and the supplier
+over the years, the supplier's contracts, the buyer's others in the sector.
+Sixty listed contracts fetched as Googlebot afterwards (2026-12-25): median
+365 words, none under 150. They are named again.
 
 No <lastmod> on the core pages: they carried the day the file was made, which
 a search engine learns to ignore. The index keeps one per shard, as the
@@ -146,9 +151,10 @@ def sitemap_index() -> Response:
         # answered 200 with a not-found view for those URLs: advertising
         # ~16,000 of them would have advertised ~16,000 soft-404s.
         *(f"{_CANONICAL_URL}/sitemap-authorities-{c}.xml" for c in ENTITY_COUNTRIES),
-        # Cohesion grants with a description per country, and every
-        # lobbyist: picked nightly by fontem-api's search-rank job. Contracts
-        # are left out while their pages are thin (module docstring).
+        # The largest contracts and the cohesion grants with a description
+        # per country, and every lobbyist: picked nightly by fontem-api's
+        # search-rank job.
+        *(f"{_CANONICAL_URL}/sitemap-contracts-{c}.xml" for c in ENTITY_COUNTRIES),
         *(f"{_CANONICAL_URL}/sitemap-grants-{c}.xml" for c in ENTITY_COUNTRIES),
         f"{_CANONICAL_URL}/sitemap-lobbyists.xml",
         # Members of the European Parliament and others in office who spoke
