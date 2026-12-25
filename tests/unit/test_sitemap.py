@@ -163,22 +163,32 @@ class TestSitemap:
             assert f"/sitemap-companies-{code}.xml" in body, code
             assert f"/sitemap-authorities-{code}.xml" in body, code
 
-    def test_index_lists_contract_grant_and_lobbyist_shards(self, client, services):
+    def test_index_lists_grant_and_lobbyist_shards(self, client, services):
         """Served by fontem-api from its nightly lists; every one needs a
         page that renders server-side, which they all have since web #709."""
         body = client.get("/sitemap.xml").text
         for code in sitemap_mod.ENTITY_COUNTRIES:
-            assert f"/sitemap-contracts-{code}.xml" in body, code
             assert f"/sitemap-grants-{code}.xml" in body, code
         assert "/sitemap-lobbyists.xml" in body
 
-    def test_index_lists_the_new_entity_pages(self, client, services):
-        """Funds, venues, legal acts and sanctioned entities have pages since
-        fontem-web's one-page entities; fontem-api serves their shards."""
+    def test_thin_kinds_are_not_advertised(self, client, services):
+        """2026-12-24: contract (median 74 words), listed-fund (58) and venue
+        (50) pages are `noindex, follow` in fontem-web while that thin, and a
+        sitemap should not name pages that ask not to be indexed."""
         body = client.get("/sitemap.xml").text
-        for code in sitemap_mod.ENTITY_COUNTRIES:
-            assert f"/sitemap-funds-{code}.xml" in body, code
-        for shard in ("venues", "legal-acts", "sanctions"):
+        for shard in ("sitemap-contracts-", "sitemap-funds-", "sitemap-venues"):
+            assert shard not in body, shard
+
+    def test_core_pages_claim_no_modification_date(self, client, services):
+        """A lastmod that is always the day the file was made is one a
+        search engine learns to ignore."""
+        assert "<lastmod>" not in client.get("/sitemap-core.xml").text
+
+    def test_index_lists_the_new_entity_pages(self, client, services):
+        """Legal acts and sanctioned entities have pages since fontem-web's
+        one-page entities; fontem-api serves their shards."""
+        body = client.get("/sitemap.xml").text
+        for shard in ("legal-acts", "sanctions"):
             assert f"/sitemap-{shard}.xml" in body, shard
 
     def test_index_lists_the_politicians_and_core_the_debates(self, client, services):
